@@ -107,12 +107,14 @@ fn publish(s: &Shelf, version: &str, exe: &[u8]) -> Vec<u8> {
 }
 
 /// A test's folder, gone with it.
-struct Dir(Home);
+struct Dir {
+    home: Home,
+}
 
 impl std::ops::Deref for Dir {
     type Target = Home;
     fn deref(&self) -> &Home {
-        &self.0
+        &self.home
     }
 }
 
@@ -120,7 +122,7 @@ impl Drop for Dir {
     fn drop(&mut self) {
         // (a program started from it may be up a moment longer)
         for _ in 0..60 {
-            if std::fs::remove_dir_all(&self.0.0).is_ok() || !self.0.0.exists() {
+            if std::fs::remove_dir_all(&self.home.0).is_ok() || !self.home.0.exists() {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(250));
@@ -131,7 +133,7 @@ impl Drop for Dir {
 fn folder(name: &str) -> Dir {
     let d = std::env::temp_dir().join(format!("stone-launcher-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    Dir(Home(d))
+    Dir { home: Home(d) }
 }
 
 fn update(h: &Home, feed: &str) -> Result<Done, Trouble> {
@@ -246,7 +248,7 @@ fn with_no_internet_what_is_here_stays() {
     let h = folder("offline");
     // (a door nobody is behind)
     let feed = format!("http://{}/", TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap());
-    let job = Job { home: h.0.clone(), feed, args: Vec::new(), me: None };
+    let job = Job { home: h.home.clone(), feed, args: Vec::new(), me: None };
     let mut seen = Vec::new();
     assert_eq!(job.run(&AtomicBool::new(false), &mut |s, _| seen.push(s.clone())), End::Stuck);
     assert_eq!(seen, [Stage::Checking, Stage::Failed(Trouble::Offline)]);

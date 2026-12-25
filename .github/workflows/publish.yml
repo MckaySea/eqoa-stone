@@ -1,0 +1,72 @@
+name: Publish
+
+# The button: builds and tests what is on main once more and, only if all of it passes,
+# makes it the release that players' launchers find. Nothing else publishes anything.
+
+on:
+  workflow_dispatch:
+    inputs:
+      official:
+        description: Include the official update (the branch official-update)
+        type: boolean
+        default: false
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: The official update
+        if: inputs.official
+        run: |
+          git fetch -q origin official-update
+          git merge -q --ff-only origin/official-update || {
+            echo "::error::main has changed since that update was tested. Run Official update again, try its copy, then publish."
+            exit 1
+          }
+
+      - name: Its version
+        id: v
+        run: |
+          day=$(date -u +%Y.%m.%d); v=$day; n=1
+          while git rev-parse -q --verify "refs/tags/v$v" > /dev/null; do n=$((n+1)); v=$day-$n; done
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+          echo "before=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.github/actions/build
+        with:
+          version: ${{ steps.v.outputs.v }}
+
+      - name: Publish
+        env:
+          V: ${{ steps.v.outputs.v }}
+          BEFORE: ${{ steps.v.outputs.before }}
+        run: |
+          cd target/release-files && sha256sum -c SHA256SUMS.txt && cd ../..
+          python stone/release-notes.py "$V" "$BEFORE" > notes.md
+          [ "${{ inputs.official }}" = true ] && git push -q origin HEAD:main
+          # unseen until every file is up: a launcher never finds half a release
+          gh release create "v$V" --draft --target "$(git rev-parse HEAD)" --title "EQOA Stone UI $V" --notes-file notes.md target/release-files/*
+          gh release edit "v$V" --draft=false --latest
+          for n in $(gh issue list --label official-update --json number --jq '.[].number'); do
+            if [ "${{ inputs.official }}" = true ]; then gh issue close "$n" --comment "Published in $V."; fi
+          done

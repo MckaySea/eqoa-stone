@@ -1,0 +1,24 @@
+name: Build and test the Stone UI
+description: Runs stone/build.ps1, the same as on your own computer
+inputs:
+  version:
+    description: What it calls itself
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        rustup toolchain install 1.99.1 --profile minimal
+        rustup default 1.99.1
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: |
+          .
+          stone/launcher -> ../../target/launcher
+    - shell: pwsh
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        ./stone/build.ps1 -Version $env:VERSION 2>&1 | Tee-Object build.log
+        if (-not (Test-Path target/release-files/stone.txt)) { exit 1 }

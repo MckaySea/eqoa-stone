@@ -1,0 +1,32 @@
+name: Test copy
+
+# Every change you push is built and tested, and the result kept as a copy to try
+# (at the foot of the run's page, for two weeks). Players get nothing from this.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/build
+        with:
+          version: test-${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stone-ui-test-copy
+          path: target/release-files/
+          retention-days: 14

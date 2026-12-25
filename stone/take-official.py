@@ -11,6 +11,10 @@ Git merges what it can. For each spot both sides changed:
 Files only the Stone UI has are never touched, and their GitHub workflows are never
 taken. The merge is left uncommitted; the report says what happened. Exit code 0:
 merged; 2: nothing new; 1: could not be merged.
+
+Which official commit is under the Stone UI is in stone/official.txt. The commit to be
+made has the Stone UI's alone before it, not theirs too: GitHub does not let its robot
+push commits of others that change workflows.
 """
 import argparse
 import os
@@ -21,6 +25,7 @@ import tempfile
 
 # (paths where the Stone UI's file always stays as it is)
 OURS_ALWAYS = (".github/", "stone/", "crates/eqoa/src/stone/")
+NOW = "stone/official.txt"
 HUNK = re.compile(r"^<{7} [^\n]*\n(.*?)^\|{7} [^\n]*\n(.*?)^={7}\n(.*?)^>{7} [^\n]*\n", re.S | re.M)
 TOKEN = re.compile(r"\w+|\s+|[^\w\s]")
 
@@ -76,21 +81,32 @@ def main():
     a = ap.parse_args()
     if git("status", "--porcelain", "--untracked-files=no").strip():
         sys.exit("there are changes here not committed yet: commit them first")
-    new = git("rev-parse", a.theirs).strip()
-    base = git("merge-base", "HEAD", new).strip()
+    new = git("rev-parse", a.theirs + "^{commit}").strip()
+    head = git("rev-parse", "HEAD").strip()
+    with open(NOW, encoding="utf8") as f:
+        base = f.read().split()[0]
+    git("cat-file", "-e", base + "^{commit}")
     if base == new:
         print("nothing new")
         sys.exit(2)
+    if git("merge-base", new, base).strip() != base:
+        sys.exit(f"{new[:8]} does not come after {base[:8]}, which is under the Stone UI now")
     log = git("log", "--no-merges", "--format=- %h %s", f"{base}..{new}").strip()
-    git("-c", "merge.conflictStyle=diff3", "merge", "--no-commit", "--no-ff", new, ok=(0, 1))
+    # for the merge alone, this commit is said to come after theirs too
+    parents = git("log", "-1", "--format=%P", head).split()
+    git("replace", "--graft", head, *parents, base)
+    try:
+        git("-c", "merge.conflictStyle=diff3", "merge", "--no-commit", "--no-ff", new, ok=(0, 1))
+    finally:
+        git("replace", "-d", head)
     said, trouble = [], []
     # what is always the Stone UI's own
-    for path in git("diff", "--name-only", "HEAD").split("\n") + git("diff", "--name-only", "--diff-filter=U").split("\n"):
+    for path in sorted(set((git("diff", "--name-only", "HEAD") + git("diff", "--name-only", "--diff-filter=U")).split("\n"))):
         if path.startswith(OURS_ALWAYS):
             if git("ls-tree", "HEAD", "--", path).strip():
                 git("checkout", "HEAD", "--", path)
             else:
-                git("rm", "-q", "-f", "--", path)
+                git("rm", "-q", "-f", "--ignore-unmatch", "--", path)
     for entry in sorted(set(git("diff", "--name-only", "--diff-filter=U").split("\n")) - {""}):
         # a file one side deleted has no two versions to settle
         stages = {l.split()[2] for l in git("ls-files", "-u", "--", entry).strip().split("\n")}
@@ -111,6 +127,13 @@ def main():
         with open(entry, "w", encoding="utf8", errors="surrogateescape", newline="") as f:
             f.write(text)
         git("add", "--", entry)
+    with open(NOW, "w", encoding="utf8", newline="\n") as f:
+        f.write(git("log", "-1", "--format=%H %cs %s", new))
+    git("add", "--", NOW)
+    for name in ("MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "AUTO_MERGE"):
+        path = git("rev-parse", "--git-path", name).strip()
+        if os.path.exists(path):
+            os.remove(path)
     lost = [s for s in said if s[0] == "mine"]
     out = [f"# Official update to {new[:8]}", "", f"From {base[:8]}, {log.count(chr(10)) + 1} changes of theirs.", ""]
     out += [f"## Their code not taken ({len(lost)})", ""]

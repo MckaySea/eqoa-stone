@@ -1,3 +1,5 @@
+**This is the Stone UI's repository: read `stone/CLAUDE.md` first. It wins where the two differ.**
+
 # eqoa-rust-client-vanilla
 
 The Rust client for *EverQuest Online Adventures: Frontiers*, without mods, ported from the matching decomp

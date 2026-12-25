@@ -1,0 +1,119 @@
+name: Official update
+
+# Four times a day: has the official client changed? If so its changes are brought in
+# under the Stone UI, built and tested. It ends in an issue for you, which GitHub mails:
+# either there is a copy to try, or it says what broke. Players get nothing from this.
+
+on:
+  schedule:
+    - cron: '17 1,7,13,19 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: official
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  BRANCH: official-update
+
+jobs:
+  look:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Is there anything new?
+        id: new
+        run: |
+          git remote add upstream https://github.com/DabDavis/eqoa-rust-client-vanilla.git
+          git remote set-url --push upstream DISABLED
+          git fetch -q upstream master
+          theirs=$(git rev-parse upstream/master)
+          now=$(cut -d' ' -f1 stone/official.txt)
+          main=$(git rev-parse HEAD)
+          echo "theirs=$theirs" >> "$GITHUB_OUTPUT"
+          # the same two were looked at already: nothing to say again
+          done=$(gh issue list --state all --limit 30 --json body --jq '.[].body' | grep -c "looked-at: $theirs $main" || true)
+          if [ "$theirs" = "$now" ] || [ "$done" != 0 ]; then
+            echo "nothing new"; echo "go=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Bring it in
+        id: merge
+        if: steps.new.outputs.go == 'yes'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -q -c "$BRANCH"
+          mkdir -p target
+          python stone/take-official.py upstream/master --report target/official-update.md 2>&1 | tee target/merge.log
+          [ "${PIPESTATUS[0]}" = 0 ]
+          git commit -q -m "The official client to $(cut -c1-8 stone/official.txt) under the Stone UI"
+
+      - name: Build and test
+        id: build
+        if: steps.new.outputs.go == 'yes'
+        uses: ./.github/actions/build
+        with:
+          version: official-${{ github.run_number }}
+
+      - uses: actions/upload-artifact@v4
+        if: steps.build.outcome == 'success'
+        with:
+          name: stone-ui-test-copy
+          path: target/release-files/
+          retention-days: 30
+
+      - name: Keep it for Publish
+        id: keep
+        if: steps.build.outcome == 'success'
+        run: git push -q --force origin "$BRANCH"
+
+      - name: Tell you
+        if: always() && steps.new.outputs.go == 'yes'
+        env:
+          GOOD: ${{ steps.keep.outcome == 'success' }}
+          THEIRS: ${{ steps.new.outputs.theirs }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          main=$(git rev-parse origin/main)
+          {
+            if [ "$GOOD" = true ]; then
+              title="Official update ready to try (${THEIRS::8})"
+              echo "It built and every test passed. **Players do not have it yet.**"
+              echo
+              echo "1. [Get the test copy]($RUN) (at the foot of the page) and play it."
+              echo "2. If it is good: Actions > Publish > Run workflow, with **Include the official update** ticked."
+            else
+              title="Official update needs a hand (${THEIRS::8})"
+              echo "It could not be brought in by itself. **Nothing was published. Players stay on the version they have.**"
+              echo
+              echo "[The whole run]($RUN). What went wrong:"
+              echo '```'
+              { grep -hE '^error|FAILED|panicked|failed$|could not|: error' target/merge.log build.log 2>/dev/null | head -25; tail -n 12 build.log 2>/dev/null || tail -n 12 target/merge.log; } | cut -c1-300
+              echo '```'
+            fi
+            echo
+            if [ -f target/official-update.md ]; then head -c 45000 target/official-update.md; fi
+            echo
+            echo "<!-- looked-at: $THEIRS $main -->"
+          } > issue.md
+          title=${title:-Official update}
+          # the older ones are out of date now
+          for n in $(gh issue list --label official-update --json number --jq '.[].number'); do gh issue close "$n" --comment "A newer one takes its place."; done
+          gh label create official-update --color C9A227 --force
+          gh issue create --title "$title" --label official-update --assignee "$GITHUB_REPOSITORY_OWNER" --body-file issue.md

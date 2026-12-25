@@ -1,0 +1,1 @@
+d403b3b089198b4a2d5772c10e317ca3a391a495 2026-12-25 Android: a d-pad sent without a key code is read; bug reports say the controllers (petition 7091)
