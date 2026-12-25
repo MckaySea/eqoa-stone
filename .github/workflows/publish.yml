@@ -21,6 +21,7 @@ permissions:
 
 env:
   GH_TOKEN: ${{ github.token }}
+  PYTHONUTF8: "1"
 
 jobs:
   publish:
