@@ -208,7 +208,7 @@ mod tests {
             let c = party_buff_cell(x, y, i);
             assert_eq!([c[2], c[3]], [15.0, 15.0]);
             assert!(c[0] >= x + 6.0 && c[0] + c[2] <= x + 174.0 - 6.0, "cell {i} in the card: {c:?}");
-            assert!(c[1] >= y + 26.0 && c[1] + c[3] <= y + 43.0, "cell {i} in the buffed card: {c:?}");
+            assert!(c[1] >= y + 24.4 && c[1] + c[3] <= y + 40.0, "cell {i} in the buffed card: {c:?}");
             assert!(c[0] >= prev_right + 1.0, "cell {i} leaves a pixel after the last: {c:?}");
             prev_right = c[0] + c[2];
         }
@@ -217,10 +217,10 @@ mod tests {
         let h = party_card_h_rows(2);
         for i in 0..=11 {
             let c = party_buff_cell(x, y, i);
-            assert!(c[1] + c[3] <= y + h - 1.0, "expanded cell {i} inside the card: {c:?}");
+            assert!(c[1] + c[3] <= y + h - 3.0, "expanded cell {i} inside the card: {c:?}");
             if i == 11 {
                 assert_eq!(c[0], x + 6.0 + 16.0, "the toggle wraps onto the second row after the eleventh icon: {c:?}");
-                assert!(c[1] >= y + 43.0, "the toggle is on the second row: {c:?}");
+                assert!(c[1] >= y + 40.0, "the toggle is on the second row: {c:?}");
             }
         }
         let stack = party_tops(93.0, [(11, true), (2, false)]);

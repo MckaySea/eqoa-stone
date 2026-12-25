@@ -332,13 +332,13 @@ const PARTY_HEAD: f32 = 26.0;
 const PARTY_BUFFED: f32 = 43.0;
 const PARTY_GAP: f32 = 3.0;
 /// The buff strip: one 15-pixel cell (a 13-pixel icon inside a dark tile with
-/// a rim) every 16 pixels, starting 6 in from the card's left, under the
-/// divider. Ten cells fit the card's 174 pixels; past ten effects the strip
+/// a rim) every 16 pixels, starting 6 in from the card's left, between
+/// the bars and the stone's own rim (3 wide). Ten cells fit the card's 174 pixels; past ten effects the strip
 /// shows nine icons and a "+N" cell for the rest.
 const BUFF_INSET: f32 = 6.0;
 const BUFF_CELL: f32 = 15.0;
 const BUFF_STEP: f32 = 16.0;
-const BUFF_AT: f32 = 27.0;
+const BUFF_AT: f32 = 24.8;
 const BUFF_COLUMNS: usize = 10;
 const BUFF_ICON: f32 = 13.0;
 const TILE: [f32; 4] = [0.026, 0.032, 0.046, 0.96];
@@ -500,7 +500,7 @@ fn buff_toggle_tile(r: &mut UiRaster, font: usize, white: usize, cx: f32, cy: f3
 
 /// One compact party card: name, health percentage clear of the health bar,
 /// and health and power bars; a member with effects gets the buff strip
-/// under a faint divider, each effect its icon with its time left (Buff
+/// under them, each effect its icon with its time left (Buff
 /// Timers) and its name and time on hover. The card grows for the strip, so
 /// the next member moves down.
 pub fn group(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> bool {
@@ -537,8 +537,9 @@ pub fn group(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> boo
         let pct = m.hp.map(|(hp, _, _)| format!("{}%", crate::hud::health_percent(hp)));
         let pw = pct.as_deref().map_or(0.0, |t| width(&r.ui, font, 0.64, t));
         let face = name_face(r, font);
-        let name = fit(&r.ui, face, 0.72, &m.name, (PARTY_W - 12.0 - pw - 5.0).max(20.0));
-        super::paint::name(r, x + 6.0, y + 0.8, 0.72, if m.is_target { GOLD } else if ally { super::paint::FRIEND } else if dead { DIM } else { WHITE }, &name);
+        let name = fit(&r.ui, face, 0.70, &m.name, (PARTY_W - 12.0 - pw - 5.0).max(20.0));
+        // clear of the bar with the foot of a g or a y
+        super::paint::name(r, x + 6.0, y - 0.5, 0.70, if m.is_target { GOLD } else if ally { super::paint::FRIEND } else if dead { DIM } else { WHITE }, &name);
         match &pct {
             Some(t) => text_right(r, font, x + PARTY_W - 6.0, y + 1.4, 0.64, DIM, t),
             None => text_right(r, font, x + PARTY_W - 6.0, y + 1.4, 0.64, DIM, "-"),
@@ -546,13 +547,12 @@ pub fn group(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> boo
         let bw = PARTY_W - 12.0;
         if let Some((hp, _, _)) = m.hp {
             let frac = hp as f32 / 255.0;
-            bar_trail(r, white, x + 6.0, y + 14.8, bw, 6.0, frac, trail(Whose::Member(m.id), frac, s.time_ms), super::stone::health(HP));
+            bar_trail(r, white, x + 6.0, y + 15.5, bw, 5.6, frac, trail(Whose::Member(m.id), frac, s.time_ms), super::stone::health(HP));
         }
         if let Some(p) = m.power {
             bar(r, white, x + 6.0, y + 21.6, bw, 2.8, p as f32 / 255.0, MP);
         }
         if buffs {
-            rect(r, white, x + 6.0, y + 25.4, bw, 0.8, [1.0, 1.0, 1.0, 0.07]);
             let (shown, hidden) = party_buff_slots(n, expanded);
             for i in 0..shown {
                 let cell = party_buff_cell(x, y, i);
@@ -632,15 +632,15 @@ pub fn pet(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> bool 
     }
     let pct = pet.creature.map(|(hp, _, _)| format!("{}%", crate::hud::health_percent(hp as u8)));
     let pw = pct.as_deref().map_or(0.0, |t| width(&r.ui, font, 0.6, t));
-    let name = fit(&r.ui, name_face(r, font), 0.68, &pet.name, (w - 12.0 - pw - 5.0).max(20.0));
-    super::paint::name(r, x + 6.0, y + 1.2, 0.68, if pet.is_target { GOLD } else if ally { super::paint::FRIEND } else { WHITE }, &name);
+    let name = fit(&r.ui, name_face(r, font), 0.66, &pet.name, (w - 12.0 - pw - 5.0).max(20.0));
+    super::paint::name(r, x + 6.0, y - 0.1, 0.66, if pet.is_target { GOLD } else if ally { super::paint::FRIEND } else { WHITE }, &name);
     if let Some(t) = pct.as_deref() {
         text_right(r, font, x + w - 6.0, y + 1.8, 0.6, DIM, t);
     }
     let bw = w - 12.0;
     if let Some((hp, _, _)) = pet.creature {
         let frac = hp as f32 / 255.0;
-        bar_trail(r, white, x + 6.0, y + 14.4, bw, 6.2, frac, trail(Whose::Pet, frac, s.time_ms), super::stone::health(HP));
+        bar_trail(r, white, x + 6.0, y + 15.2, bw, 5.7, frac, trail(Whose::Pet, frac, s.time_ms), super::stone::health(HP));
     }
     if let Some(p) = pet.power {
         bar(r, white, x + 6.0, y + 21.6, bw, 2.6, p as f32 / 255.0, MP);

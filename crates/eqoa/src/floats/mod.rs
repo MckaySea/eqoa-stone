@@ -186,7 +186,7 @@ impl Win {
     fn natural(self) -> ([f32; 2], bool) {
         match self {
             Win::Bags => ([306.0, 218.0], true),
-            Win::Character => ([314.0, 306.0], false),
+            Win::Character => ([336.0, 306.0], false),
             Win::Abilities => ([262.0, 264.0], true),
             Win::Quests => ([236.0, 220.0], true),
             Win::Ignore => ([210.0, 200.0], true),

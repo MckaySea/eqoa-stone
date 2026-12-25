@@ -95,7 +95,7 @@ const MOD: usize = 16;
 const SW: f32 = 53.0;
 const SH: f32 = 26.0;
 /// The character's own picture's height, and how wide it is.
-pub const BODY: [f32; 2] = [170.0, 199.0];
+pub const BODY: [f32; 2] = [184.0, 199.0];
 
 pub fn draw(p: &mut Pane, t: &Things, who: &str, what: &str, stats: &net::dump::Stats, mods: [i32; 2], body: &Body) {
     let cape = crate::cape::offered();
@@ -158,7 +158,7 @@ pub fn draw(p: &mut Pane, t: &Things, who: &str, what: &str, stats: &net::dump::
     let y = y + SH + 5.0;
     let f = figures(stats, mods);
     // each its figures, how many down, its part of the width and its first column's
-    let blocks: [(&str, &[usize], usize, f32, f32); 3] = [("Attributes", &[0, 1, 2, 3, 4, 5, 6], 4, 0.43, 0.48), ("Vitals", &[8, 9, 7, MOD, MOD + 1], 5, 0.25, 1.0), ("Resistance", &[10, 11, 13, 12, 14, 15], 3, 0.32, 0.45)];
+    let blocks: [(&str, &[usize], usize, f32, f32); 3] = [("Attributes", &[0, 1, 2, 3, 4, 5, 6], 4, 0.405, 0.48), ("Vitals", &[8, 9, 7, MOD, MOD + 1], 5, 0.28, 1.0), ("Resistance", &[10, 11, 13, 12, 14, 15], 3, 0.315, 0.46)];
     let (gap, tall) = (5.0, 71.0);
     let room = p.w - 2.0 * gap;
     let mut x = 0.0;
@@ -175,10 +175,13 @@ pub fn draw(p: &mut Pane, t: &Things, who: &str, what: &str, stats: &net::dump::
                 -1 => [0.95, 0.45, 0.40, 1.0],
                 _ => WHITE,
             };
-            let vw = p.width(0.46, &f[n].says);
-            let s = p.fit(0.44, f[n].name, cw - vw - 7.0);
-            p.text(cx, ry, 0.44, DIM, &s);
-            p.right(cx + cw - 4.0, ry - 0.2, 0.46, ink, &f[n].says);
+            // its name whole: large figures have the line smaller, not the name cut
+            let need = p.width(0.44, f[n].name) + p.width(0.46, &f[n].says) + 3.0;
+            let k = ((cw - 4.0) / need).clamp(0.72, 1.0);
+            let (small, low) = (0.44 * k, (1.0 - k) * 5.0);
+            let s = p.fit(small, f[n].name, cw - p.width(0.46 * k, &f[n].says) - 6.0);
+            p.text(cx, ry + low, small, DIM, &s);
+            p.right(cx + cw - 4.0, ry + low - 0.2, 0.46 * k, ink, &f[n].says);
             if n >= MOD {
                 p.hit([cx - 3.0, ry - 0.8, cw + 2.0, 10.9], Act::Mod(n - MOD));
             }
