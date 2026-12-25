@@ -16,7 +16,8 @@ path = "src/main.rs"
 [dependencies]
 ab_glyph = "0.2.32"
 sha2 = "0.10.9"
-ureq = { version = "3.4.2", default-features = false, features = ["rustls"] }
+# (the version the game has: its rustls is on ring, whose objects do not say where they were built)
+ureq = { version = "=3.5.0", default-features = false, features = ["rustls"] }
 zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(windows)'.dependencies]
