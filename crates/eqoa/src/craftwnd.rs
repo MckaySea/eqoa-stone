@@ -158,6 +158,7 @@ impl RecipeWnd {
             }
         }
     }
+
     /// `OnMessage` 295 from outside its own windows: the windows, the
     /// children down, everything back to the first component.
     pub fn open(&mut self, vui: &Vui, r: &dyn Raster) {
@@ -940,3 +941,7 @@ mod tests {
         assert_eq!(w.menu.list.sel, 1);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/craftwnd.rs"]
+mod stone_ui;

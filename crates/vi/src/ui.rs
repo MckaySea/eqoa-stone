@@ -93,7 +93,53 @@ pub struct VBar {
     pub t: f32,
 }
 
+/// A piece of the game's window art a client's skin may draw in its own way
+/// (`Raster::skin`). The numbers are atlas ids.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Skin {
+    /// a filled panel and its frame (the frame's top left corner)
+    Panel(i32),
+    /// a frame alone, round what is drawn already
+    Frame(i32),
+    /// a tiled fill
+    Fill(i32),
+    /// the frame round a window's rows or fields
+    Inset,
+    /// a captioned or button bar, its left cap; the text is drawn after
+    Bar(i32),
+    /// an ability row's plate
+    Plate,
+    /// a list's scroll bar: the knob's size and place
+    Track([i32; 2], f32),
+    /// a slider: the knob's place, and whether its side arrows show
+    Slider(f32, bool),
+    /// a small mark or a button's glyph, and its mirror flags
+    Mark(i32, u32),
+    /// a studded rail across a full-screen window
+    Rail,
+    /// the row a window's tick is on: whole (its text centred), or lit from the
+    /// tick's side
+    Row(bool),
+    /// a HUD slot: 0 its ground, 1 the ring of the chosen one, 2 of the one
+    /// under the mouse, 3 out of reach, 4 too little power, 5 just come ready,
+    /// 6 the chip its key's label is on
+    Slot(u8),
+    /// a HUD tab, and whether it is the one shown
+    Tab(bool),
+    /// the ground of a word over the HUD
+    Tip,
+}
+
 pub trait Raster {
+    /// Draws `piece` over `at` .. `at + size` in the client's own skin; false
+    /// (every raster but a skinned one) leaves the game's art to be drawn.
+    fn skin(&mut self, _piece: Skin, _at: [i32; 2], _size: [i32; 2], _alpha: f32) -> bool {
+        false
+    }
+    /// Whether a skin is on: its text has no shadow under it.
+    fn skinned(&self) -> bool {
+        false
+    }
     /// `Blit(i, flags, at, a, b, m, alpha)`: texels `a` .. `a + b`, `b`
     /// big at `at`, mirrored by `flags & 3`.
     fn blit(&mut self, id: u32, flags: u32, at: [i32; 2], a: [i32; 2], b: [i32; 2], mode: i32, alpha: f32);
@@ -119,6 +165,11 @@ pub trait Raster {
     /// `GetStringWidth`: each glyph's width plus one, `'?'` for a missing
     /// one, -1 when that is missing too.
     fn string_width(&self, s: &[u16]) -> i32;
+    /// `s`'s width at the font's own size, for `draw_string_scaled`, where a
+    /// skin sets a window's words smaller.
+    fn full_width(&self, s: &[u16]) -> i32 {
+        self.string_width(s)
+    }
     /// `GetPointSize`: the font's height.
     fn point_size(&self) -> i32;
     fn viewport(&self) -> [i32; 4];
@@ -174,6 +225,9 @@ impl Vui {
 
     /// `BlitEx(id, at, m, alpha, flags)`.
     pub fn blit_ex(&self, ui: &mut dyn Raster, id: i32, at: [i32; 2], mode: i32, alpha: f32, flags: u32) {
+        if ui.skinned() && ui.skin(Skin::Mark(id, flags), at, self.entry(id).uv1, alpha) {
+            return;
+        }
         self.blit_ex_size(ui, id, at, [-1, -1], mode, alpha, flags);
     }
 
@@ -187,6 +241,9 @@ impl Vui {
     /// `Blit(id, at)`: the entry's own mode, alpha and flags.
     pub fn blit(&self, ui: &mut dyn Raster, id: i32, at: [i32; 2]) {
         let e = self.entry(id);
+        if ui.skinned() && ui.skin(Skin::Mark(id, e.flags), at, e.uv1, e.alpha) {
+            return;
+        }
         self.blit_ex_size(ui, id, at, [-1, -1], e.mode, e.alpha, e.flags);
     }
 
@@ -231,6 +288,9 @@ impl Vui {
     pub fn blit_frame(&self, ui: &mut dyn Raster, at: [i32; 2], size: [i32; 2], fp: &FrameParam, mode: i32, alpha: f32, left: bool) {
         let w = size[0];
         if w <= 0 || size[1] <= 0 {
+            return;
+        }
+        if ui.skin(Skin::Frame(fp.tl.0), at, size, alpha) {
             return;
         }
         let tl = at;
@@ -287,6 +347,12 @@ impl Vui {
     /// `BlitAbilityIcon(at, idx, m, alpha)`: the ability row's plate, left
     /// cap 77, the middle 80 (idx 0) or 79, the right cap 78.
     pub fn blit_ability_icon(&self, ui: &mut dyn Raster, at: [i32; 2], idx: i32, mode: i32, alpha: f32) {
+        if ui.skinned() {
+            let size = [self.entry(77).uv1[0] + self.entry(80).uv1[0] + self.entry(78).uv1[0], self.entry(80).uv1[1]];
+            if ui.skin(Skin::Plate, at, size, alpha) {
+                return;
+            }
+        }
         let mut p = at;
         let l = self.entry(77);
         self.blit_ex(ui, 77, p, mode, alpha, 0);
@@ -301,6 +367,9 @@ impl Vui {
     /// `StretchBlitEx(id, at, size, m, alpha)`: the entry's texels drawn
     /// `size` big.
     pub fn stretch_blit_ex(&self, ui: &mut dyn Raster, id: i32, at: [i32; 2], size: [i32; 2], mode: i32, alpha: f32) {
+        if ui.skin(Skin::Fill(id), at, size, alpha) {
+            return;
+        }
         let e = self.entry(id);
         ui.stretch_blit(self.entry_id(&e), 0, at, size, e.uv0, e.uv1, mode, alpha);
     }
@@ -309,6 +378,10 @@ impl Vui {
     /// and bottom and `ny` down the sides (the left only when `left`).
     pub fn blit_studded_frame(&self, ui: &mut dyn Raster, at: [i32; 2], size: [i32; 2], fp: &FrameParam, studs: &FrameParam, nx: i32, ny: i32, mode: i32, alpha: f32, left: bool) {
         self.blit_frame(ui, at, size, fp, mode, alpha, left);
+        // a skin's frame has no studs
+        if ui.skinned() {
+            return;
+        }
         let mut p = at;
         let e = self.entry(studs.top.0);
         let step = size[0] / (nx + 1) - e.uv1[0] / 2;
@@ -346,6 +419,9 @@ impl Vui {
     /// `BlitFillStuddedFrame`: `fill` inside the corners, then the studded
     /// frame.
     pub fn blit_fill_studded_frame(&self, ui: &mut dyn Raster, at: [i32; 2], size: [i32; 2], fp: &FrameParam, studs: &FrameParam, fill: i32, nx: i32, ny: i32, mode: i32, alpha: f32, left: bool) {
+        if ui.skin(Skin::Panel(fp.tl.0), at, size, alpha) {
+            return;
+        }
         let (e0, e1) = (self.entry(fp.tl.0), self.entry(fp.br.0));
         let p = [at[0] + e0.uv1[0], at[1] + e0.uv1[1]];
         let sz = [size[0] - e0.uv1[0] - e1.uv1[0], size[1] - e0.uv1[1] - e1.uv1[1]];
@@ -356,6 +432,9 @@ impl Vui {
     /// `BlitStuddedHorz`: the bar across `w`, then `n` studs along it.
     pub fn blit_studded_horz(&self, ui: &mut dyn Raster, at: [i32; 2], bar: i32, stud: i32, w: i32, n: i32, mode: i32, alpha: f32, flags: u32) {
         if w <= 0 {
+            return;
+        }
+        if ui.skin(Skin::Rail, at, [w, self.entry(bar).uv1[1]], alpha) {
             return;
         }
         let mut p = at;
@@ -386,6 +465,9 @@ impl Vui {
 
     /// `BlitFillFrame`: `fill` tiled inside the corners, then the frame.
     pub fn blit_fill_frame(&self, ui: &mut dyn Raster, at: [i32; 2], size: [i32; 2], fp: &FrameParam, fill: i32, mode: i32, alpha: f32, left: bool) {
+        if ui.skin(Skin::Panel(fp.tl.0), at, size, alpha) {
+            return;
+        }
         let (e0, e1) = (self.entry(fp.tl.0), self.entry(fp.br.0));
         let p = [at[0] + e0.uv1[0], at[1] + e0.uv1[1]];
         let sz = [size[0] - e0.uv1[0] - e1.uv1[0], size[1] - e0.uv1[1] - e1.uv1[1]];
@@ -396,6 +478,9 @@ impl Vui {
     /// `BlitRect`: a row-1 entry tiled over the rectangle (the last column
     /// and row cut to fit), else entry `x00` stretched over it.
     pub fn blit_rect(&self, ui: &mut dyn Raster, id: i32, at: [i32; 2], size: [i32; 2], mode: i32, alpha: f32) {
+        if ui.skin(Skin::Fill(id), at, size, alpha) {
+            return;
+        }
         let e = self.entry(id);
         let mut p = at;
         let mut d = [0, 0];
@@ -429,16 +514,18 @@ impl Vui {
     /// the middle across, the end cap mirrored, and the text on it.
     pub fn blit_bar(&self, ui: &mut dyn Raster, s: &[u16], c: [f32; 4], at: [i32; 2], end: i32, mid: i32, w: i32, mode: i32, alpha: f32, just: u32, shadow: bool) {
         let (e1, e2) = (self.entry(end), self.entry(mid));
-        let mut p = at;
-        self.blit_ex(ui, end, p, mode, alpha, 0);
-        p[0] += e1.uv1[0];
-        if e2.row == 1 {
-            self.blit_horz(ui, p, mid, w - e1.uv1[0] * 2, mode, alpha, 0);
-        } else {
-            self.blit_ex_size(ui, mid, p, [w - e1.uv1[0] * 2, e2.uv1[1]], mode, alpha, 0);
+        if !ui.skin(Skin::Bar(end), at, [w, e2.uv1[1]], alpha) {
+            let mut p = at;
+            self.blit_ex(ui, end, p, mode, alpha, 0);
+            p[0] += e1.uv1[0];
+            if e2.row == 1 {
+                self.blit_horz(ui, p, mid, w - e1.uv1[0] * 2, mode, alpha, 0);
+            } else {
+                self.blit_ex_size(ui, mid, p, [w - e1.uv1[0] * 2, e2.uv1[1]], mode, alpha, 0);
+            }
+            p[0] = at[0] + w - e1.uv1[0];
+            self.blit_ex(ui, end, p, mode, alpha, 1);
         }
-        p[0] = at[0] + w - e1.uv1[0];
-        self.blit_ex(ui, end, p, mode, alpha, 1);
         let off = [0, 3];
         let tp = if just == 1 {
             [at[0] + e1.uv1[0] - off[0], at[1] + e2.uv1[1] / 2 - off[1]]
@@ -452,16 +539,18 @@ impl Vui {
     /// three-piece bar (its own left and right caps), and the text on it.
     pub fn blit_bar3(&self, ui: &mut dyn Raster, s: &[u16], c: [f32; 4], at: [i32; 2], left: i32, right: i32, mid: i32, w: i32, mode: i32, alpha: f32, just: u32, shadow: bool) {
         let (e1, e2, e3) = (self.entry(left), self.entry(right), self.entry(mid));
-        let mut p = at;
-        self.blit_ex(ui, left, p, mode, alpha, 0);
-        p[0] += e1.uv1[0];
-        if e3.row == 1 {
-            self.blit_horz(ui, p, mid, w - e1.uv1[0] - e2.uv1[0], mode, alpha, 0);
-        } else {
-            self.blit_ex_size(ui, mid, p, [w - e1.uv1[0] - e2.uv1[0], e3.uv1[1]], mode, alpha, 0);
+        if !ui.skin(Skin::Bar(left), at, [w, e3.uv1[1]], alpha) {
+            let mut p = at;
+            self.blit_ex(ui, left, p, mode, alpha, 0);
+            p[0] += e1.uv1[0];
+            if e3.row == 1 {
+                self.blit_horz(ui, p, mid, w - e1.uv1[0] - e2.uv1[0], mode, alpha, 0);
+            } else {
+                self.blit_ex_size(ui, mid, p, [w - e1.uv1[0] - e2.uv1[0], e3.uv1[1]], mode, alpha, 0);
+            }
+            p[0] = at[0] + w - e2.uv1[0];
+            self.blit_ex(ui, right, p, mode, alpha, 0);
         }
-        p[0] = at[0] + w - e2.uv1[0];
-        self.blit_ex(ui, right, p, mode, alpha, 0);
         let off = [0, 3];
         let tp = if just == 1 {
             [at[0] + e1.uv1[0] - off[0], at[1] + e3.uv1[1] / 2 - off[1]]
@@ -489,7 +578,7 @@ impl Vui {
     /// `DrawStringEx`: a black shadow 2 down and right, then the text (the
     /// font's colour is set for each and put back).
     pub fn draw_string_ex(&self, ui: &mut dyn Raster, s: &[u16], x: i32, y: i32, c: [f32; 4], shadow: bool) {
-        if shadow {
+        if shadow && !ui.skinned() {
             ui.draw_string([x + 2, y + 2], [0.0, 0.0, 0.0, c[3]], s);
         }
         ui.draw_string([x, y], c, s);
@@ -503,7 +592,7 @@ impl Vui {
 
     /// `DrawCenteredStringEx`.
     pub fn draw_centered_string_ex(&self, ui: &mut dyn Raster, s: &[u16], x: i32, y: i32, c: [f32; 4], mode: u32, shadow: bool) {
-        if shadow {
+        if shadow && !ui.skinned() {
             ui.draw_centered_string([x + 2, y + 2], [0.0, 0.0, 0.0, c[3]], s, mode);
         }
         ui.draw_centered_string([x, y], c, s, mode);
@@ -699,6 +788,15 @@ impl Window {
         self.dir = 1.0;
     }
 
+    /// The opening or closing a frame on, of a window something else draws.
+    pub fn step_open(&mut self) {
+        if self.dir > 0.0 {
+            self.open = (self.open + 0.15).min(1.0);
+        } else {
+            self.open = if self.open - 0.2 < 0.0 { 0.0 } else { self.open - 0.2 };
+        }
+    }
+
     /// `Close(now)`.
     pub fn close(&mut self, now: bool) {
         if now {
@@ -736,11 +834,7 @@ impl Window {
     /// Draw the window with a caller-selected opacity for the translucent panel.
     pub fn draw_with_panel_opacity(&mut self, vui: &Vui, ui: &mut dyn Raster, opacity: f32) -> bool {
         let fp = frame_sets();
-        if self.dir > 0.0 {
-            self.open = (self.open + 0.15).min(1.0);
-        } else {
-            self.open = if self.open - 0.2 < 0.0 { 0.0 } else { self.open - 0.2 };
-        }
+        self.step_open();
         let k = 1.0 - self.open;
         let k = 1.0 - k * k;
         let (ctr, size) = (self.center, self.size);
@@ -796,8 +890,11 @@ impl Window {
     pub fn draw_vscroll_bar(&self, vui: &Vui, ui: &mut dyn Raster, at: [i32; 2], h: i32, t: f32) -> Option<VBar> {
         if !ui.native_list_scrollbars() { return None; }
         let e = vui.entry(84);
-        vui.blit_vert_bar(ui, at, 81, 83, 82, h, 3, self.open);
-        if (0.0..=1.0).contains(&t) {
+        let skinned = ui.skin(Skin::Track(e.uv1, t), at, [vui.entry(81).uv1[0], h], self.open);
+        if !skinned {
+            vui.blit_vert_bar(ui, at, 81, 83, 82, h, 3, self.open);
+        }
+        if !skinned && (0.0..=1.0).contains(&t) {
             let p = [at[0] - 1, at[1] + (t * (h - e.uv1[1]) as f32) as i32];
             vui.blit_ex(ui, e.x00, p, 3, self.open, 0);
         }
@@ -942,6 +1039,9 @@ impl Window {
     pub fn tick_r(&self, vui: &Vui, ui: &mut dyn Raster, x: i32, row: i32, pulse: bool) {
         let at = self.row_center(vui, ui, row);
         let at = [self.center[0] - (self.size[0] >> 1) + x - 16, at[1] - 5];
+        if ui.skinned() && ui.skin(Skin::Row(false), [at[0] - 2, at[1] - 3], [(self.size[0] - x).max(40), 17], self.open) {
+            return;
+        }
         vui.blit_ex(ui, 89, at, 3, if pulse { self.tick_pulse(vui.time) } else { 1.0 }, 0);
     }
 
@@ -969,8 +1069,10 @@ impl Window {
         let at = [pos[0] - 4, pos[1] - 3];
         let sz = [size[0] + 8, if flags & 0x40 != 0 { size[1] } else { size[1] + 4 }];
         let fp = FrameParam { tl: (101, 0), top: (102, 0), tr: (103, 0), right: (104, 0), br: (106, 0), bottom: (102, 0), bl: (105, 0), left: (104, 0) };
-        vui.stretch_blit_ex(ui, 61, at, sz, 3, self.open * 0.1);
-        vui.blit_frame(ui, at, sz, &fp, 0, self.open, true);
+        if !ui.skin(Skin::Inset, at, sz, self.open) {
+            vui.stretch_blit_ex(ui, 61, at, sz, 3, self.open * 0.1);
+            vui.blit_frame(ui, at, sz, &fp, 0, self.open, true);
+        }
         let e = vui.entry(128);
         if flags & 0x20 != 0 {
             let aw = e.uv1[0] + 3;
@@ -986,8 +1088,11 @@ impl Window {
     pub fn draw_hscroll(&self, vui: &Vui, ui: &mut dyn Raster, x: i32, row: i32, w: i32, t: f32, flags: u32) {
         let mut pos = [self.top_left()[0] + x, self.row_center(vui, ui, row)[1] - 4];
         let size = [w, 16];
-        vui.blit_bar(ui, &[], [0.0; 4], pos, 165, 164, size[0], 3, self.open, 0, true);
         let e = vui.entry(166);
+        let skinned = ui.skin(Skin::Slider(t, flags & 0x20 != 0), pos, size, self.open);
+        if !skinned {
+            vui.blit_bar(ui, &[], [0.0; 4], pos, 165, 164, size[0], 3, self.open, 0, true);
+        }
         if flags & 0x20 != 0 {
             let a = vui.entry(128);
             let aw = a.uv1[0] + 3;
@@ -996,7 +1101,9 @@ impl Window {
             vui.blit_ex(ui, 128, [pos[0] + size[0] + 3, pos[1] - 3], 3, p, 1);
         }
         pos[0] += (t * (size[0] - e.uv1[0]) as f32) as i32;
-        vui.blit_ex(ui, e.x00, pos, 3, self.open, 0);
+        if !skinned {
+            vui.blit_ex(ui, e.x00, pos, 3, self.open, 0);
+        }
     }
 
     /// `DrawFrameVScroll(x, row, w, rows, t)`: the frame with a scroll bar

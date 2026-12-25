@@ -19,9 +19,9 @@ use net::dump::ItemList;
 use vi::ui::{Raster, UI_COLORS, Vui, Window, wide};
 
 /// `sStats`: (stat, caption, description).
-const STATS: [(i32, i32); 7] = [(0, 248), (1, 249), (2, 250), (3, 251), (4, 252), (5, 253), (6, 254)];
+pub(crate) const STATS: [(i32, i32); 7] = [(0, 248), (1, 249), (2, 250), (3, 251), (4, 252), (5, 253), (6, 254)];
 /// `sDetails`: (stat, caption).
-const DETAILS: [(i32, i32); 9] = [(14, 242), (7, 233), (9, 466), (24, 48), (25, 483), (26, 484), (27, 485), (22, 486), (23, 487)];
+pub(crate) const DETAILS: [(i32, i32); 9] = [(14, 242), (7, 233), (9, 466), (24, 48), (25, 483), (26, 484), (27, 485), (22, 486), (23, 487)];
 /// `sStatWords` (`FindStatWord`): (word, stat).
 const STAT_WORDS: [(i32, i32); 19] = [(226, 0), (227, 1), (228, 2), (229, 3), (230, 4), (231, 5), (232, 6), (234, 8), (496, 10), (240, 12), (241, 13), (242, 14), (447, 24), (451, 25), (450, 26), (452, 27), (449, 23), (448, 22), (1203, 28)];
 /// `VIClassDef::m_statMask` by class (`IsStatHighlighted`).
@@ -74,7 +74,7 @@ pub struct Data<'a> {
 
 impl Data<'_> {
     /// `IsStatHighlighted(class, stat)`.
-    fn highlighted(&self, stat: i32) -> bool {
+    pub(crate) fn highlighted(&self, stat: i32) -> bool {
         (0..7).contains(&stat) && (0..15).contains(&self.class) && (STAT_MASKS[self.class as usize] >> stat) & 1 != 0
     }
 
@@ -84,12 +84,12 @@ impl Data<'_> {
     }
 
     /// `GetP44Total(i)`: the cap with the mastery bonus for stat `i`.
-    fn cap(&self, i: i32) -> i32 {
+    pub(crate) fn cap(&self, i: i32) -> i32 {
         stat_cap(self.p44, self.bonuses, i)
     }
 
     /// `FindStat(i, stat)`: an equipped item's bonus to `stat`.
-    fn find_stat(&self, i: usize, stat: i32) -> Option<i64> {
+    pub(crate) fn find_stat(&self, i: usize, stat: i32) -> Option<i64> {
         let it = self.inv.items.get(i)?;
         if it.equip_slot == -1 {
             return None;

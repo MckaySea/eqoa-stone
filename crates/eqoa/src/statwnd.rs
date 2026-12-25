@@ -199,7 +199,11 @@ pub fn draw(ui: &mut UiRaster, f: &Facts, title: &str, word: &dyn Fn(i32) -> Str
     let (es, sections) = entries(f, word);
     let p = panel(sections);
     let r = p.rect.map(|v| v as f32);
-    ui.solid(3, BACK, corners(r));
+    if crate::skin::stone::on() {
+        ui.shape(crate::skin::shape::Shape::Round, [r[0] - 3.0, r[1] - 3.0, r[2] - r[0] + 6.0, r[3] - r[1] + 6.0], 5.0, crate::skin::paint::PANEL);
+    } else {
+        ui.solid(3, BACK, corners(r));
+    }
     ui.solid(3, HEAD_BACK, corners([r[0], r[1], r[2], r[1] + HEAD_H as f32]));
     for &s in &sections[..gaps_in(sections)] {
         let y = row_top(&p, sections, s) as f32 - GAP as f32 / 2.0 - 1.0;

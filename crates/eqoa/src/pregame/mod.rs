@@ -547,3 +547,7 @@ impl Pregame {
         }
     }
 }
+
+// Stone UI (hook)
+#[path = "../stone/pregame.rs"]
+mod stone_ui;

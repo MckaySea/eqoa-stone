@@ -16,6 +16,8 @@ fn offline_pc_cursor_menu() {
     settings::testing::reset(false);
     hudlayout::testing_reset();
     settings::set_ui_mode(true).unwrap();
+    // the full page's, by its keys
+    settings::set_client(settings::client().stone_with(|s| s.popups = false));
     let mut p = fixture_play();
     p.session.conn = None;
     let mut world = World::new(lib, &source, &mut p);
@@ -24,7 +26,7 @@ fn offline_pc_cursor_menu() {
     p.open_options();
     // Extended > HUD > Mouse. Choose Menu Arrow and the smallest size.
     for k in [key::DOWN, key::DOWN, key::DOWN, key::CROSS, key::DOWN, key::CROSS,
-        key::DOWN, key::DOWN, key::DOWN, key::DOWN, key::DOWN, key::DOWN, key::DOWN, key::CROSS,
+        key::DOWN, key::DOWN, key::DOWN, key::DOWN, key::DOWN, key::DOWN, key::DOWN, key::DOWN, key::CROSS,
         key::DOWN, key::DOWN, key::DOWN, key::DOWN, key::CROSS, key::DOWN, key::LEFT] {
         p.panel_key(k, true);
         p.panel_key(k, false);
@@ -72,6 +74,7 @@ fn offline_color_vision() {
     p.entities.slots[1].as_mut().unwrap().p19 = 128;
     settings::set_ui_mode(true).unwrap();
     capture(&mut p, (640, 480), "pc.png");
+    settings::set_client(settings::client().stone_with(|s| s.popups = false));
     p.open_options();
     assert_eq!(p.mode, 34);
     let press = |p: &mut Play, k| {
@@ -213,6 +216,8 @@ fn check_hits(world: &mut World, p: &mut Play, size: Size, original: [Rect;2]) {
     assert!(!p.map.mini_contains(pixel(size, [mini[0] - 4., rim[1]])), "beyond the drawn left roller");
     assert!(hit(p, size, rim) && p.map.open, "clicking the resized minimap opens the map");
     p.map.close();
+    // (with an enemy targeted a click there is for the heals: `allyplay`)
+    p.target = u32::MAX;
     assert!(hit(p, size, in_rect(rect(Piece::Player), 0.91, 0.52)));
     assert_eq!(p.target, 0x100, "clicking the scaled player's status bars targets self");
     p.target = 0x200;
@@ -429,6 +434,7 @@ fn offline_buff_tooltip_above_a_moved_bar() {
         left_ms: 240_000, removable: true, stacks: 0,
     }).collect();
     let black = p.hud.as_ref().unwrap().1.surface(vi::ui::icon_id("black")).unwrap();
+    let white = p.hud.as_ref().unwrap().1.white.unwrap();
     for (pc, mode, scale) in [(true, "pc", 100), (false, "controller", 125)] {
         crate::settings::set_ui_mode(pc).unwrap();
         // Move the stacked spells out of the way so the buff row is visible.
@@ -443,7 +449,7 @@ fn offline_buff_tooltip_above_a_moved_bar() {
         assert_eq!(rect(Piece::Effects), bar, "the tooltip must not move or enlarge the bar");
         crate::texpack::write_png(&out.join(format!("buff-tooltip-{mode}.png")), size.0, size.1, &world.pixels(&p, size)).unwrap();
         let ui = world.renderer.ui.as_ref().unwrap();
-        let tip = ui.quads.iter().rev().find(|q| q.tex == black && q.color[3] == 0.8
+        let tip = ui.quads.iter().rev().find(|q| ((q.tex == black && q.color[3] == 0.8) || q.color == crate::skin::window::TIP || (crate::skin::stone::on() && q.tex == white))
             && q.pos[0][0] < icon[0] && q.pos[2][0] > icon[0] && (q.pos[2][1] - bar[1]).abs() < 6.)
             .expect("tooltip backdrop above the hovered buff");
         let [l, t, r, b] = tip.clip.unwrap_or([0, 0, 640, 448]);
@@ -584,6 +590,9 @@ fn offline_resized_hud_inputs_and_timed_chat() {
     crate::settings::testing::reset(false);
     hudlayout::testing_reset();
     crate::settings::set_ui_mode(true).unwrap();
+    // (the player's own tabs: Tells in the first)
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.chat_channels = false));
+    crate::settings::save_client().unwrap();
     crate::settings::set_chat_detached(1, true).unwrap();
     let mut p = fixture_play();
     for i in 0..15 { p.add_chat(format!("Tester tells you, 'Line {i}.'"), [1.;4]); }

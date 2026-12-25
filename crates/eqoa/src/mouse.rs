@@ -312,6 +312,8 @@ struct Press {
     /// the mouse's own motion since the press: past the slop it drags too
     /// (a pointer held from the press keeps the cursor still)
     travel: (f64, f64),
+    /// it went down on a window, not the world (`Mouse::over_ui`)
+    ui: bool,
 }
 
 /// The pointer as the look holds it.
@@ -335,6 +337,11 @@ pub enum Grab {
 #[derive(Debug, Default)]
 pub struct Mouse {
     pub cursor: (f64, f64),
+    /// A window has the pointer (`Play::look_free`), told before each press: the
+    /// press looks round nowhere, and is a click unless the cursor itself goes far
+    /// with it. The mouse's own counts are no measure there: a quick one gives
+    /// more than the slop's in any click.
+    pub over_ui: bool,
     press: Option<Press>,
     /// the left and the right button held
     held: [bool; 2],
@@ -419,10 +426,10 @@ impl Mouse {
         self.cursor = (x, y);
         let looks = !self.raw || self.grab == Grab::Confined;
         if let Some(p) = self.press.as_mut() {
-            if !p.dragged && ((x - p.at.0).powi(2) + (y - p.at.1).powi(2)).sqrt() > SLOP {
+            if !p.dragged && ((x - p.at.0).powi(2) + (y - p.at.1).powi(2)).sqrt() > if p.ui { UI_SLOP } else { SLOP } {
                 p.dragged = true;
             }
-            if p.dragged && looks {
+            if p.dragged && looks && !p.ui {
                 self.look.0 += dx;
                 self.look.1 += dy;
             }
@@ -455,7 +462,7 @@ impl Mouse {
         if self.grab == Grab::Confined {
             return;
         }
-        let Some(p) = self.press.as_mut() else { return };
+        let Some(p) = self.press.as_mut().filter(|p| !p.ui) else { return };
         p.travel.0 += dx;
         p.travel.1 += dy;
         if !p.dragged && (p.travel.0.powi(2) + p.travel.1.powi(2)).sqrt() > SLOP {
@@ -485,7 +492,7 @@ impl Mouse {
         self.held[right as usize] = down;
         if down {
             match self.press.as_mut() {
-                None => self.press = Some(Press { right, at: self.cursor, dragged: false, travel: (0.0, 0.0) }),
+                None => self.press = Some(Press { right, at: self.cursor, dragged: false, travel: (0.0, 0.0), ui: self.over_ui }),
                 Some(p) => p.dragged = true,
             }
             return None;
@@ -642,7 +649,7 @@ impl Mouse {
         if !free && self.grab != Grab::Free {
             self.release_all();
         }
-        let want = free && self.press.is_some_and(|p| p.dragged || self.at_press);
+        let want = free && self.press.is_some_and(|p| !p.ui && (p.dragged || self.at_press));
         match (want, self.grab) {
             (true, Grab::Free) => {
                 self.home = self.press.map_or(self.cursor, |p| p.at);
@@ -1149,6 +1156,29 @@ pub fn to_segment(p: glam::Vec2, a: glam::Vec2, b: glam::Vec2) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On a window a press is a click however the hand shakes (the mouse's own
+    /// counts say nothing, the cursor may go a little way), looks nowhere and takes
+    /// no pointer; pulled far off it is none.
+    #[test]
+    fn a_click_on_a_window_survives_a_moving_hand() {
+        let t0 = Instant::now();
+        let mut m = Mouse { over_ui: true, ..Default::default() };
+        m.moved(100.0, 100.0);
+        m.button(false, true, t0);
+        m.motion(14.0, -9.0);
+        m.moved(112.0, 91.0);
+        assert!(!m.dragging() && m.look == (0.0, 0.0) && m.grab_change(true).is_none());
+        assert_eq!(m.button(false, false, t0), Some(Click::Target(100.0, 100.0)));
+        m.button(false, true, t0 + Duration::from_millis(900));
+        m.moved(300.0, 100.0);
+        assert_eq!((m.button(false, false, t0 + Duration::from_millis(950)), m.look), (None, (0.0, 0.0)));
+        // the control: the same shake over the world is a look
+        m.over_ui = false;
+        m.button(false, true, t0 + Duration::from_millis(2000));
+        m.motion(14.0, -9.0);
+        assert!(m.dragging());
+    }
 
     #[test]
     fn a_still_press_clicks_a_moved_one_drags() {
@@ -2282,3 +2312,9 @@ mod tests {
         }
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/mouse.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

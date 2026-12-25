@@ -1407,3 +1407,7 @@ mod tests {
         assert!(t.0.iter().any(|(_, s)| s.contains(SORT)) && !t.0.iter().any(|(_, s)| s == "Order"), "the client's legend");
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/wholist.rs"]
+mod stone_ui;

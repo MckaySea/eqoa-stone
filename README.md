@@ -72,7 +72,7 @@ or a browser (each described where it lives below):
 - **Chat lines to the clipboard** (the user's of 2026-11-07, `chat`): with a mouse, natively and in a
   page (not on a phone), a drag over the chat box picks whole lines, on past its edges through the
   1,000 kept, and the Copy key takes them as plain text, a line a row, the game's `|` codes out; with
-  none picked and no edit box up, the newest line. Esc or a click elsewhere clears them. The game's
+  none picked and no edit box up, the newest line (not in the PC interface, whose Ctrl+C is the character's window then). Esc or a click elsewhere clears them. The game's
   chat is drawn as it was, the highlight over it; a click on a line is still the chat line, and a drag
   anywhere else still the camera.
 - **PC or Controller** is the first choice in Options. Press F10 on the keyboard
@@ -106,7 +106,8 @@ or a browser (each described where it lives below):
   The second bar appears on the PC HUD and with **Stacked Spell Bars**
   in the controller interface. You can bind its slots in **Options → Controls**.
 - **PC and Controller HUD layouts**. Type `/hud` to arrange the visible HUD. Drag a piece
-  to move it or drag a gold corner arrow to scale it from **50% to 200%**.
+  to move it or drag a gold corner arrow to scale it from **40% to 300%**. In the PC
+  interface a piece's handles also come up in play while the mouse rests on it.
   Each interface keeps its own sizes, positions and pins. **Map Tooltip** appears
   beside the minimap by default. Drag or pin it independently of **Quick Bars**
   to choose where map details appear. Use **Resize** on Chat to change
@@ -934,6 +935,14 @@ or a browser (each described where it lives below):
   new goes on the wire (any server, a PS2's too). The auto slots are kept per character
   (`autocast.opt`, by the ability's id); Extended > Combat: Auto-Cast (on: no slot is auto
   until marked), Auto-Cast Group Heals, Auto-Cast Take Turns, Auto Target and Auto Target Swap.
+- **Cast bar** (`castbar.rs`): while the player casts, a bar above the ability bars (the
+  `SpellBars` piece as the last HUD frame drew it, so Move HUD's moves and size carry it)
+  fills over the own 0x00B1's cast time, with the ability's name (from the 0x0032 asked
+  for: a press, Auto-Cast) and the seconds left to a tenth (`1.4s`). A
+  landed cast shows full and green (Done) for a moment; when the game ends it early (the
+  player's death) the bar holds where it got to, in red, and says Interrupted, then goes;
+  a world change or a disconnect clears it. Instant casts (0 ms) show no bar, and the
+  controller interface's carousel (no stacked bars drawn) shows none.
 - **Weapon Swap Back** (a GM's of 2026-11-16, "I have 2 swords equipped / I hit button to
   switch to bow, I now have bow / I go and hit the same button again, and now its those same 2
   swords"; work board 1581; `gear::use_message`): with Extended > Other > Combat > Weapon Swap
@@ -1458,6 +1467,86 @@ or a browser (each described where it lives below):
   face is far from the game's eye (an illusion of another size) keeps the
   game's first person, as do Freecam's view, the start menu's framing, the
   manual camera and death. Off, nothing changes; the server hears nothing of it.
+- **The PC interface's extras** (2026-12-23; `extras`, `chatlook`, `hudlayout::draw_handles`;
+  none on the Controller interface, and on a server that turns the client's additions off, `settings::qol`,
+  no notices, glow or cues). No server is asked for anything new: each does what a menu entry, a key or a typed
+  command already did.
+  - **Channel Tabs** (Extended > Chat > Chat Tabs, on by default): Main and a tab for Say, Party (the raid too),
+    Guild, Tells, Shout, Combat and System; off, the player's own routes to three tabs. A line typed in a channel's
+    tab goes to that channel.
+  - **Drag to Move & Resize** (HUD > Look & Alerts, on by default): the handles of the piece the mouse rests on, in
+    play; what they keep is Move HUD's layout.
+  - **Junk and locked** (`itemmarks.opt`, by an item's name): Sell Junk at a merchant, after a question, one sale
+    at a time as the server answers; a locked item is never sold, auctioned or destroyed by this client.
+  - **The two-sided page** at a merchant and in the bank (`extras::shelf`), with a search; **search** in the
+    inventory and the abilities; **Quick Search** (Ctrl+Space).
+  - **Find a Place** (Ctrl+F over the map): a town, zone, camp, creature or merchant looked up in the client's own lists
+    (Find's, below; `extras/places.rs` is written by `tools/gen_places.py` from EQOA-Data's map sheet) and the map's waypoint put there;
+    nothing walks the player to it. **Nearby** (Ctrl+T): the named creatures and players in view, nearest first, by a
+    name or a kind, and Enter targets one, as a click on it does (`extras::finder`).
+  - **Pop-up Windows** (HUD > Look & Alerts, on by default; `floats`; the mouse and keys, a pad has the full pages):
+    the bags (B, or Ctrl+B), the character (C, the client's own: the player's body from `pregame::figure` in a picture of
+    its own, `floats::portrait`, in every wear slot), the abilities (I; one clicked has the bars' slots to choose from), the quests (J), the friends, ignored,
+    guild and who lists, the group search (`floats::group`: several classes and races at once, the levels, what was found beside them),
+    the factions (`floats::standings`: every page asked for in turn, one list to search and sort) and class mastery
+    (`floats::mastery`: to be had, owned and locked, the chosen one's node beside them), all drawn by the client over the
+    world with `floats::pane`'s pieces, `VIWndGame`'s mode left at 0; and the auction house (P; `floats::auction`, `play::houseplay`:
+    0x1205's own requests, a search's pages asked for one after another into one list to sort, five at a time; the player's lots and
+    bids; the bank's things put up, with the banker the bank was last opened by still within 10). Several at once;
+    play has the keyboard but for a line being typed in. Their places, sizes and scales are `floats.opt`, by window.
+    What they send is what the pages send (0x003E, 0x003C, 61, 0x0033, 0x003A, 0x007D and the lists' own). The merchant
+    (`floats::shop`), the bank (`floats::vault`) and a trade (`floats::swap`) come up beside the bags, which take part: what is
+    right-clicked in them is sold, stored or offered (`play::shopplay`: 0x004A, 0x004B, 0x1254, 0x1255 and 0x0056 as the pages
+    send them, a request at a time; the bank's to the banker it was opened by), how many asked by `floats::count`; each goes
+    as the player walks 18 away. Escape's menu (`floats::escape`) is the start menu's own tree laid open, its entries
+    `start_actions`'; training (`floats::training`) spends as the trainer does (0x001D); and the settings (`floats::settings`)
+    are the Options window's own model (`options::WndOptions`, its pop-up half), saved, put back and captured by it. A corpse
+    (`floats::loot`, `play::lootplay`) comes up with its first thing under the pointer (Loot at the Mouse, Loot & Inventory):
+    a click takes one (0x0019), E or the loot key again all (0x001A), Shift with the loot key all with no window; what cannot
+    be taken says why (`loot::keep`, `inventory::add_item`'s own rules); a master looter's members are beside it. The Macros
+    page, dialogs, mail, support, recipes and a duel's wager are full windows still.
+  - **Find** (Ctrl+F; `floats::find`, `play::findplay`): one search through the map's places, camps and coaches, the quest
+    guide's people, creatures and quests, and EQOA-Data's items, spells, class masteries and quest guides (`extras::database`,
+    `extras/database.txt.gz`, written by `tools/gen_database.py`), with what is known of the one picked and links between them; the
+    map's waypoint for what stands somewhere. Over the map, or with the pop-ups off, `extras::finder`'s box has the places.
+  - **A creature's drops** (`floats::drops`): the right click's window (`mobwnd`) as a pop-up: 0x7EFC's rows by their chance,
+    with each thing's picture and numbers. The server sends names; the numbers are the server's own record where the client has been
+    shown one, else EQOA-Data's, and the picture that record's (kept in `item-pictures.opt`), else one of the disc's for its kind
+    (`database::art`). A category's row opens to EQOA-Data's items of that region nearest the creature's level. Over it are its
+    filters (`floats::sift`): a name, a class, a race, a slot, a chance and levels, and the order; each list counts what it would leave.
+  - **Icon Bar** (`iconbar`, the Settings button's piece of the HUD): thirteen painted pictures in sockets, each a window up or
+    away; its name, use and key over it; lit while its window is up, dim where the server has none. One row beside the bars,
+    two in a window too narrow for it. The pictures (`iconbar.png`) are the client's own, drawn by `tools/gen_iconbar.py`.
+    The letters are the PC profile's defaults for the windows' rows (`binds::PC_WINDOWS`) in play; the keyboard's look
+    round (I, J, K, L) and the chat's history (C) have none there, and G is the attack's still. First person is on Shift+P,
+    class mastery on Shift+C and the factions on Shift+F.
+    Ctrl+C copies the chat's lines only where some are selected (the PC interface in play).
+  - **Ally Target** (Combat > Casting & Targeting, on by default; `extras/allyplay.rs`): with a living enemy targeted, a
+    teammate picked (a click on their card, the pet's or them, the group cycle, a target key) is a second target: what
+    helps (`autocast::for_an_ally`) names them in 0x0032, as Mouseover Casting names whom it is over, and the target
+    and the auto-attack stay. Green on their card and in the world, and a card under the target. Let go by the same
+    pick again, the player's own frame or key (Y, the PC profile's for `target_self`) or a click on that card. Off
+    with the server's Auto-Cast bit.
+  - **Self Cast** (Combat > Casting & Targeting, on by default): an ability cast at a target (scope 1) that does it
+    good (`autocast::self_cast`, read off its description: heals, buffs, cures, damage shields, procs, invisibility
+    and the like, never a root, a debuff or a taunt; a resurrection and a gate go at the target) used with an enemy
+    targeted, living or dead, or nobody, names the player in 0x0032 (`Play::helps_target`: a player, a pet or a
+    living NPC no one may attack has it as ever); the target and the auto-attack stay.
+    Mouseover Casting, when on, goes first. Off with the server's Auto-Cast bit.
+  - **Offense and defense mods** (`extras::mods`, on the character's window): the levels a creature counts lower by in the
+    melee, each way: the masteries' sum the server sends (`dump::Mastery::stats` 19 and 20, with the dump and every mastery
+    bought) and those of the effects on the player whose words say it, in the player's book, else EQOA-Data's. The server's
+    damage figures (0x7E84, asked for while that window is up too) are in what is said of each.
+  - **The target's effects** (`skin::unit::target_fx`): where Debuff Icons says Target Window, the player's, their pet's
+    and their mercenaries' harms on the target (0x7EC3) in rows of eight under its frame, over it at the screen's foot:
+    each its icon, its time to the second under ten minutes (Buff Timers), red in its last five seconds, and its name
+    under the mouse. The Named King's sacrifices first, always. The ally's card goes under them.
+  - **A player's menu** on a right click: in the world, on a group card, on a name in the chat.
+  - **Look & Alerts**: Theme (the PC interface in Stone, made of the disc's own stone, gems and sockets,
+    `skin::stone`, or the flat Slate; `client.opt`'s `theme=slate`, written only for Slate), Accent Color, Pop-up Notices, Low Health Warning and its sound, Spell Slot Cues, Smooth
+    Health Bars.
+  - The screens before the world in the same skin.
+  Proof: each module's unit tests, and the fixtures `modern_ui_test` and `pregame_shot_test` on the disc's files.
 - **Move HUD** (the server owner's of 2026-11-11, "lets add click to drag HUD
   UI elements and also reset button"; `hudlayout`): Extended > HUD Layout's
   Move HUD, or `/hud`, outlines every HUD piece drawn (the frame with the
@@ -2652,8 +2741,10 @@ Contributions are taken under the same licence.
 GNU Affero General Public License, version 3 or (at your option) any later version (`LICENSE`).
 If you hand out a changed copy or host a changed page, players have to be offered its source.
 The map's XP camps, coach routes and towns and the quest guide's quests are EQOA-Data's
-(github.com/Jadiction/EQOA-Data, MIT), by way of `tools/gen_map_markers.py` and
-`tools/gen_quest_guide.py`.
+(github.com/Jadiction/EQOA-Data, MIT), by way of `tools/gen_map_markers.py`,
+`tools/gen_places.py` (Find a Place's list) and
+`tools/gen_quest_guide.py`; Find's items, spells, class masteries and quest guides are its too (ISC, as its
+`package.json` has it), by way of `tools/gen_database.py`.
 
 Commits up to `1e23e80` (2026-11-07) were released under the MIT licence and stay available under
 it at those commits; `NOTICE` keeps its notice for the code they hold.

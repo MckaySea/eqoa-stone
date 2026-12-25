@@ -99,7 +99,7 @@ pub mod hidden;
 // the minimap inside: the floors under the ceiling (`indoor`)
 pub mod indoor;
 pub mod markers;
-mod markers_data;
+pub(crate) mod markers_data;
 // the minimap, in play under the quick menus (`mini`)
 pub mod mini;
 pub mod picture;
@@ -1818,7 +1818,8 @@ impl Map {
         let id = vi::ui::font_id() as i32;
         let font = files.iter().map(|&i| &cx.lib.files[i].1).find_map(|c| (0..c.nodes.len()).filter(|&i| c.nodes[i].ty == 0x7000).find_map(|i| esf::font::read(c, i).filter(|f| f.id == id)));
         if let Some(f) = font {
-            assets.font = Some(ui.add_font(cx.device, cx.queue, &f));
+            // the modern skin's readable font (`skin`)
+            assets.add_font(&mut ui, cx.device, cx.queue, &f);
         }
         self.layers = Some(Layers { map, white, ui, assets, view: cx.lib.view() });
     }
@@ -2376,6 +2377,8 @@ impl Map {
         let mut r = l.assets.raster(ui);
         self.buttons = chrome::draw(&mut r, vui, &c);
         self.glyphs = r.glyphs;
+        // Find a Place over the map (`extras::finder`)
+        crate::extras::finder::over_map(&mut l.assets.raster(ui));
         // laid out against the window: cut to it, not to the frame
         for q in &mut ui.quads {
             q.clip = Some(WHOLE);
@@ -2685,3 +2688,7 @@ pub mod testing {
         m
     }
 }
+
+// Stone UI (hook)
+#[path = "../stone/map.rs"]
+mod stone_ui;

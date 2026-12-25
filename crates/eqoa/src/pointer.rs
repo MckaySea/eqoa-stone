@@ -406,3 +406,9 @@ mod tests {
         assert!(steps(2, 2, key::LEFT, key::RIGHT).is_empty());
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/pointer.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

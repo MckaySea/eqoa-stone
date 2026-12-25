@@ -651,6 +651,8 @@ struct Texture {
     filtered: wgpu::BindGroup,
     /// A font's (`add_font`).
     font: bool,
+    /// The client's own shapes (`add_shapes`): always filtered.
+    shapes: bool,
     width: u32,
     height: u32,
 }
@@ -660,9 +662,26 @@ pub struct Font {
     pub tex: usize,
     pub height: u32,
     glyphs: HashMap<u16, (u32, [f32; 4])>,
+    /// A dense font's own spacing (`Ui::space_font`): how far each glyph moves
+    /// the pen, and how far left of it the glyph's cell starts, in frame
+    /// pixels; none for the disc's, each glyph's width and a pixel.
+    spacing: Option<HashMap<u16, (f32, f32)>>,
+    /// The font drawn dark under this one's words, its glyphs these spread a
+    /// little (`Ui::halo_font`): none for a font drawn plain.
+    halo: Option<usize>,
+    /// How far down its line its glyphs are drawn, in frame pixels at the
+    /// font's own size: one that sits high in its cell put on the others' line.
+    drop: f32,
 }
 
 impl Font {
+    /// How far `code` (its cell `w` wide) moves the pen, and its cell's start
+    /// left of it.
+    fn step(&self, code: u16, w: u32) -> (f32, f32) {
+        let own = self.spacing.as_ref().and_then(|s| s.get(&code).or_else(|| s.get(&(b'?' as u16))));
+        own.copied().unwrap_or((w as f32 + 1.0, 0.0))
+    }
+
     /// `FindChar`, with `'?'` for a character the font lacks.
     fn find(&self, code: u16) -> Option<&(u32, [f32; 4])> {
         self.glyphs.get(&code).or_else(|| self.glyphs.get(&(b'?' as u16)))
@@ -672,11 +691,12 @@ impl Font {
     /// when even `'?'` is missing.
     pub fn string_width(&self, s: &[u16]) -> i32 {
         let mut w = 0;
+        let mut own = 0.0;
         for &c in s {
             let Some(g) = self.find(c) else { return -1 };
-            w += g.0 as i32 + 1;
+            if self.spacing.is_some() { own += self.step(c, g.0).0 } else { w += g.0 as i32 + 1 }
         }
-        w
+        if self.spacing.is_some() { own.ceil() as i32 } else { w }
     }
 }
 
@@ -717,6 +737,9 @@ pub struct Ui {
     sided: Vec<(usize, f32)>,
     risen: Vec<(usize, f32)>,
     opaque: Vec<(usize, [f32; 4])>,
+    /// A colour's red, green and blue, and those drawn in their place (the
+    /// client's accent): every quad made, whatever its alpha. None by default.
+    pub dyes: Vec<([f32; 3], [f32; 3])>,
     /// The quads `keep` kept, which `again` makes the frame's.
     kept: Vec<Quad>,
     /// Where a window's 3D goes among the quads (character select's and
@@ -824,7 +847,7 @@ impl Ui {
         let sharp = set("ui sharp text", "fs_sharp_tested", "fs_sharp");
         let smooth = set("ui smooth text", "fs_smooth_tested", "fs_smooth");
         let art_sharp = set("ui sharp", "fs_art_sharp_tested", "fs_art_sharp");
-        Ui { layout, sampler, filtering, pipelines, sharp, smooth, art_sharp, textures: Vec::new(), fonts: Vec::new(), quads: Vec::new(), viewport: None, anchor: Anchor::Middle, vertical: Vertical::Middle, shift: [0.0; 2], hud_scale: HudScale::IDENTITY, side: 0.0, top: 0.0, sided: Vec::new(), risen: Vec::new(), opaque: Vec::new(), kept: Vec::new(), split: None, lifted: None, serial: LAYERS.fetch_add(1, Ordering::Relaxed), retire: Default::default() }
+        Ui { layout, sampler, filtering, pipelines, sharp, smooth, art_sharp, textures: Vec::new(), fonts: Vec::new(), quads: Vec::new(), viewport: None, anchor: Anchor::Middle, vertical: Vertical::Middle, shift: [0.0; 2], hud_scale: HudScale::IDENTITY, side: 0.0, top: 0.0, sided: Vec::new(), risen: Vec::new(), opaque: Vec::new(), dyes: Vec::new(), kept: Vec::new(), split: None, lifted: None, serial: LAYERS.fetch_add(1, Ordering::Relaxed), retire: Default::default() }
     }
 
     /// A new frame's quads, for a `size` target: none yet, and those made
@@ -893,6 +916,15 @@ impl Ui {
         self.add_texture_as(device, queue, (width, height), width, height, rgba, false)
     }
 
+    /// A texture of the client's own shapes (`eqoa`'s `skin::shape`), denser than
+    /// they are drawn: its quads mix texels under every `HudFilter`, as a font's
+    /// under `TextFilter::Smooth`.
+    pub fn add_shapes(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, rgba: &[u8]) -> usize {
+        let t = self.add_texture(device, queue, width, height, rgba);
+        self.textures[t].shapes = true;
+        t
+    }
+
     /// `add_texture` of a picture `width` x `height` standing in for one of
     /// `size` (a texture pack's, larger: `texture_size` answers `size`, which
     /// the quads' texel coordinates are in, and the picture is sampled over
@@ -913,6 +945,26 @@ impl Ui {
         self.add_picture_as(device, size, picture, false)
     }
 
+    /// A picture of `size` that is drawn to (`Renderer::draw_viewport`) and then
+    /// laid down like any other, smoothed: its place in the layer, and what to
+    /// draw on. `format` is the renderer's own.
+    pub fn add_target(&mut self, device: &wgpu::Device, size: (u32, u32), format: wgpu::TextureFormat) -> (usize, wgpu::TextureView) {
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ui target"),
+            size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&Default::default());
+        let at = self.add_picture(device, size, Arc::new(Picture { view: view.clone(), device: device.clone() }));
+        self.textures[at].shapes = true;
+        (at, view)
+    }
+
     fn add_picture_as(&mut self, device: &wgpu::Device, logical: (u32, u32), picture: Arc<Picture>, font: bool) -> usize {
         let bind = |sampler: &wgpu::Sampler| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -926,7 +978,7 @@ impl Ui {
         };
         let (bg, filtered) = (bind(&self.sampler), bind(&self.filtering));
         let (width, height) = logical;
-        self.textures.push(Texture { _picture: picture, bg, filtered, font, width, height });
+        self.textures.push(Texture { _picture: picture, bg, filtered, font, shapes: false, width, height });
         self.textures.len() - 1
     }
 
@@ -944,9 +996,10 @@ impl Ui {
     /// `replace_texture` by a picture already on the card.
     pub fn replace_picture(&mut self, device: &wgpu::Device, tex: usize, picture: Arc<Picture>) {
         let Some(t) = self.textures.get(tex) else { return };
-        let (logical, font) = ((t.width, t.height), t.font);
+        let (logical, font, shapes) = ((t.width, t.height), t.font, t.shapes);
         let at = self.add_picture_as(device, logical, picture, font);
-        let t = self.textures.pop().expect("just added");
+        let mut t = self.textures.pop().expect("just added");
+        t.shapes = shapes;
         debug_assert_eq!(at, self.textures.len());
         self.textures[tex] = t;
     }
@@ -974,35 +1027,38 @@ impl Ui {
     pub fn add_font(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, font: &esf::font::Font) -> usize {
         let (atlas, ah, glyphs) = pack(font, 2048);
         let tex = self.add_texture_as(device, queue, (2048, ah), 2048, ah, &atlas, true);
-        self.fonts.push(Font { tex, height: font.height, glyphs });
+        self.fonts.push(Font { tex, height: font.height, glyphs, spacing: None, halo: None, drop: 0.0 });
         self.fonts.len() - 1
+    }
+
+    /// A font from an atlas rasterized denser than its displayed size (the
+    /// PC interface's font (`skin`): a TTF at `density` texels a frame pixel). `rgba`
+    /// is `width` x `height` texels; `line` is the font's line height in
+    /// frame pixels and `glyphs` each code's frame-pixel width and atlas
+    /// rectangle. Its index.
+    pub fn add_font_dense(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, rgba: &[u8], line: u32, glyphs: HashMap<u16, (u32, [f32; 4])>) -> usize {
+        let tex = self.add_texture_as(device, queue, (width, height), width, height, rgba, true);
+        self.fonts.push(Font { tex, height: line, glyphs, spacing: None, halo: None, drop: 0.0 });
+        self.fonts.len() - 1
+    }
+
+    /// Gives a dense font its own letter spacing (`Font::spacing`).
+    pub fn space_font(&mut self, font: usize, spacing: HashMap<u16, (f32, f32)>) {
+        self.fonts[font].spacing = Some(spacing);
+    }
+
+    /// Words in `font` stand on `halo`'s own, dark, unless they are dark
+    /// themselves (`Font::halo`), both `drop` down the line.
+    pub fn halo_font(&mut self, font: usize, halo: usize, drop: f32) {
+        self.fonts[font].halo = Some(halo);
+        (self.fonts[font].drop, self.fonts[halo].drop) = (drop, drop);
     }
 
     /// `VIRaster::DrawString`: the glyphs from (x, y), each its width, one
     /// pixel apart, alpha-blended in `color` (`'?'` for a character the
     /// font lacks; nothing when it lacks that too).
     pub fn text(&mut self, font: usize, x: i32, y: i32, color: [f32; 4], s: &[u16]) {
-        let f = &self.fonts[font];
-        let (tex, h) = (f.tex, f.height as f32);
-        let mut x0 = x as f32;
-        let y0 = y as f32;
-        let mut quads = Vec::new();
-        for &c in s {
-            let Some(&(w, uv)) = f.find(c) else { return };
-            let x1 = x0 + w as f32;
-            quads.push(Quad {
-                tex,
-                blend: 3,
-                pos: [[x0, y0], [x1, y0], [x1, y0 + h], [x0, y0 + h]],
-                uv: [[uv[0], uv[1]], [uv[2], uv[1]], [uv[2], uv[3]], [uv[0], uv[3]]],
-                color,
-                clip: None,
-            });
-            x0 = x1 + 1.0;
-        }
-        for q in quads {
-            self.push(q);
-        }
+        self.text_scaled(font, x as f32, y as f32, 1.0, color, s);
     }
 
     /// `text` drawn `scale` times its size from (x, y): its glyphs, their
@@ -1017,12 +1073,25 @@ impl Ui {
     /// cut or pushed (for what floats over the world, `push_whole`'s kind);
     /// none when the font lacks even `'?'`.
     pub fn text_quads(&self, font: usize, x: f32, y: f32, scale: f32, color: [f32; 4], s: &[u16]) -> Vec<Quad> {
+        let light = 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2] > 0.3;
+        let mut quads = match self.fonts[font].halo.filter(|_| light) {
+            Some(h) => self.glyph_quads(h, x, y, scale, [0.030, 0.022, 0.012, color[3] * 0.92], s),
+            None => Vec::new(),
+        };
+        quads.extend(self.glyph_quads(font, x, y, scale, color, s));
+        quads
+    }
+
+    fn glyph_quads(&self, font: usize, x: f32, y: f32, scale: f32, color: [f32; 4], s: &[u16]) -> Vec<Quad> {
         let f = &self.fonts[font];
         let (tex, h) = (f.tex, f.height as f32 * scale);
-        let mut x0 = x;
+        let y = y + f.drop * scale;
+        let mut pen = x;
         let mut quads = Vec::new();
         for &c in s {
             let Some(&(w, uv)) = f.find(c) else { return Vec::new() };
+            let (step, back) = f.step(c, w);
+            let x0 = pen - back * scale;
             let x1 = x0 + w as f32 * scale;
             quads.push(Quad {
                 tex,
@@ -1032,7 +1101,7 @@ impl Ui {
                 color,
                 clip: None,
             });
-            x0 = x1 + scale;
+            pen += step * scale;
         }
         quads
     }
@@ -1046,11 +1115,19 @@ impl Ui {
         self.opaque.truncate(self.opaque.partition_point(|(i, _)| *i < first));
     }
 
+    /// `q`'s colour as `dyes` has it.
+    pub fn dye(&self, q: &mut Quad) {
+        if let Some((_, to)) = self.dyes.iter().find(|(from, _)| from[0] == q.color[0] && from[1] == q.color[1] && from[2] == q.color[2]) {
+            (q.color[0], q.color[1], q.color[2]) = (to[0], to[1], to[2]);
+        }
+    }
+
     /// A quad cut only to the target, not to the frame or a viewport: for
     /// what floats over the world, which reaches past the frame's sides in a
     /// wider window. Its place is its own (no `anchor`).
     pub fn push_whole(&mut self, mut q: Quad) {
         q.clip = Some(WHOLE);
+        self.dye(&mut q);
         self.quads.push(q);
     }
 
@@ -1076,6 +1153,7 @@ impl Ui {
     /// A quad, placed in and cut to the current viewport, then moved across
     /// a wider target by `anchor`, or up a taller one by `vertical`.
     pub fn push(&mut self, mut q: Quad) {
+        self.dye(&mut q);
         place(&mut q, self.viewport, self.anchor, self.side);
         rise(&mut q, self.anchor, self.vertical, self.top);
         self.hud_scale.quad(&mut q);
@@ -1164,6 +1242,7 @@ impl Ui {
             // a font's quads through its filter, the rest through the HUD's
             let t = &self.textures[tex];
             let (pipelines, bg) = match (t.font, text_filter(), hud) {
+                _ if t.shapes => (&self.smooth, &t.filtered),
                 (true, TextFilter::Sharp, _) => (&self.sharp, &t.filtered),
                 (true, TextFilter::Smooth, _) => (&self.smooth, &t.filtered),
                 (false, _, HudFilter::Sharp) => (&self.art_sharp, &t.filtered),

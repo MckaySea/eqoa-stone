@@ -499,7 +499,9 @@ impl CharSelect {
         let count = chars.len() as i32;
         let (vui, r) = (cx.vui, &mut *cx.r);
         let white = [1.0, 1.0, 1.0, 1.0];
-        let black = [0.0, 0.0, 0.0, 1.0];
+        // (on the skin's dark bars the game's black is light)
+        let skinned = r.skinned();
+        let black = if skinned { [0.87, 0.89, 0.93, 1.0] } else { [0.0, 0.0, 0.0, 1.0] };
         let grey = [0.8, 0.8, 0.8, 1.0];
         let yellow = [1.0, 1.0, 0.0, 1.0];
         let word = |id: i32| wide(vui.words.get(id, vui.language));
@@ -543,6 +545,14 @@ impl CharSelect {
                         vui.blit_bar3(r, &t, colour, pen, l, m, rr, 320, 0, 1.0, 1, true);
                     } else {
                         vui.blit_bar3(r, &wide(&c.name), colour, pen, l, m, rr, 320, 0, 1.0, 1, true);
+                        // the PC skin's: its level and class on its bar
+                        if skinned && c.level > 0 {
+                            let class = crate::classlabel::long(&c.name).unwrap_or_else(|| String::from_utf16_lossy(&word(get_class(c.class).name)));
+                            let s = wide(&format!("Lv {}  {}", c.level, class.trim_end_matches('\0')));
+                            let w = r.string_width(&s) as f32 * 0.74;
+                            let right = pen[0] as f32 + 320.0 - if slot == self.sel { 40.0 } else { 18.0 };
+                            r.draw_string_scaled([right - w, pen[1] as f32 + 5.0], crate::skin::paint::ink([0.60, 0.65, 0.74, 1.0]), &s, 0.74);
+                        }
                     }
                 }
                 None => vui.blit_bar3(r, &word(219), if slot == self.sel { yellow } else { grey }, pen, l, m, rr, 320, 0, 1.0, 1, true),

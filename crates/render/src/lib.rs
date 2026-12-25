@@ -2957,6 +2957,12 @@ impl Renderer {
         self.draw_in(queue, encoder, target, depth, view, items, None);
     }
 
+    /// What its pipelines draw on: a window's own form, which is not every
+    /// window's `TARGET_FORMAT`. What it is to draw into must be made in it.
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.format
+    }
+
     /// `draw` into the rectangle `rect` of the target (x, y, width, height in
     /// its pixels), as `VIRaster::Viewport` puts a window's 3D into part of
     /// the screen: what the target holds is kept (no clear), depth is cleared,

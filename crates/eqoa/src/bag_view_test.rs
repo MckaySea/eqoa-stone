@@ -113,6 +113,7 @@ fn offline_inventory_bags_png() {
         crate::settings::set_ui_mode(pc).unwrap();
         let mut o = crate::settings::client();
         o.inventory_bags = bags;
+        o.popups = false;
         o.compare_gear = crate::settings::CompareGear::Always;
         crate::settings::set_client(o);
         let mut p = fixture_play();

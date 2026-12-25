@@ -41,6 +41,8 @@ fn check_windows(pc: bool) {
     crate::settings::testing::reset(false);
     crate::hudlayout::testing_reset();
     crate::settings::set_ui_mode(pc).unwrap();
+    // the full pages themselves (`floats` has its own tests)
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.popups = false));
     let size = (960, 540);
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
@@ -110,10 +112,19 @@ fn check_windows(pc: bool) {
     frame(&mut play, &mut renderer, &walker, size, &mut now);
     let (_, resized, _, _) = play.pc_windows.geometry().unwrap();
     assert!(resized[2] - resized[0] > moved[2] - moved[0] || resized[3] - resized[1] > moved[3] - moved[1], "Inventory resized");
+    // the page has the frame's whole height, so it is made smaller before larger
+    let mut resized = resized;
+    for _ in 0..2 {
+        press(&mut play, [resized[2] - 127.0, resized[1] + 9.0]);
+        frame(&mut play, &mut renderer, &walker, size, &mut now);
+        resized = play.pc_windows.geometry().unwrap().1;
+    }
+    let smaller = play.pc_windows.geometry().unwrap().3;
+    assert!(smaller < zoom, "Inventory zoom reduced");
     press(&mut play, [resized[2] - 71.0, resized[1] + 9.0]);
     frame(&mut play, &mut renderer, &walker, size, &mut now);
     let (_, inventory_saved, _, inventory_zoom) = play.pc_windows.geometry().unwrap();
-    assert!(inventory_zoom > zoom, "Inventory zoom increased");
+    assert!(inventory_zoom > smaller, "Inventory zoom increased");
     eprintln!("Inventory frame: before={before:?}, saved={inventory_saved:?}, zoom={inventory_zoom}%");
     press(&mut play, [inventory_saved[2] - 45.0, inventory_saved[1] + 9.0]);
     frame(&mut play, &mut renderer, &walker, size, &mut now);
@@ -191,7 +202,8 @@ fn check_windows(pc: bool) {
     frame(&mut play, &mut renderer, &walker, size, &mut now);
     let (_, book_saved, _, zoom) = play.pc_windows.geometry().unwrap();
     if pc {
-        assert!(zoom > book_zoom, "Spell Book zoom increased");
+        // as large as the frame holds already: its page has the whole height
+        assert!(zoom >= book_zoom, "Spell Book zoom not reduced");
     } else {
         assert!(zoom < book_zoom, "all spell rows stay on screen after shrinking");
     }
@@ -262,4 +274,115 @@ fn check_windows(pc: bool) {
     crate::settings::set_ui_mode(false).unwrap();
     capture_book(&mut lib, "offline-controller-window-book.png");
     crate::settings::set_ui_mode(true).unwrap();
+    // the full pages themselves (`floats` has its own tests)
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.popups = false));
+}
+
+/// The user's report (2026-12-23): Escape, Community, and the entry clicked was
+/// not the one that opened. Each of Community's entries that opens a window or a
+/// menu is clicked on the real menus of the disc, the pointer moved on to the row
+/// below before the game's next frame: what opens is the entry clicked, and
+/// Escape goes back to Community. A window the menu did not open (a guild's
+/// invitation) closes to the world.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn community_opens_what_was_clicked_and_escape_goes_back() {
+    let (mut lib, source, _) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::hudlayout::testing_reset();
+    crate::settings::set_ui_mode(true).unwrap();
+    // the full pages themselves (`floats` has its own tests)
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.popups = false));
+    let size = (1600, 856);
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
+    let (device, queue) = pollster::block_on(adapter.request_device(&render::packed::device_descriptor(&adapter))).unwrap();
+    let mut renderer = render::Renderer::new(&device, &queue, render::TARGET_FORMAT);
+    let mut play = fixture_play();
+    play.session.conn = None;
+    play.loading.wait = None;
+    play.take_modules(None);
+    play.attach_ui(&mut renderer, &device, &queue, render::TARGET_FORMAT, &lib);
+    let scene = source.scene(&lib);
+    let (walker, _, _) = source.walker(&mut lib, &scene).expect("offline world walker");
+    let mut now = 1000i64;
+    let row = |i: usize| {
+        use crate::skin::menus::{SROW_STEP, SROW_Y};
+        render::ui::window_from_frame(size, [100.0, SROW_Y + SROW_STEP * i as f32 + 12.0])
+    };
+    // the click, then the pointer on the row below before the frame that takes it
+    fn click(p: &mut Play, r: &mut render::Renderer, w: &crate::walker::Walker, size: (u32, u32), now: &mut i64, at: [f32; 2], then: [f32; 2]) {
+        std::thread::sleep(std::time::Duration::from_millis(260));
+        p.spell_hover(Some(at), size);
+        frame(p, r, w, size, now);
+        assert!(p.point(crate::mouse::Click::Target(at[0] as f64, at[1] as f64), size, false));
+        p.spell_hover(Some(then), size);
+        for _ in 0..3 { frame(p, r, w, size, now); }
+    }
+    let entries = |p: &Play, menu: usize| p.start.as_ref().unwrap().menus.list[menu].entries.clone();
+    fn focused(p: &Play) -> Vec<String> { p.start.as_ref().unwrap().menu.main.test_trail() }
+    for _ in 0..2 { frame(&mut play, &mut renderer, &walker, size, &mut now); }
+    play.open_start_menu(true);
+    frame(&mut play, &mut renderer, &walker, size, &mut now);
+    let root = play.start.as_ref().unwrap().menu.main.menu;
+    let at = entries(&play, root).iter().position(|e| e.sub.is_some_and(|s| play.start.as_ref().unwrap().menus.list[s].x04 == 420)).expect("Community");
+    let community = entries(&play, root)[at].sub.unwrap();
+    play.open_start_menu(true);
+    frame(&mut play, &mut renderer, &walker, size, &mut now);
+    click(&mut play, &mut renderer, &walker, size, &mut now, row(at), row(at + 1));
+    assert_eq!(focused(&play), ["Community"]);
+    let mut seen = Vec::new();
+    for (i, e) in entries(&play, community).iter().enumerate() {
+        // the entries that are a menu, and Who (a window); the rest are commands
+        if e.msg != 0 && e.msg != 0x0B03_0004 { continue; }
+        click(&mut play, &mut renderer, &walker, size, &mut now, row(i), row(i + 1));
+        let word = play.words.as_ref().unwrap().get(e.word, 0).to_string();
+        if e.msg == 0 {
+            assert_eq!(play.mode, 13);
+            assert_eq!(focused(&play), ["Community", word.as_str()], "clicked {word}");
+            play.start_key(crate::startmenu::keys::ESCAPE, true);
+        } else {
+            assert_eq!(play.mode, 35, "clicked {word}");
+            play.who_key(crate::startmenu::keys::ESCAPE, true);
+        }
+        for _ in 0..3 { frame(&mut play, &mut renderer, &walker, size, &mut now); }
+        assert_eq!((play.mode, focused(&play)), (13, vec!["Community".to_string()]), "Escape from {word}");
+        seen.push(word);
+    }
+    eprintln!("Community: {seen:?} each opened as clicked");
+    assert!(seen.len() >= 6, "{seen:?}");
+    // out to the world, and an invitation waved away there
+    for _ in 0..2 {
+        play.start_key(crate::startmenu::keys::ESCAPE, true);
+        for _ in 0..2 { frame(&mut play, &mut renderer, &walker, size, &mut now); }
+    }
+    assert_eq!(play.mode, 0);
+    play.open_guild(20);
+    for _ in 0..2 { frame(&mut play, &mut renderer, &walker, size, &mut now); }
+    assert_eq!(play.mode, 20);
+    play.close_guild_menu();
+    for _ in 0..2 { frame(&mut play, &mut renderer, &walker, size, &mut now); }
+    assert_eq!(play.mode, 0, "an invitation closes to the world, not to a menu");
+    // the windows' own keys: each opens from play, turns into the next, and its
+    // Escape and its own key again are the world
+    for (n, mode) in [(0, 13), (1, 5), (2, 22), (3, 18), (5, 35), (0, 13)] {
+        assert!(play.open_window(n), "{}", SHORTCUTS[n].1);
+        for _ in 0..3 { frame(&mut play, &mut renderer, &walker, size, &mut now); }
+        assert_eq!((play.mode, play.items.visible), (mode, n == 0), "{}", SHORTCUTS[n].1);
+    }
+    play.start_key(crate::startmenu::keys::ESCAPE, true);
+    for _ in 0..3 { frame(&mut play, &mut renderer, &walker, size, &mut now); }
+    assert_eq!((play.mode, play.items.visible), (0, false), "the inventory's Escape is the world");
+    for n in [1, 2, 3, 5] {
+        for up in [true, false] {
+            assert!(play.open_window(n));
+            for _ in 0..3 { frame(&mut play, &mut renderer, &walker, size, &mut now); }
+            assert_eq!(play.mode != 0, up, "{}", SHORTCUTS[n].1);
+        }
+    }
+    // a question up is never lost to one
+    play.mode = 14;
+    assert!(!play.open_window(0));
+    play.mode = 0;
+    crate::settings::testing::reset(false);
 }

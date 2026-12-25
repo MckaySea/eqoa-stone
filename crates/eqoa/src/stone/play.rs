@@ -1,0 +1,286 @@
+//! The Stone UI: what it adds to `play.rs`, kept out of the official file.
+
+use super::*;
+
+/// The windows a key opens straight from play and closes again (`open_window`):
+/// the letter, with Ctrl in the PC interface; the window's name; and the start
+/// menu's message for it (0: the inventory's own, the item menu).
+pub const SHORTCUTS: [(char, &str, u32); 11] = [
+    ('B', "Inventory", 0x0200_0000),
+    ('I', "Abilities", 0x0801_0000),
+    ('J', "Quests", 0x0B0A_0000),
+    ('O', "Buddy List", 0x0B05_0000),
+    ('G', "Guild", 0x0B05_1001),
+    ('L', "Who", 0x0B03_0004),
+    ('K', "Group Search", 0x0209_0000),
+    ('C', "Character", CHARACTER),
+    ('P', "Auction House", 0xA801_0000),
+    (MASTERY, "Class Mastery", 0x0208_0000),
+    (FACTIONS, "Factions", 0xAA00_0001),
+];
+
+/// The two of `SHORTCUTS` with no letter to go with Ctrl: what stands for theirs.
+pub const MASTERY: char = '\u{1}';
+
+pub const FACTIONS: char = '\u{2}';
+
+/// Not a start menu's: the character's own window (`floats`), or the inventory
+/// where the windows are full pages.
+pub const CHARACTER: u32 = 0x020F_00C0;
+
+/// The letter that opens the start menu's entry of message `msg` from play
+/// (none where the player put that key on something else).
+pub fn shortcut_key(msg: u32) -> Option<char> {
+    let key = SHORTCUTS.iter().find(|s| s.2 == msg && s.0.is_ascii_uppercase())?.0;
+    (!crate::settings::with_binds(|b| b.combo_bound(&format!("ctrl+{}", key.to_ascii_lowercase())))).then_some(key)
+}
+
+/// The key that opens window `n` of `SHORTCUTS`, as it is said: its row's own, or
+/// its letter with Ctrl.
+pub fn window_key_name(n: usize) -> Option<String> {
+    let row = crate::binds::row_named(&format!("win_slot{}", n + 1));
+    let own = row.and_then(|r| crate::settings::with_binds(|b| b.profile_key(r, true).filter(|k| !k.is_empty()).map(crate::binds::display)));
+    own.or_else(|| shortcut_key(SHORTCUTS.get(n)?.2).map(|k| format!("Ctrl {k}")))
+}
+
+/// The key of row `id` (`binds::ROWS`) as this interface has it, in the words the
+/// Controls page shows it in; none with no key on it.
+pub(super) fn row_key(id: &str) -> Option<String> {
+    let row = crate::binds::row_named(id)?;
+    crate::settings::binds().profile_key(row, crate::binds::pc_shortcuts()).map(crate::binds::display)
+}
+
+impl Play {
+    /// Self Cast: ability `a`, one for a friend (`autocast::self_cast`: a heal, a
+    /// buff, a cure at a target), used with nobody targeted who could have it is
+    /// the player's own (`helps_target`); the target and the auto-attack stay as
+    /// they are. The PC interface's.
+    pub(super) fn self_cast(&self, a: &net::dump::Ability) -> Option<u32> {
+        (crate::settings::self_cast() && crate::autocast::self_cast(a) && !self.helps_target()).then(|| self.self_id32()).flatten()
+    }
+
+    /// Whether the target may be one to help: a player, one of the player's side
+    /// (in view or not), anyone's living pet or merc, or a living NPC no one may
+    /// attack (0x80: a raid's queen to keep healed and a siege's King to his
+    /// defenders are shown so). Not an enemy, its corpse, a duel's opponent, one
+    /// gone from the scene, nor no target at all: the server refuses each.
+    pub(super) fn helps_target(&self) -> bool {
+        let id = self.target;
+        if id == u32::MAX || self.is_dueling(id) {
+            return false;
+        }
+        if Some(id) == self.self_id32() || self.group_member(id) || self.group.raid.iter().any(|m| m.id == id) {
+            return true;
+        }
+        let Some(e) = self.entities.slots.iter().flatten().find(|e| e.id == id) else { return false };
+        let Some(c) = e.creature.as_ref() else { return false };
+        let alive = e.p18 & 2 == 0 && e.p19 != 0;
+        c.p256 == 2 || (alive && (c.p256 == 3 || c.npc_flags & 0x80 != 0 || self.own_side(e)))
+    }
+
+    /// The pointer moved over a list window in the PC interface: the row under
+    /// it lit and selected, as the start menu's is, so one click uses it. Not
+    /// while a click's keys are still going in (they are for the row clicked),
+    /// nor in the windows where a selection buys, sells or trades (the bank, a
+    /// merchant, a trade): there the first click still only selects.
+    pub(super) fn window_hover(&mut self, at: Option<[f32; 2]>, size: (u32, u32)) {
+        if !crate::settings::pc_mode() || self.map.open || self.held.is_some() || !self.key_queue.is_empty() {
+            return;
+        }
+        let Some(key) = self.pc_window().map(|(id, _)| id) else { return };
+        let Some(p) = at.and_then(|at| self.pc_windows.input(Some(key), render::ui::frame_from_window(size, at))) else { return };
+        if self.search.open {
+            return;
+        }
+        if self.lfg_owns() {
+            return self.live.wnd.hover(p);
+        }
+        if let Some(q) = self.picker() {
+            return q.hover(p);
+        }
+        match self.mode {
+            6 => self.recipe_wnd.hover(p),
+            10 => self.merchant_hover(p),
+            7 => {
+                self.response.point(p);
+            }
+            14 => {
+                self.mbox.point(p);
+            }
+            17 | 18 => self.buddy_wnd.hover(p),
+            20 | 21 => self.guild_wnd.hover(p),
+            22 => self.quest_log.hover(p),
+            26 => self.ignore_wnd.hover(p),
+            34 => self.options_wnd.hover(p),
+            35 => self.who_wnd.hover(p),
+            40 => self.cm_wnd.hover(p),
+            41 => self.faction_wnd.hover(p),
+            _ => {}
+        }
+    }
+
+    /// A window is up that takes the keyboard's menu keys (`viewer`: W, A, S and
+    /// D as the arrows): one of the PC interface's, nothing being typed.
+    pub fn menu_keys(&mut self) -> bool {
+        crate::settings::pc_mode() && !self.map.open && self.pc_window().is_some() && self.mode != 30 && !self.keyboard_typing() && !self.items_typing() && self.capturing().is_none()
+    }
+
+    /// Window `n` of `SHORTCUTS` opened from play, or closed when it is the one
+    /// up; from another of them, that one first. False when it did nothing.
+    pub fn open_window(&mut self, n: usize) -> bool {
+        let Some(&(letter, _, msg)) = SHORTCUTS.get(n) else { return false };
+        if self.start.is_none() || !self.hud_ready() || self.is_dead() || self.map.open || self.search.open || self.keyboard_typing() || self.items_typing() {
+            return false;
+        }
+        let up = self.shortcut_up();
+        // only from play, the start menu and the windows here: never out of a
+        // trade, a merchant, a question or a conversation
+        if self.mode != 0 && self.mode != 13 && up.is_none() {
+            return false;
+        }
+        // only where this server has one
+        if letter == 'P' && !self.has_auctions() {
+            self.add_chat("There is no auction house here.".to_string(), [1.0, 0.25, 0.25, 1.0]);
+            self.cues.push(crate::sound::Cue::Ui(9));
+            return true;
+        }
+        // as a pop-up, or that one away (`floats`)
+        if let Some(did) = self.float_shortcut(letter) {
+            return did;
+        }
+        let (n, msg) = if msg == CHARACTER { (0, SHORTCUTS[0].2) } else { (n, msg) };
+        if up.is_some() || self.mode == 13 {
+            self.close_shortcut_window();
+            if up == Some(n) {
+                self.cues.push(crate::sound::Cue::Ui(8));
+                return true;
+            }
+        }
+        self.cues.push(crate::sound::Cue::Ui(13));
+        if n == 0 {
+            self.open_start_menu(true);
+            self.items_due = true;
+        } else {
+            self.start_actions(vec![(msg, 0)]);
+        }
+        // its close is to the world, where it was opened from
+        self.from_menu = None;
+        true
+    }
+
+    /// Which of `SHORTCUTS`' windows is up.
+    pub(super) fn shortcut_up(&self) -> Option<usize> {
+        match self.mode {
+            13 if self.items.visible => Some(0),
+            5 => Some(1),
+            22 => Some(2),
+            18 => Some(3),
+            21 => Some(4),
+            35 => Some(5),
+            _ if self.lfg_owns() => Some(6),
+            39 => Some(8),
+            40 => Some(9),
+            41 => Some(10),
+            _ => None,
+        }
+    }
+
+    /// The window of `SHORTCUTS` up put away as its own Escape does, to the
+    /// world.
+    pub(super) fn close_shortcut_window(&mut self) {
+        self.from_menu = None;
+        self.key_queue.clear();
+        match self.mode {
+            5 => self.book.visible = false,
+            18 => self.buddy_wnd.hide(),
+            21 => {
+                self.guild_wnd.reset();
+                self.guild_cmds.inviter = u32::MAX;
+            }
+            35 => {
+                self.who.close();
+                self.search_mode = false;
+            }
+            39 => {
+                self.bank.auction.clear_results();
+                self.bank.auction.clear_saved();
+            }
+            42 => self.live.part.found.clear(),
+            40 => self.cm.close(),
+            41 => self.factions.reset(),
+            _ => {}
+        }
+        self.items.visible = false;
+        self.items_alone = false;
+        self.set_mode_zero();
+    }
+
+    /// The start menu itself has the keys (not its inventory).
+    pub fn in_start_menu(&self) -> bool {
+        self.mode == 13 && !self.items.visible && !self.map.open
+    }
+
+    /// The mouse's back button in a window: △, as a right click. False in play.
+    pub fn window_back(&mut self) -> bool {
+        if !crate::settings::pc_mode() || (self.pc_window().is_none() && !self.map.open) {
+            return false;
+        }
+        self.press(&[crate::pointer::key::TRIANGLE]);
+        true
+    }
+
+    /// The chat line opened for the tab clicked (`None`: the box's own shown).
+    pub(super) fn open_talk(&mut self, pane: Option<usize>) {
+        if crate::settings::pc_mode() && crate::settings::client().inline_chat && self.mode == 0 {
+            let reply = self.tab_talk(pane);
+            self.keyboard = true;
+            // (the tab's channel is set: Enter's own look at it changes nothing)
+            self.keyboard_chat_key(if reply { "/r " } else { "" });
+        } else {
+            self.open_chat_line();
+        }
+    }
+
+    /// With Channel Tabs, a line typed in a channel's tab goes to that channel:
+    /// Say, Party, Shout or Guild, where the player can. True on Tells with
+    /// someone to answer: the line is a reply.
+    pub(super) fn tab_talk(&mut self, pane: Option<usize>) -> bool {
+        if !crate::settings::pc_mode() || !crate::settings::client().chat_channels {
+            return false;
+        }
+        let Some(t) = pane.or_else(|| self.wnd_chat.as_ref().map(|c| c.tab())) else { return false };
+        if t == crate::chat::channel_tab(crate::chat::Kind::Tells) {
+            return !self.reply_name.is_empty();
+        }
+        let Some(to) = crate::chat::tab_channel(t) else { return false };
+        let can = match to {
+            2 => self.group.count() >= 2,
+            4 => self.guild.in_guild,
+            _ => true,
+        };
+        if can && self.channel != to {
+            self.group_changed(to);
+        }
+        false
+    }
+
+    /// One of the PC interface's full pages is up: the start menu, its inventory
+    /// or the abilities.
+    pub(super) fn page_up(&self) -> bool {
+        crate::settings::pc_mode() && matches!(self.mode, 5 | 13) && !self.map.open
+    }
+
+    /// The windows the world is dimmed behind: the lists and pages read on their
+    /// own. Not a conversation, a merchant, a trade or a loot window, where the
+    /// world and the chat beside them are still followed.
+    pub(super) fn dims_world(&self) -> bool {
+        matches!(self.mode, 5 | 6 | 12 | 14 | 17 | 18 | 20 | 21 | 22 | 26 | 34 | 35 | 37 | 40 | 41 | recordplay::MODE | bestiaryplay::MODE) || self.lfg_owns()
+    }
+
+    /// The HUD's pieces are the mouse's to move and size as they are, without
+    /// Move HUD: the PC interface in play, nothing over the world.
+    pub(super) fn handles_up(&self) -> bool {
+        crate::settings::pc_mode() && crate::settings::client().hud_handles && matches!(self.mode, 0 | 33) && !self.search.open && !self.map.open
+            && !crate::hideui::hidden() && !self.loading.up() && !self.is_dead() && !self.extras_over() && !crate::hudlayout::unlocked()
+    }
+}

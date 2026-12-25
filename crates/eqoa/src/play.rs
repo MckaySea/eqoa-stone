@@ -53,6 +53,24 @@ mod mercplay;
 mod dyeplay;
 #[path = "autoplay.rs"]
 mod autoplay;
+#[path = "extras/play.rs"]
+mod extrasplay;
+#[path = "extras/allyplay.rs"]
+mod allyplay;
+#[path = "floats/play.rs"]
+mod floatsplay;
+#[path = "floats/houseplay.rs"]
+mod houseplay;
+#[path = "floats/findplay.rs"]
+mod findplay;
+#[path = "floats/lootplay.rs"]
+mod lootplay;
+#[path = "floats/settingsplay.rs"]
+mod settingsplay;
+#[path = "floats/shopplay.rs"]
+mod shopplay;
+#[path = "castbar.rs"]
+mod castbar;
 #[path = "spellgems.rs"]
 mod spellgems;
 #[path = "macroplay.rs"]
@@ -497,6 +515,19 @@ pub struct Play {
     /// console adds the cast's time as it comes; the walk walks through it
     /// (`cast_window`, `casting`).
     cast_window: (i64, i64),
+    /// The player's own cast bar (`castbar`): the cast's name, gauge and
+    /// seconds left, above the ability bars; `cast_window` stays the walk's
+    /// clock of the same 0x00B1.
+    cast_bar: castbar::CastBar,
+    /// The PC interface's extras (`extras`): notices, Quick Search, a player's
+    /// menu, the low health glow.
+    pub extras: crate::extras::Extras,
+    /// the pop-up windows (`floats`)
+    pub floats: crate::floats::Floats,
+    /// the second target, for what helps (`allyplay`)
+    allies: allyplay::Allies,
+    /// The options' row Quick Search asked for, opened with the window.
+    option_due: Option<(usize, i32)>,
     /// `m_p06DC8`: 0x00FC's byte, the player held in place.
     rooted: bool,
     /// The server's ride (`ride`): the vehicle whose deck the walker is kept
@@ -611,6 +642,8 @@ pub struct Play {
     pub macro_circle: bool,
     next_links: Option<(u64, Vec<net::itemlink::ChatLink>)>,
     pub shift: bool,
+    /// Ctrl held: the wheel sizes the pop-up window under it (`floats`)
+    pub ctrl: bool,
     /// The chat box (`VIWndChat`), with the HUD.
     wnd_chat: Option<crate::chat::WndChat>,
     /// When the HUD was last drawn (its frame time).
@@ -834,6 +867,14 @@ pub struct Play {
     ignore_wnd: crate::social::IgnoreList,
     panel_open: bool,
     pc_windows: crate::pcwindows::Windows,
+    /// When the start menu's entry that opened the window up was chosen: its
+    /// close goes back to that menu. None for a window something else opened
+    /// (an invitation, a server's box): that one closes to the world.
+    from_menu: Option<i64>,
+    /// The inventory opened by its key (`open_window`): with the start menu's
+    /// next frame, and its Escape goes to the world, not to the menu.
+    items_due: bool,
+    items_alone: bool,
     hud_cursor: hudpad::Cursor,
     panel_keys: Vec<(i32, bool)>,
     /// the Options window to open on its Controls page (F1 from play)
@@ -2212,6 +2253,7 @@ fn cape_of(session: &net::session::Session, e: &net::entity::Entity) -> Option<n
     session.capes_in_view.get(&e.id).copied()
 }
 
+
 /// Per item slot, the item's DictID and its node (`held_items`).
 type Held = [Option<(u32, i32)>; 3];
 
@@ -2236,7 +2278,8 @@ pub(crate) fn ui_layer(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu:
     let id = vi::ui::font_id() as i32;
     let font = files.iter().map(|&f| lib.file(f)).find_map(|c| (0..c.nodes.len()).filter(|&i| c.nodes[i].ty == 0x7000).find_map(|i| esf::font::read(c, i).filter(|f| f.id == id)));
     if let Some(f) = font {
-        assets.font = Some(ui.add_font(device, queue, &f));
+        // the modern skin's readable font (`skin`)
+        assets.add_font(&mut ui, device, queue, &f);
     }
     (ui, assets)
 }
@@ -3767,8 +3810,7 @@ const FREECAM_WORDS: [f32; 4] = [1.0, 0.86, 0.35, 1.0];
 /// page (`binds`, F2 by default), in the words the page shows it in; none
 /// with no key on the row.
 fn freecam_key() -> Option<String> {
-    let row = crate::binds::row_named("freecam")?;
-    crate::settings::binds().profile_key(row, crate::binds::pc_shortcuts()).map(crate::binds::display)
+    row_key("freecam")
 }
 
 /// `UpdateGame`'s `SetActorVisibility` for the player's own actor, from
@@ -4849,7 +4891,7 @@ impl Play {
         // from here the settings are this character's (`settings`)
         crate::settings::set_character(player.server_id, &dump.player.name);
         let item_quickbar = crate::itemquickbar::ItemQuickbar::load(player.server_id, &dump.player.name);
-        let mut p = Play { session, player, dump, entities: Entities::default(), view_sent: None, last_send: -1, stood_sent: false, last_pos: [0.0; 3], send_interval: 100, puppets: (0..MAX_SLOTS).map(|_| None).collect(), cues: vec![crate::sound::Cue::Named("respawn", 0.4)], weather: Vec::new(), regional: Default::default(), cinder_pool: None, rime: Default::default(), cutscene: Default::default(), scene_mark: None, regional_clock: web_time::Instant::now(), retail_weather: 0, weather_fog: None, abilities: Default::default(), ability_token: 0, presses: Default::default(), hud_menus: Default::default(), bar_hold: None, pc_gems: Default::default(), autocast: Default::default(), macro_gems: Default::default(), item_quickbar, slot_asked: None, gear: Default::default(), walks: (0..MAX_SLOTS).map(|_| None).collect(), aloft_vy: vec![None; MAX_SLOTS], airs: vec![Default::default(); MAX_SLOTS], carried: vec![false; MAX_SLOTS], carry_buf: vec![Default::default(); MAX_SLOTS], server_at: vec![None; MAX_SLOTS], actors: vec![None; MAX_SLOTS], actor_passes: vec![false; MAX_SLOTS], shortcuts: (false, false), self_actor: None, actors_in: 0, refresh_collision: false, self_model: None, self_puppet: None, self_shown: true, cam_inside: false, cam_carry: None, chat: Default::default(), typing: None, target: u32::MAX, auto_attack: false, attack: Default::default(), swung: 0, stats: Default::default(), effects: Default::default(), damage: Default::default(), rings: Default::default(), self_at: None, words: None, ui_textures: None, ui_data: None, ui_assets: None, ui_art: None, modules_taken: [false; 2], hud: None, target_info: None, target_title: String::new(), target_guild: String::new(), info_up: false, mob_info: None, talk_held: false, mob_shown_at: None, pet_id: u32::MAX, pet_name: String::new(), info_window: Default::default(), chat_pending: Vec::new(), links: Default::default(), mobwnd: Default::default(), buffs: Default::default(), link_draft: None, event_no: 0, macro_circle: false, next_links: None, shift: false, wnd_chat: None, hud_last: 0, channel: 0, reply_name: String::new(), mode: 0, dialogs: Default::default(), priv_chat: Default::default(), response: Default::default(), pending_box: None, world_change: None, arrival: Vec::new(), group: Default::default(), mbox: Default::default(), trails: Default::default(), trail_strips: Vec::new(), race_cams: None, light: Default::default(), cam_preset: Default::default(), cam_saved: Default::default(), cam_entered: false, race_framed: false, race_frame_due: Vec::new(), death: None, fade: Default::default(), dead_casters: Vec::new(), death_ms: 0, death_eye: None, start: None, quit: false, booted: false, disconnected: None, hc_fall: None, start_open: None, start_keys: Vec::new(), emote: None, edit: Default::default(), edit_keys: Vec::new(), who: Default::default(), who_wnd: Default::default(), who_open: false, search_mode: false, search: Default::default(), who_keys: Vec::new(), who_tell: None, edit_typed: 0, spells: None, projectiles: Default::default(), casts: Vec::new(), petart: Default::default(), pet_tops: Default::default(), spell_ids: vec![None; MAX_SLOTS], spell_rand: Rand(1), book: Default::default(), book_open: false, book_keys: Vec::new(), items: Default::default(), waiting: false, quests: Default::default(), quest_log: Default::default(), quest_open: false, quest_from_hud: false, quest_keys: Vec::new(), guide: Default::default(), server_quests: false, guide_from: None, guide_forced: std::env::var_os("EQOA_QUEST_GUIDE").is_some(), trainer: Default::default(), trainer_open: false, trainer_refresh: false, trainer_keys: Vec::new(), cm: Default::default(), cm_wnd: Default::default(), cm_wait_since: None, cm_open: false, cm_msgs: Vec::new(), cm_keys: Vec::new(), factions: Default::default(), faction_wnd: Default::default(), faction_open: false, faction_keys: Vec::new(), faction_follow: Default::default(), faction_heard: None, npcw: Default::default(), options: crate::options::GameOptions { compact: std::env::var_os("EQOA_SOFT_KEYBOARD").is_none() as u8, ..Default::default() }, options_wnd: Default::default(), sound_ops: Vec::new(), apply_camera: false, filters_sent: None, shouts_told: false, shouts_dropped: false, chat_unsent: 0, reopened: 0, buddies: Default::default(), buddy_wnd: crate::social::BuddyList::new(0), ignore: Default::default(), ignore_wnd: crate::social::IgnoreList::new(0), panel_open: false, pc_windows: Default::default(), hud_cursor: Default::default(), panel_keys: Vec::new(), controls_open: false, guild: Default::default(), guild_cmds: Default::default(), guild_wnd: Default::default(), guild_open: None, guild_keys: Vec::new(), craft: Default::default(), recipe_wnd: Default::default(), exp_wnd: Default::default(), craft_keys: Vec::new(), craft_outs: Vec::new(), mail: Default::default(), support: Default::default(), bank: Default::default(), autorun: false, following: false, follow_id: u32::MAX, cast_window: (0, 0), rooted: false, ride: None, locks: (true, true), aim_hold: false, aim_at: 0, manual_on: false, reticle_alpha: F::new(0.5), pad_mode: 0, last_group: false, keyboard: true, touched: false, hud_size: (640, 480), rumbles: Vec::new(), glyphs: Default::default(), bars: Vec::new(), bar_follow: None, wheel: 0.0, key_queue: Default::default(), held: None, quick: Default::default(), quick_held: None, alarm: Default::default(), quick_typed: (0, 0), map: Default::default(), loading: Default::default(), speed, walk_speed: 3.0, drawn: 0, far_last: 0, fish: Default::default(), admin: Default::default(), live: Default::default(), duel: Default::default(), record: Default::default(), bestiary: Default::default(), raid: Default::default(), meter: Default::default(), merc: Default::default(), dyepick: Default::default(), stat_panel: None, focus: None, freecam_seen: false, freecam_key: None, pointer: None, pointer_view: None, coach_talk: None, self_name_at: None, fp_body_eye: None, fp_body_said: None, acct: Default::default() };
+        let mut p = Play { from_menu: None, items_due: false, items_alone: false, ctrl: false, cast_bar: Default::default(), extras: Default::default(), floats: Default::default(), allies: Default::default(), option_due: None, session, player, dump, entities: Entities::default(), view_sent: None, last_send: -1, stood_sent: false, last_pos: [0.0; 3], send_interval: 100, puppets: (0..MAX_SLOTS).map(|_| None).collect(), cues: vec![crate::sound::Cue::Named("respawn", 0.4)], weather: Vec::new(), regional: Default::default(), cinder_pool: None, rime: Default::default(), cutscene: Default::default(), scene_mark: None, regional_clock: web_time::Instant::now(), retail_weather: 0, weather_fog: None, abilities: Default::default(), ability_token: 0, presses: Default::default(), hud_menus: Default::default(), bar_hold: None, pc_gems: Default::default(), autocast: Default::default(), macro_gems: Default::default(), item_quickbar, slot_asked: None, gear: Default::default(), walks: (0..MAX_SLOTS).map(|_| None).collect(), aloft_vy: vec![None; MAX_SLOTS], airs: vec![Default::default(); MAX_SLOTS], carried: vec![false; MAX_SLOTS], carry_buf: vec![Default::default(); MAX_SLOTS], server_at: vec![None; MAX_SLOTS], actors: vec![None; MAX_SLOTS], actor_passes: vec![false; MAX_SLOTS], shortcuts: (false, false), self_actor: None, actors_in: 0, refresh_collision: false, self_model: None, self_puppet: None, self_shown: true, cam_inside: false, cam_carry: None, chat: Default::default(), typing: None, target: u32::MAX, auto_attack: false, attack: Default::default(), swung: 0, stats: Default::default(), effects: Default::default(), damage: Default::default(), rings: Default::default(), self_at: None, words: None, ui_textures: None, ui_data: None, ui_assets: None, ui_art: None, modules_taken: [false; 2], hud: None, target_info: None, target_title: String::new(), target_guild: String::new(), info_up: false, mob_info: None, talk_held: false, mob_shown_at: None, pet_id: u32::MAX, pet_name: String::new(), info_window: Default::default(), chat_pending: Vec::new(), links: Default::default(), mobwnd: Default::default(), buffs: Default::default(), link_draft: None, event_no: 0, macro_circle: false, next_links: None, shift: false, wnd_chat: None, hud_last: 0, channel: 0, reply_name: String::new(), mode: 0, dialogs: Default::default(), priv_chat: Default::default(), response: Default::default(), pending_box: None, world_change: None, arrival: Vec::new(), group: Default::default(), mbox: Default::default(), trails: Default::default(), trail_strips: Vec::new(), race_cams: None, light: Default::default(), cam_preset: Default::default(), cam_saved: Default::default(), cam_entered: false, race_framed: false, race_frame_due: Vec::new(), death: None, fade: Default::default(), dead_casters: Vec::new(), death_ms: 0, death_eye: None, start: None, quit: false, booted: false, disconnected: None, hc_fall: None, start_open: None, start_keys: Vec::new(), emote: None, edit: Default::default(), edit_keys: Vec::new(), who: Default::default(), who_wnd: Default::default(), who_open: false, search_mode: false, search: Default::default(), who_keys: Vec::new(), who_tell: None, edit_typed: 0, spells: None, projectiles: Default::default(), casts: Vec::new(), petart: Default::default(), pet_tops: Default::default(), spell_ids: vec![None; MAX_SLOTS], spell_rand: Rand(1), book: Default::default(), book_open: false, book_keys: Vec::new(), items: Default::default(), waiting: false, quests: Default::default(), quest_log: Default::default(), quest_open: false, quest_from_hud: false, quest_keys: Vec::new(), guide: Default::default(), server_quests: false, guide_from: None, guide_forced: std::env::var_os("EQOA_QUEST_GUIDE").is_some(), trainer: Default::default(), trainer_open: false, trainer_refresh: false, trainer_keys: Vec::new(), cm: Default::default(), cm_wnd: Default::default(), cm_wait_since: None, cm_open: false, cm_msgs: Vec::new(), cm_keys: Vec::new(), factions: Default::default(), faction_wnd: Default::default(), faction_open: false, faction_keys: Vec::new(), faction_follow: Default::default(), faction_heard: None, npcw: Default::default(), options: crate::options::GameOptions { compact: std::env::var_os("EQOA_SOFT_KEYBOARD").is_none() as u8, ..Default::default() }, options_wnd: Default::default(), sound_ops: Vec::new(), apply_camera: false, filters_sent: None, shouts_told: false, shouts_dropped: false, chat_unsent: 0, reopened: 0, buddies: Default::default(), buddy_wnd: crate::social::BuddyList::new(0), ignore: Default::default(), ignore_wnd: crate::social::IgnoreList::new(0), panel_open: false, pc_windows: Default::default(), hud_cursor: Default::default(), panel_keys: Vec::new(), controls_open: false, guild: Default::default(), guild_cmds: Default::default(), guild_wnd: Default::default(), guild_open: None, guild_keys: Vec::new(), craft: Default::default(), recipe_wnd: Default::default(), exp_wnd: Default::default(), craft_keys: Vec::new(), craft_outs: Vec::new(), mail: Default::default(), support: Default::default(), bank: Default::default(), autorun: false, following: false, follow_id: u32::MAX, cast_window: (0, 0), rooted: false, ride: None, locks: (true, true), aim_hold: false, aim_at: 0, manual_on: false, reticle_alpha: F::new(0.5), pad_mode: 0, last_group: false, keyboard: true, touched: false, hud_size: (640, 480), rumbles: Vec::new(), glyphs: Default::default(), bars: Vec::new(), bar_follow: None, wheel: 0.0, key_queue: Default::default(), held: None, quick: Default::default(), quick_held: None, alarm: Default::default(), quick_typed: (0, 0), map: Default::default(), loading: Default::default(), speed, walk_speed: 3.0, drawn: 0, far_last: 0, fish: Default::default(), admin: Default::default(), live: Default::default(), duel: Default::default(), record: Default::default(), bestiary: Default::default(), raid: Default::default(), meter: Default::default(), merc: Default::default(), dyepick: Default::default(), stat_panel: None, focus: None, freecam_seen: false, freecam_key: None, pointer: None, pointer_view: None, coach_talk: None, self_name_at: None, fp_body_eye: None, fp_body_said: None, acct: Default::default() };
         p.take_abilities();
         p.npcw_world_entry();
         // world entry: LoadModels and StreamFillCache under the loading screen
@@ -4976,6 +5018,7 @@ impl Play {
         self.freecam_said();
         let mut new_model = None;
         self.actors_scene(walker);
+        self.step_finder();
         let packets_at = web_time::Instant::now();
         let events = self.session.pump();
         let packets = packets_at.elapsed().as_secs_f64();
@@ -5051,7 +5094,12 @@ impl Play {
                 // a chat line's links, for the line the next event carries
                 // (`add_chat`; `itemlink`)
                 Event::ChatLinks(links) => self.next_links = Some((self.event_no, links)),
-                Event::ItemLinkRecord { id, item } => self.links.record(id, item.map(|b| *b)),
+                Event::ItemLinkRecord { id, item } => {
+                    if let Some(i) = &item {
+                        crate::extras::database::note(&i.item);
+                    }
+                    self.links.record(id, item.map(|b| *b));
+                }
                 Event::InspectGear { id, gear } => self.inspect_gear(id, gear),
                 // a creature's details asked for by a right click (`mobwnd`)
                 Event::MobDetails(a) => {
@@ -5183,6 +5231,7 @@ impl Play {
                     // AddInvItem
                     let limit = item.item.max_stack;
                     crate::inventory::add_item(&mut self.dump.inventory, &item, limit, crate::inventory::pack_cap());
+                    self.notice_item(&item, "Received");
                     self.npcw_item_added();
                 }
                 Event::InvTook { slot, sound, n } => {
@@ -5287,7 +5336,14 @@ impl Play {
                         self.who.pending = false;
                     }
                 }
-                Event::Opcode { op: 0x007C, data } => self.quests.recv_add(&data),
+                Event::Opcode { op: 0x007C, data } => {
+                    let had = self.quests.titles.len();
+                    self.quests.recv_add(&data);
+                    if self.quests.titles.len() > had && let Some(t) = self.quests.titles.last() {
+                        let t = String::from_utf16_lossy(t);
+                        self.notice(crate::extras::toast::Kind::Quest, "New quest", t.trim_end_matches('\0'));
+                    }
+                }
                 // VIClientPart3834C::Recv1102
                 Event::Opcode { op: 0x1102, data } => {
                     let modes = crate::craft::Modes { recipe: self.mode == 6, experiment: self.mode == 37 };
@@ -5675,6 +5731,7 @@ impl Play {
                     if !self.booted {
                         crate::web::disconnected(&text);
                     }
+                    self.cast_bar.cancel();
                     self.disconnected = Some(r);
                 }
                 Event::Chat(text, color) => self.server_line(text, color),
@@ -5696,6 +5753,8 @@ impl Play {
                         if op == 0x00B1 && Some(c.caster) == self.self_id32() {
                             let now = self.session.timer();
                             self.cast_window = cast_window(self.cast_window, now, c.time);
+                            // the player's own cast bar (`castbar`)
+                            self.cast_bar.begin(web_time::Instant::now(), c.time);
                             eprintln!("play: own cast (0x00B1): time {}, effect {:#010x}; walking {:.2} s", c.time, c.effect, (self.cast_window.1 - now) as f64 / 983.04);
                         }
                         if !(op == 0x0776 && Some(c.caster) == self.self_id32()) {
@@ -5815,7 +5874,8 @@ impl Play {
         // Stat Window: a server that sends its offence and defence figures
         // told whether the window is open (closed, or the stat caps the
         // game's, they are forgotten: `statwnd`)
-        self.session.agree_stat_figures(crate::settings::stat_window());
+        // (or the character's, whose modifiers say what they come to)
+        self.session.agree_stat_figures(crate::settings::stat_window() || self.floats.is_open(crate::floats::Win::Character));
         // Quest Markers: the server told what its row says (off, none drawn)
         self.session.agree_head_marks(crate::settings::head_marks());
         self.agree_number_tags();
@@ -5837,6 +5897,7 @@ impl Play {
         self.session.agree_profanity_filter(crate::settings::profanity_filter().wire());
         self.refresh_target_state();
         self.drop_lost_focus();
+        self.step_ally();
         self.drop_stale_mob_info(now);
         if self.has_self() {
             self.auto_attack_tick(walker, now);
@@ -6393,6 +6454,7 @@ impl Play {
         // the GM's move (MoveToGrid) and DrawPosition's lines (`adminplay`)
         self.admin_frame(walker);
         self.frame_mercenary_portrait(lib, &mut g, game_ms, game_frame);
+        self.frame_doll(lib, &mut g, game_ms, game_frame);
         if self.is_dead() && !self.cutscene.finale.active() { self.end_cutscene(); }
         let at = walker.eye_position();
         let look = at + glam::Vec3::from(walker.eye.direction.to_array()) * 10.0;
@@ -7089,6 +7151,14 @@ impl Play {
             } + off * OTHER_LEVEL_SCORE;
             cand.push((score + if dead { 2.0 } else { 0.0 }, e.id));
         }
+        // with an enemy targeted the side is gone through beside it (`allyplay`)
+        if group {
+            let side: Vec<u32> = cand.iter().map(|c| c.1).collect();
+            if self.next_ally(&side) {
+                return;
+            }
+            self.allies.now = None;
+        }
         if !group {
             cand.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         }
@@ -7400,6 +7470,7 @@ impl Play {
         // the body; said at the next frame (`freecam_said`)
         walker.end_freecam();
         self.fade.set(0.0, 0.0);
+        self.cast_bar.cancel();
         self.loading.entered();
         self.self_model = None;
         if let Some((mode, preset)) = self.cam_carry.take() {
@@ -7775,6 +7846,7 @@ impl Play {
     /// `id` targeted, as `CycleTarget` leaves a choice: the attack off, the
     /// target's details asked again, 0x0010 with the token.
     pub fn target_id(&mut self, id: u32) {
+        self.targeted(id);
         self.target = id;
         self.auto_attack = false;
         self.target_info = None;
@@ -8024,6 +8096,14 @@ impl Play {
         self.touched = finger;
         let (Click::Target(x, y) | Click::Interact(x, y) | Click::Right(x, y)) = c;
         let f = render::ui::frame_from_window(size, [x as f32, y as f32]);
+        // Quick Search, a player's menu, and what opens one (`extras`)
+        if !finger && self.extras_click(&c, f, size) {
+            return true;
+        }
+        // the pop-up windows (`floats`): the left button's press was theirs
+        if !finger && (if matches!(c, Click::Right(..)) { self.floats_right(f) } else { self.floats_cover([x as f32, y as f32], size) }) {
+            return true;
+        }
         if self.cutscene.active() {
             let top = Beyond::of(size).top;
             if (f[0]-320.0).abs() <= 45.0 && f[1] >= 412.0+top { self.end_cutscene(); }
@@ -8070,6 +8150,10 @@ impl Play {
         // the focus target's window (`focus`, petition 3228): a left click or
         // tap on it targets the focus, as Target Focus does
         if matches!(c, Click::Target(..)) && matches!(self.mode, 0 | 33 | 38) && !self.search.open && !crate::hideui::hidden() && self.focus_point(local(Piece::Focus)) {
+            return true;
+        }
+        // the ally's card (`allyplay`): a left click lets them go
+        if matches!(c, Click::Target(..)) && matches!(self.mode, 0 | 33 | 38) && !self.search.open && !crate::hideui::hidden() && self.ally_point(f) {
             return true;
         }
         // the Target of Target bar (`hud::draw_target_of_target`): a left click
@@ -8145,8 +8229,13 @@ impl Play {
             }
             // the chat box: the chat line, as R3 opens it
             if self.wnd_chat.as_ref().is_some_and(|w| w.contains(local(Piece::Chat))
-                || (crate::settings::pc_mode() && (1..=crate::chat::TABS).any(|t| w.pane(t).is_some_and(|p| p.contains(local(Self::chat_piece(t))))))) {
-                self.open_chat_line();
+                || (crate::settings::pc_mode() && (1..=crate::chat::PANES).any(|t| w.pane(t).is_some_and(|p| p.contains(local(Self::chat_piece(t))))))) {
+                self.open_talk(None);
+                return true;
+            }
+            // a party card's "+N"/"-" buff-strip toggle expands or folds
+            // that member's strip (`skin`)
+            if matches!(c, Click::Target(..)) && crate::skin::click(f) {
                 return true;
             }
             // the player's frame, a member's bar, the pet's: targeted, as
@@ -8161,6 +8250,10 @@ impl Play {
                 // a raid list's group line: nothing to target
                 Some(crate::hud::Pick::RaidGroup(_)) => return true,
                 Some(crate::hud::Pick::Pet) => (self.pet_id != u32::MAX).then_some(self.pet_id),
+                Some(crate::hud::Pick::Icon(i)) => {
+                    self.press_icon(i);
+                    return true;
+                }
                 Some(crate::hud::Pick::Settings) => {
                     self.open_options();
                     return true;
@@ -8173,6 +8266,9 @@ impl Play {
                 // the quest tracker: the quest journal (OpenQuestLog's mode
                 // 22), closed back to the world
                 Some(crate::hud::Pick::Quests) => {
+                    if self.float_shortcut('J').is_some() {
+                        return true;
+                    }
                     self.quest_open = true;
                     self.quest_from_hud = true;
                     self.mode = 22;
@@ -8185,14 +8281,36 @@ impl Play {
                 }
                 None => return false,
             };
-            if let Some(id) = id.filter(|&id| id != self.target) {
+            if let Some(id) = id.filter(|&id| id != self.target)
+                && !self.pick_ally(id)
+            {
                 self.target_id(id);
             }
             return true;
         }
         let window_at = self.pc_windows.input(self.pc_window().map(|(id, _)| id), f);
+        // the right button on the two-sided page: the thing under it bought, sold
+        // or moved at once, and the page never closed by a miss
+        if matches!(c, Click::Right(..)) && !finger
+            && let Some(at) = window_at
+            && let Some(keys) = self.shelf().and_then(|s| s.right(at))
+        {
+            self.press(&keys);
+            return true;
+        }
         let keys = if matches!(c, Click::Right(..)) {
-            vec![crate::pointer::key::TRIANGLE]
+            // a player on the Who list: what may be done with them, at once
+            let mut keys = Vec::new();
+            if self.mode == 35
+                && crate::settings::pc_mode()
+                && let Some(at) = window_at
+            {
+                keys = self.window_point(at);
+                if keys == [crate::pointer::MOVED] {
+                    keys = self.window_point(at);
+                }
+            }
+            if keys.is_empty() || keys == [crate::pointer::MOVED] { vec![crate::pointer::key::TRIANGLE] } else { keys }
         } else {
             match window_at.and_then(|at| self.glyphs.at(at, if finger { crate::pointer::FINGER } else { 0.0 })) {
                 Some(k) => vec![k],
@@ -8225,7 +8343,7 @@ impl Play {
 
     fn chat_piece(t: usize) -> crate::hudlayout::Piece {
         use crate::hudlayout::Piece;
-        match t { 1 => Piece::Chat1, 2 => Piece::Chat2, 3 => Piece::Chat3, _ => Piece::Chat }
+        match t { 1 => Piece::Chat1, 2 => Piece::Chat2, 3 => Piece::Chat3, 4 => Piece::Chat4, 5 => Piece::Chat5, 6 => Piece::Chat6, 7 => Piece::Chat7, 8 => Piece::Chat8, 9 => Piece::Chat9, 10 => Piece::Chat10, _ => Piece::Chat }
     }
 
     fn chat_pane_point(at: (f64, f64), size: (u32, u32), t: usize) -> [f32; 2] {
@@ -8239,17 +8357,20 @@ impl Play {
     /// its lines in play or in its history, and so none of the mouse's gesture;
     /// anywhere else any selection clears, and the press goes on as ever.
     pub fn chat_press(&mut self, at: (f64, f64), size: (u32, u32), left: bool) -> bool {
+        if self.extras_over() {
+            return false;
+        }
         let lines = ((self.mode == 0 && !self.search.open) || self.mode == 33) && !crate::hideui::hidden();
         let scrolling = self.mode == 33;
         let frame = render::ui::frame_from_window(size, [at.0 as f32, at.1 as f32]);
         if self.links.covers(frame) { return false; }
         let now = self.session.now();
         let Some(c) = self.wnd_chat.as_mut() else { return false };
-        if c.dragging() || (1..=crate::chat::TABS).any(|t| c.pane(t).is_some_and(|p| p.dragging())) {
+        if c.dragging() || (1..=crate::chat::PANES).any(|t| c.pane(t).is_some_and(|p| p.dragging())) {
             return true;
         }
         if left && lines && crate::settings::pc_mode() {
-            for t in (1..=crate::chat::TABS).rev() {
+            for t in (1..=crate::chat::PANES).rev() {
                 let p = Self::chat_pane_point(at, size, t);
                 let Some(pane) = c.pane_mut(t) else { continue };
                 if pane.control_at(p) {
@@ -8264,7 +8385,7 @@ impl Play {
                 }
                 if pane.contains(p) {
                     pane.activity(now);
-                    self.open_chat_line();
+                    self.open_talk(Some(t));
                     return true;
                 }
             }
@@ -8295,7 +8416,7 @@ impl Play {
         let now = self.session.now();
         if let Some(c) = self.wnd_chat.as_mut() {
             let mut covered = false;
-            for t in (1..=crate::chat::TABS).rev() {
+            for t in (1..=crate::chat::PANES).rev() {
                 if let Some(p) = c.pane_mut(t) {
                     let point = Self::chat_pane_point(at, size, t);
                     p.moved(point, at);
@@ -8310,15 +8431,28 @@ impl Play {
 
     pub fn spell_hover(&mut self, at: Option<[f32; 2]>, size: (u32, u32)) {
         self.gem_pointer(at, size);
-        // the item menu's item under the mouse described and compared
-        // (`itemmenu::hover`, petition 3118)
-        let items_at = at.filter(|_| self.mode == 13 && self.items.visible && !self.map.open)
+        self.extras_hover(at.map(|at| render::ui::frame_from_window(size, at)));
+        // what is under a pop-up window (`floats`) is not under the mouse
+        let at = at.filter(|&at| !self.floats_cover(at, size));
+        // the start menu's rows and the item menu's items under the mouse
+        // (`itemmenu::hover`, petition 3118; the PC menu skin's hover)
+        let menu_at = at.filter(|_| self.mode == 13 && !self.map.open)
             .and_then(|at| self.pc_windows.input(self.pc_window().map(|(id, _)| id), render::ui::frame_from_window(size, at)));
-        self.items.hover(items_at);
+        let items_visible = self.items.visible;
+        self.items.hover(menu_at);
+        if let Some(s) = self.start.as_mut() {
+            s.menu.hover(if items_visible { None } else { menu_at }, &s.menus);
+        }
+        // the spell book's ability rows under the mouse (`skin`'s PC
+        // ability page): hovering selects the row and fills the detail pane
+        let book_at = at.filter(|_| self.mode == 5 && !self.map.open)
+            .and_then(|at| self.pc_windows.input(self.pc_window().map(|(id, _)| id), render::ui::frame_from_window(size, at)));
+        self.book.hover(book_at);
         // the bank's item under the mouse described and compared (petition 3903)
         let bank_at = at.filter(|_| self.mode == 11 && !self.map.open)
             .and_then(|at| self.pc_windows.input(self.pc_window().map(|(id, _)| id), render::ui::frame_from_window(size, at)));
         self.bank_hover(bank_at);
+        self.window_hover(at, size);
         // the buff window's names under the mouse (`buffwnd`, petition 2924)
         self.buff_hover(at.map(|at| crate::hudlayout::local_point(crate::hudlayout::Piece::Effects, render::ui::frame_from_window(size, at), crate::hudlayout::Beyond::of(size))));
         // a group member's tiny icon under the mouse named (petition 2962),
@@ -8344,7 +8478,7 @@ impl Play {
     pub fn chat_release(&mut self) -> crate::chat::Let {
         let scrolling = self.mode == 33;
         let got = self.wnd_chat.as_mut().map_or(crate::chat::Let::NotHeld, |c| {
-            for t in 1..=crate::chat::TABS {
+            for t in 1..=crate::chat::PANES {
                 if let Some(p) = c.pane_mut(t).filter(|p| p.dragging()) { return p.release(false); }
             }
             c.release(scrolling)
@@ -8376,7 +8510,7 @@ impl Play {
     /// A press of the chat box's that is down (the other button's are nothing
     /// while it is).
     pub fn chat_dragging(&self) -> bool {
-        self.wnd_chat.as_ref().is_some_and(|c| c.dragging() || (1..=crate::chat::TABS).any(|t| c.pane(t).is_some_and(|p| p.dragging())))
+        self.wnd_chat.as_ref().is_some_and(|c| c.dragging() || (1..=crate::chat::PANES).any(|t| c.pane(t).is_some_and(|p| p.dragging())))
     }
 
     /// The pointer gone from the window or the keys to another: a drag's release
@@ -8384,7 +8518,7 @@ impl Play {
     pub fn chat_let_go(&mut self) {
         let now = self.session.now();
         if let Some(c) = self.wnd_chat.as_mut() {
-            for t in 1..=crate::chat::TABS { if let Some(p) = c.pane_mut(t) { p.let_go(); p.hover(None, now); } }
+            for t in 1..=crate::chat::PANES { if let Some(p) = c.pane_mut(t) { p.let_go(); p.hover(None, now); } }
             c.let_go();
             c.hover(None, now);
         }
@@ -8394,7 +8528,7 @@ impl Play {
     pub fn chat_escape(&mut self) -> bool {
         let scrolling = self.mode == 33;
         let Some(c) = self.wnd_chat.as_mut() else { return false };
-        for t in 1..=crate::chat::TABS {
+        for t in 1..=crate::chat::PANES {
             if let Some(p) = c.pane_mut(t).filter(|p| p.selecting()) { p.clear_selection(false); return true; }
         }
         if !c.selecting() { return false; }
@@ -8418,7 +8552,7 @@ impl Play {
         let now = self.session.now();
         self.wnd_chat.as_mut().is_some_and(|c| {
             if crate::settings::pc_mode() {
-                for t in (1..=crate::chat::TABS).rev() {
+                for t in (1..=crate::chat::PANES).rev() {
                     let point = Self::chat_pane_point(at, size, t);
                     if let Some(p) = c.pane_mut(t).filter(|p| p.contains(point)) {
                         let took = p.pc_wheel(point, lines);
@@ -8451,6 +8585,9 @@ impl Play {
         }
         let f = render::ui::frame_from_window(size, [at.0 as f32, at.1 as f32]);
         let shown = !crate::hideui::hidden();
+        if self.floats_cover([at.0 as f32, at.1 as f32], size) {
+            return false;
+        }
         if shown && (self.links.covers(f) || self.mobwnd.covers(f) || self.rolls_cover([at.0 as f32, at.1 as f32], size)) {
             return false;
         }
@@ -8461,7 +8598,7 @@ impl Play {
         if c.contains(Self::chat_point(at, size)) {
             return false;
         }
-        !(1..=crate::chat::TABS).any(|t| c.pane(t).is_some_and(|p| p.contains(Self::chat_pane_point(at, size, t))))
+        !(1..=crate::chat::PANES).any(|t| c.pane(t).is_some_and(|p| p.contains(Self::chat_pane_point(at, size, t))))
     }
 
     /// The wheel's `lines` (up positive; a finger's drag down) on the window
@@ -8469,6 +8606,22 @@ impl Play {
     /// waiting). False in play.
     pub fn window_wheel(&mut self, lines: f32) -> bool {
         use crate::pointer::key;
+        // the two-sided page (`extras::shelf`): its lists scrolled, nothing chosen
+        // (asked every frame, the wheel turned or not)
+        if self.picker().is_some() || self.shelf().is_some() {
+            self.wheel += lines * if self.shelf().is_some() { 2.0 } else { 1.0 };
+            let whole = self.wheel.trunc();
+            self.wheel -= whole;
+            if whole != 0.0 {
+                if let Some(q) = self.picker() {
+                    q.step(whole as i32);
+                    self.cues.push(crate::sound::Cue::Ui(11));
+                } else if let Some(s) = self.shelf() {
+                    s.wheel(whole as i32);
+                }
+            }
+            return true;
+        }
         if ((self.mode == 0 || self.mode == 38) && !self.search.open) || self.quick_dpad() {
             self.wheel = 0.0;
             return self.mode != 0 && self.mode != 38;
@@ -8559,7 +8712,13 @@ impl Play {
         if let Some(s) = self.start.as_mut() {
             match self.mode {
                 13 if self.items.visible => return self.items.point(f),
-                13 => return one(s.menu.point(f, &s.menus).then_some(key::CROSS)),
+                13 => {
+                    let back = s.menu.crumb_at(f);
+                    if !back.is_empty() {
+                        return back;
+                    }
+                    return one(s.menu.point(f, &s.menus).then_some(key::CROSS));
+                }
                 5 => return self.book.point(f),
                 35 => return self.who_wnd.point(f),
                 _ if self.char_window() => return self.char_point(f),
@@ -8648,6 +8807,9 @@ impl Play {
         }
         if self.session.ask_mob_details(id) {
             self.mobwnd.open(id, &name);
+            if self.floats_on() {
+                self.open_drops(id);
+            }
             self.cues.push(crate::sound::Cue::Ui(13));
         }
         true
@@ -8656,6 +8818,10 @@ impl Play {
     pub fn click(&mut self, id: Option<u32>, interact: bool) {
         let Some(id) = id else { return };
         if self.mode != 0 {
+            return;
+        }
+        // a teammate with an enemy targeted: whom the heals go to (`allyplay`)
+        if !interact && id != self.target && self.pick_ally(id) {
             return;
         }
         if id != self.target {
@@ -8683,6 +8849,9 @@ impl Play {
         let now = self.session.now();
         let Some(e) = self.entities.slots.iter().flatten().find(|e| e.id == self.target) else { return };
         if e.p18 & 2 != 0 {
+            if !self.before_loot(self.target) {
+                return;
+            }
             let mut w = net::stream::Writer::op(0x0015);
             w.u32(self.target);
             self.session.send(&w.data);
@@ -8965,6 +9134,7 @@ impl Play {
             return;
         }
         eprintln!("chat: {text}");
+        self.house_hears(&text, color);
         self.add_chat(text, color);
     }
 
@@ -9040,6 +9210,8 @@ impl Play {
         self.cues.push(crate::sound::Cue::Named("death", 0.4));
         // m_p2BB40, m_p2BB48: no cast walks the body
         self.cast_window = (0, 0);
+        // the cast bar stops where it got to (`castbar`)
+        self.cast_bar.interrupt(web_time::Instant::now());
         self.autorun = false;
         self.following = false;
         self.auto_attack = false;
@@ -10005,8 +10177,19 @@ impl Play {
     /// (`ShowMain`; `a` resets it), and the character framed
     /// (`ApplyRaceCamera`, `start_menu_camera`).
     pub fn open_start_menu(&mut self, reset: bool) {
+        // a window's close comes back here (`reset` false): to the menu it was
+        // opened from; one the menu did not open closes to the world, never to
+        // whatever menu was up last (a guild's invitation waved away with
+        // Escape left the player in the last sub-menu)
+        if !reset && self.from_menu.take().is_none() {
+            self.set_mode_zero();
+            return;
+        }
         // The arena can finish building after the server's duel feature word.
         self.duel_menu();
+        if self.open_escape() {
+            return;
+        }
         if self.start.is_some() {
             if self.mode == 13 {
                 self.close_start_menu(0);
@@ -10029,6 +10212,8 @@ impl Play {
     /// and `b`.
     fn use_item(&mut self, i: i32, b: u8) {
         let Some(it) = self.dump.inventory.items.get(i.max(0) as usize).filter(|_| i >= 0) else { return };
+        // a meal's or a stone's cast shows its name in the cast bar (`castbar`)
+        self.cast_bar.request(&it.item.name, web_time::Instant::now());
         let mut w = net::stream::Writer::op(62);
         w.u32(it.inv_index).u32(self.target).u8(b);
         self.session.send(&w.data);
@@ -10098,6 +10283,10 @@ impl Play {
                     }
                 }
                 ItemOut::Back => {}
+                ItemOut::Locked(i) => {
+                    let name = self.dump.inventory.items.get(i.max(0) as usize).map_or("It", |it| it.item.name.as_str());
+                    self.add_chat(format!("{name} is locked. Unlock it to destroy it."), [1.0, 0.25, 0.25, 1.0]);
+                }
                 // Give to Merc (`mercwnd::with_give`, `mercplay`)
                 ItemOut::Custom(crate::mercwnd::MSG_GIVE, i) => self.merc_give(i),
                 ItemOut::Custom(..) => {}
@@ -10122,7 +10311,7 @@ impl Play {
     /// keys while it is visible, whatever the mode, so it is closed as
     /// `SetMode(0)` closes it (`CloseStartMenu(0)`); every other window runs
     /// in its own mode only and goes with the mode put to 0.
-    fn set_mode_zero(&mut self) {
+    pub(super) fn set_mode_zero(&mut self) {
         if self.mode == 13 || self.start.as_ref().is_some_and(|s| s.menu.visible) {
             self.close_start_menu(0);
         } else {
@@ -10168,6 +10357,10 @@ impl Play {
             } else if self.race_framed {
                 crate::camstyle::apply(cam, &self.cam_preset);
                 self.locks = (true, true);
+                // once for each time it was framed: a window opened straight from
+                // play closes a menu that was not up (`start_actions`), and the
+                // camera is not the one from the last time it was
+                self.race_framed = false;
             }
         }
     }
@@ -10228,7 +10421,17 @@ impl Play {
         );
         // Hide Look / Show Look on a worn item where the server offers it (`hidelook`)
         let built = crate::mercwnd::with_give(built, inv, give_on);
-        self.items.set_built(crate::hidelook::with_rows(built, inv, &self.session.hide_look));
+        let built = crate::hidelook::with_rows(built, inv, &self.session.hide_look);
+        // Junk and Lock in each item's popup, and the search's items alone
+        // (`extras::marks`), in the PC interface
+        let built = crate::extras::marks::with_rows(built, inv);
+        let built = if self.items.field.on() {
+            let words = self.items.field.text.clone();
+            crate::extras::marks::narrowed(built, inv, &|name| crate::extras::field::keeps(&words, name))
+        } else {
+            built
+        };
+        self.items.set_built(built);
         self.items.set_gear(self.gear.view(inv, &vui.words, vui.language));
         self.items.set_second_item_slots(second_item_slots, inv);
         // Compare Gear's (`compare`): who would wear it
@@ -10252,6 +10455,13 @@ impl Play {
             // an inventory the menu was closed over never opens with it
             self.items.visible = false;
             s.menu.show_main(vui, r, reset, now, loc);
+            // the inventory's own key: the menu passed over
+            self.items_alone = std::mem::take(&mut self.items_due);
+            if self.items_alone {
+                s.menu.main.pass_over();
+                self.items.open(vui, r);
+                self.waiting = false;
+            }
         }
         let mut cues = Vec::new();
         for (key, down) in std::mem::take(&mut self.start_keys) {
@@ -10261,7 +10471,11 @@ impl Play {
             if self.items.visible {
                 let mut o = Vec::new();
                 self.items.key(vui, r, key, down, inv, &info, self.waiting, &mut cues, &mut o);
-                if o.contains(&crate::itemmenu::ItemOut::Back) {
+                if o.contains(&crate::itemmenu::ItemOut::Back) && std::mem::take(&mut self.items_alone) {
+                    self.items.visible = false;
+                    s.menu.visible = false;
+                    actions.push((0, 0));
+                } else if o.contains(&crate::itemmenu::ItemOut::Back) {
                     // VIWndStartMenu::OnMessage 260 from the items: ShowMain(0)
                     self.items.visible = false;
                     s.menu.show_main(vui, r, false, now, loc);
@@ -10339,6 +10553,7 @@ impl Play {
         let now = self.session.now() as i64;
         for (msg, id) in actions {
             self.close_start_menu(0);
+            self.from_menu = (msg != 0).then_some(now);
             match msg {
                 0 => {}
                 0x0801_0000 => {
@@ -10411,6 +10626,8 @@ impl Play {
                 _ => self.do_action(msg, id),
             }
         }
+        // a pop-up's own window taken in at once: play is never left for it
+        self.adopt_window();
     }
 
     /// 0x00DB: the attacker, the amount (zigzag) and the defender.
@@ -10593,6 +10810,8 @@ impl Play {
         if std::mem::take(&mut self.cm_open) {
             self.cm_wnd.open(vui, r, &self.cm);
         }
+        // among the pop-ups (`floats::mastery`): what is opened is shown there
+        let floating = self.mode != 40 && self.floats.is_open(crate::floats::Win::Mastery);
         for data in std::mem::take(&mut self.cm_msgs) {
             match self.cm.recv(&data) {
                 // Recv03: `ShowNotice(text, 7)`: sound 7, then the text in
@@ -10604,7 +10823,7 @@ impl Play {
                     self.point_notice(text);
                 }
                 // ShowNode < 0: the node cleared
-                Some(crate::classmastery::PartUp::Node) if !self.cm_wnd.show_node(vui, r, &self.cm, self.mode == 40) => self.cm.node = None,
+                Some(crate::classmastery::PartUp::Node) if !floating && !self.cm_wnd.show_node(vui, r, &self.cm, self.mode == 40) => self.cm.node = None,
                 // Recv05, Recv06: `m_owner->SetSpeed(m_speed)`
                 Some(crate::classmastery::PartUp::Speed(v)) => self.set_speed(v),
                 _ => {}
@@ -10622,7 +10841,7 @@ impl Play {
         // "Buy all available ranks": its next request once the last is
         // answered, its wait timed afresh (sent in the frame the answer came,
         // so `expire_wait` never sees the wait end between them)
-        if self.mode == 40
+        if (self.mode == 40 || floating)
             && let Some(up) = self.cm_wnd.pump(&mut self.cm, now)
         {
             self.cm_wait_since = None;
@@ -10992,6 +11211,8 @@ impl Play {
     /// Keyboard Enter, slash, Tell or Reply in the world. Controller and touch
     /// chat continue through the game's edit window.
     pub fn keyboard_chat_key(&mut self, text: &str) {
+        let reply = text.is_empty() && self.tab_talk(None);
+        let text = if reply { "/r " } else { text };
         let inline = self.mode == 0 && self.keyboard && self.wnd_chat.is_some() && crate::settings::pc_mode() && crate::settings::client().inline_chat;
         self.chat_key(text, text.is_empty() || text == "/");
         self.edit.inline_chat = inline;
@@ -11636,6 +11857,7 @@ impl Play {
         }
         let Some(ability) = self.abilities.get(&id) else { return };
         let slot = ability.slot;
+        let name = ability.name.clone();
         eprintln!("play: use slot {slot} ({:?})", ability.name);
         // The cast request has its own target. Self-only abilities name the
         // caster, and Mouseover Casting can redirect a targeted heal, buff or
@@ -11643,12 +11865,14 @@ impl Play {
         let at = if ability.scope == 0 {
             self.self_id32().unwrap_or(u32::MAX)
         } else {
-            self.mouseover_target(ability).unwrap_or(self.target)
+            self.mouseover_target(ability).or_else(|| self.ally_for(ability)).or_else(|| self.self_cast(ability)).unwrap_or(self.target)
         };
         // Attack With Abilities (petition 3015): an attack ability at a
         // hostile target, its start of the auto-attack waiting on the
         // server's lockout for it
         self.attack.ability_sent = self.abilities.get(&id).filter(|a| crate::settings::attack_abilities() && !self.auto_attack && at == self.target && starts_attack(a) && self.hostile(at)).map(|_| (id, at, self.session.now()));
+        // the cast bar's name for the 0x00B1 this asks for (`castbar`)
+        self.cast_bar.request(&name, web_time::Instant::now());
         let mut w = net::stream::Writer::op(0x0032);
         w.u32(self.ability_token).u8(slot as u8).u32(at);
         self.use_skill_tail(&mut w);
@@ -11936,12 +12160,17 @@ impl Play {
     pub fn select_target(&mut self, which: i32) {
         let me = self.self_id32();
         let others: Vec<u32> = self.group.members[..self.group.count()].iter().map(|m| m.id).filter(|&id| Some(id) != me).collect();
-        self.target = match which {
+        let id = match which {
             1 => me.unwrap_or(u32::MAX),
             2..=5 => others.get((which - 2) as usize).copied().unwrap_or(u32::MAX),
             6 => self.pet_id,
             _ => u32::MAX,
         };
+        if self.pick_ally(id) {
+            return;
+        }
+        self.targeted(id);
+        self.target = id;
         self.auto_attack = false;
         self.target_info = None;
         let mut w = net::stream::Writer::op(0x0010);
@@ -12095,6 +12324,12 @@ impl Play {
     /// (`hudmenu::SETS_BAR`, on a server that keeps them).
     pub(crate) fn keyboard_slot_edge(&mut self, bar: usize, slot: usize, down: bool, repeat: bool) {
         self.keyboard = true;
+        if bar == crate::hudmenu::WINDOWS_BAR {
+            if down && !repeat {
+                self.open_window(slot);
+            }
+            return;
+        }
         if down && !repeat { self.bar_slot_key(bar, slot); }
     }
 
@@ -12198,6 +12433,9 @@ impl Play {
     fn level_exp(&mut self, level: i64, exp: i64) {
         if self.dump.player.level < level {
             self.cues.push(crate::sound::Cue::Ui(16));
+            if self.dump.player.level > 0 {
+                self.notice(crate::extras::toast::Kind::Level, "Level up", &format!("You are now level {level}"));
+            }
         }
         self.dump.player.level = level;
         self.dump.player.exp = exp;
@@ -12663,6 +12901,12 @@ impl Play {
     /// window, the start menu included (its Options are there), nor dead.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn open_options(&mut self) {
+        // the pop-up put away by what brought it up
+        if self.mode == 0 && self.floats_on() && self.floats.is_open(crate::floats::Win::Options) {
+            self.close_float(crate::floats::Win::Options);
+            self.cues.push(crate::sound::Cue::Ui(8));
+            return;
+        }
         if self.start.is_some() && self.hud_ready() && self.mode == 0 && !self.is_dead() {
             self.open_panel(34);
         }
@@ -12673,7 +12917,7 @@ impl Play {
     /// (`capture_button`), and for a trigger their releases and the sticks
     /// (`capture_key_up`, `capture_button_up`, `capture_axes`).
     pub fn capturing(&self) -> Option<crate::bindpage::Column> {
-        if self.mode == 34 { self.options_wnd.capturing() } else { None }
+        if self.mode == 34 || (self.mode == 0 && self.floats.is_open(crate::floats::Win::Options)) { self.options_wnd.capturing() } else { None }
     }
 
     /// A key pressed while the Controls page waits, by its name.
@@ -12782,6 +13026,10 @@ impl Play {
                 18 => self.buddy_wnd.open(vui, r),
                 26 => self.ignore_wnd.open(vui, r),
                 34 if std::mem::take(&mut self.controls_open) => self.options_wnd.open_controls(vui, r, &self.options),
+                34 if self.option_due.is_some() => {
+                    let (page, item) = self.option_due.take().unwrap_or_default();
+                    self.options_wnd.open_at(vui, r, &self.options, page, item);
+                }
                 34 => self.options_wnd.open(vui, r, &self.options),
                 _ => {}
             }
@@ -12790,7 +13038,14 @@ impl Play {
             match self.mode {
                 17 | 18 => buddy_ups.extend(self.buddy_wnd.key(menus, &self.buddies, &words, k, down, now, &mut cues)),
                 26 => ignore_ups.extend(self.ignore_wnd.key(menus, &self.ignore, &words, k, down, now, &mut cues)),
-                34 if down => self.options_wnd.key(vui, r, &mut self.options, k, now, &mut cues, &mut option_ups),
+                34 if down => {
+                    self.options_wnd.key(vui, r, &mut self.options, k, now, &mut cues, &mut option_ups);
+                    // up for its Macros alone: back at its menu it is the pop-up again
+                    if self.floats.full_options && self.options_wnd.at_menu() {
+                        self.floats.full_options = false;
+                        self.mode = 0;
+                    }
+                }
                 34 => self.options_wnd.release(k),
                 _ => {}
             }
@@ -12872,7 +13127,7 @@ impl Play {
     /// close that is not its own Save or Triangle) left the battle track the
     /// preview asked for playing over all other music (petition 2129).
     fn end_options_preview(&mut self) {
-        if self.mode != 34 && self.options_wnd.take_preview() {
+        if self.mode != 34 && !self.floats.is_open(crate::floats::Win::Options) && self.options_wnd.take_preview() {
             self.sound_ops.push(crate::options::OptionsUp::PreviewEnd);
         }
     }
@@ -13236,6 +13491,14 @@ impl Play {
             let under = self.damage.place(view_proj, size, |id| self.drawn_at(id));
             ui.quads.splice(0..0, under);
             self.draw_rime_marks(ui, view_proj, size);
+            // the modern skin's target brackets and hover card (`skin`), under
+            // the pop-up windows (`floats`)
+            if !self.page_up() && !self.shelf_up() {
+                let tail = ui.quads.len() - if self.floats.shown.is_empty() { 0 } else { self.floats.tail.min(ui.quads.len()) };
+                let over = ui.quads.split_off(tail);
+                crate::skin::world(self, walker, ui, view_proj, size);
+                ui.quads.extend(over);
+            }
         }
     }
 
@@ -13265,6 +13528,7 @@ impl Play {
                 // the roster's, with Extended's Power Bars on
                 power: power_bars.then_some(m.power),
                 is_target: m.id == self.target,
+                is_ally: Some(m.id) == self.ally_id(),
                 seen: self.sees_entity(m.id),
                 me: Some(m.id) == me,
                 marks: self.raid_marks(m.id),
@@ -13281,7 +13545,18 @@ impl Play {
     /// frames).
     fn draw_hud(&mut self, ui: &mut render::ui::Ui, walker: &Walker, time_ms: i64, view_proj: glam::Mat4, size: (u32, u32)) {
         ui.begin(size);
+        // the PC interface's accent (`extras::look`), for all that is drawn
+        ui.dyes = if crate::settings::pc_mode() { crate::settings::client().accent.dyes() } else { Vec::new() };
         if self.pc_window().is_none() { self.pc_windows.clear(); }
+        #[cfg(test)]
+        self.type_ahead();
+        self.step_low_health();
+        // an entry that opened no window (a command), or whose window has
+        // closed: what opens next is not the menu's (a window the server
+        // answers with has a moment to come)
+        if self.mode == 0 && self.from_menu.is_some_and(|t| self.session.now() as i64 - t > 3000) {
+            self.from_menu = None;
+        }
         self.bar_follow_tick();
         // the pieces this frame draws, where (`hudlayout`)
         crate::hudlayout::frame_begin();
@@ -13326,6 +13601,7 @@ impl Play {
         let pet = (self.pet_id != u32::MAX).then(|| crate::hud::PetState {
             name: self.pet_name.clone(),
             is_target: self.target == self.pet_id,
+            is_ally: self.ally_id() == Some(self.pet_id),
             creature: pet_e.and_then(|e| e.creature.as_ref().map(|c| (e.p19 as i32, c.flags262 & 4 != 0, c.flags262 & 8 != 0))),
             // the client's own: the effects on it the server sent, those not
             // over yet, for the row under its bar (Extended's Pet Effects)
@@ -13334,8 +13610,16 @@ impl Play {
         });
         let power_bars = crate::settings::power_bars();
         let heading = camera_heading(walker);
+        let icons = self.icon_state();
+        self.floats.icon_tip = icons.hover.and_then(|i| Some((i, self.hud.as_ref()?.2.icon_at(i)?, icons.is_off(i))));
         let state = crate::hud::HudState {
+            icons,
             has_self: me_e.is_some(),
+            // the modern PC skin's unit frame (`skin`)
+            self_name: self.dump.player.name.clone(),
+            self_class: Some(self.dump.player.class as i32),
+            self_health: self.stats.stat[7],
+            self_max_hp: self.stats.stat[8],
             self_hp: me_e.map_or(0, |e| e.p19 as i32),
             power: self.stats.stat[9],
             max_power: self.stats.stat[10],
@@ -13368,6 +13652,7 @@ impl Play {
             patches: self.compass_patches(me),
             self_id: me,
             target: self.target,
+            ally: self.ally_id(),
             camera: walker.eye.position.to_array(),
             time_ms,
             duel: self.duel_patch(),
@@ -13401,6 +13686,12 @@ impl Play {
                 Some(crate::damage::Target { pos: e.actor_pos, slot4: puppets.get(k).and_then(|p| p.as_ref()).and_then(|p| p.slot4_at) })
             });
             let mut r = assets.raster(ui);
+            // the glow of low health, over the world alone (`extras::vitals`)
+            if let Some(mut c) = crate::extras::canvas::Canvas::new(&mut r) {
+                self.extras.vitals.draw(&mut c);
+            }
+            // the PC interface's bars, chat and borders in the modern skin
+            r.hud = crate::settings::pc_mode() && crate::skin::menus::ready(&r);
             // Combat Text at Split Rows (`damage`): its two rows first, under
             // the rest of the HUD as the game's numbers are, each a piece of
             // its own to move (`/hud`): its column noted, then its numbers
@@ -13541,22 +13832,29 @@ impl Play {
                 let screen_width = render::ui::SCREEN_W + 2.0 * r.ui.side();
                 let pane_size = |tab| {
                     let percent = crate::hudlayout::piece_scale_percent(Self::chat_piece(tab));
-                    crate::chat::ChatSize::from_dimensions(&opts, screen_width * 100.0 / f32::from(percent), crate::hudlayout::chat_pane_size(tab))
+                    let size = crate::chat::ChatSize::from_dimensions(&opts, screen_width * 100.0 / f32::from(percent), crate::hudlayout::chat_pane_size(tab));
+                    if pc { size.tight() } else { size }
                 };
                 // Chat Text Size (the client's own): every chat window's text,
                 // wrapped and laid out at it (`ui::TextScale`)
                 let text_size = crate::settings::chat_text_size();
                 let text_scale = crate::settings::chat_text_scale();
                 let measure = |r: &crate::ui::UiRaster, s: &[u16]| crate::ui::TextScale::width_at(vi::ui::Raster::string_width(r, s), text_scale);
-                c.set_text_size(text_size, |s| measure(&r, s));
+                // the PC interface's skin (`chatlook`): its words are smaller, and
+                // its rows run to the card's edge
+                let modern = pc && crate::skin::menus::ready(&r);
+                let text_key = text_size + if pc { 100 } else { 0 };
+                c.modern = modern;
+                c.set_text_size(text_key, |s| measure(&r, s));
                 c.resize(pane_size(0), |s| measure(&r, s));
                 c.opacity = opts.chat_opacity;
                 c.typing = self.mode == 2 && self.edit.inline_chat;
+                c.set_channels(pc && opts.chat_channels);
                 c.set_tabs(opts.chat_tabs, opts.chat_tab_names);
                 c.set_wake_on_message(pc && opts.chat_wake_on_message);
                 c.set_wake_any_tab(opts.chat_wake_any_tab);
                 c.pc_tabs = pc;
-                for t in 1..=crate::chat::TABS {
+                for t in 1..=crate::chat::PANES {
                     c.set_detached(t, pc && opts.chat_detached[t - 1]);
                 }
                 for (text, color, at, links, name, here) in self.chat_pending.drain(..) {
@@ -13580,13 +13878,14 @@ impl Play {
                 crate::chat::fade_quads(&mut r.ui.quads[first..], alpha);
                 crate::hudlayout::end(r.ui, m);
                 self.cues.extend(c.cues.drain(..).map(crate::sound::Cue::Ui));
-                for t in 1..=crate::chat::TABS {
+                for t in 1..=crate::chat::PANES {
                     if let Some(pane) = c.pane_mut(t) {
                         if !in_play { pane.clear_selection(false); }
                         pane.show_links = crate::settings::item_links();
                         pane.click_names = crate::settings::pc_mode();
                         pane.opacity = opts.chat_opacity;
-                        pane.set_text_size(text_size, |s| measure(&r, s));
+                        pane.modern = modern;
+                        pane.set_text_size(text_key, |s| measure(&r, s));
                         pane.resize(pane_size(t), |s| measure(&r, s));
                         let m = crate::hudlayout::begin(r.ui, Self::chat_piece(t));
                         let first = r.ui.quads.len();
@@ -13617,9 +13916,38 @@ impl Play {
             let side = crate::ui::Layout::side(&r);
             self.run_links(vui, &mut r, side);
             // a creature's details (`mobwnd`), over the item links' band
-            if self.mobwnd.is_open() && matches!(self.mode, 0 | 33 | 38) && !crate::hideui::hidden() {
+            if self.mobwnd.is_open() && !self.floats.is_open(crate::floats::Win::Drops) && matches!(self.mode, 0 | 33 | 38) && !crate::hideui::hidden() {
                 self.mobwnd.draw(vui, &mut r, side);
             }
+            // the pop-up windows (`floats`): one the game has just put up taken in,
+            // before the one window up, which is over them all
+            self.step_floats(vui, &start_loc);
+            // the PC interface's windows in the modern skin (`skin::window`),
+            // over the world dimmed; the pages with the character in their
+            // middle closed at a wide window's sides
+            let modern = crate::settings::pc_mode() && crate::skin::menus::ready(&r) && !self.search.open && self.pc_window().is_some();
+            if modern {
+                let page = match self.mode {
+                    13 if self.items.visible => !crate::settings::inventory_bags() && !self.pc_windows.placed(1013),
+                    5 | 13 => !self.pc_windows.placed(self.mode),
+                    10 | 11 => self.shelf_up() && !self.pc_windows.placed(self.mode),
+                    _ => false,
+                };
+                if page || self.dims_world() {
+                    crate::skin::menus::scrim(&mut r, page);
+                }
+                r.modern = true;
+                r.keycaps = self.keyboard;
+            }
+            let below = r.ui.quads.len();
+            if self.pc_window().is_some() {
+                self.draw_floats(vui, &mut r, now as i64);
+                self.draw_icon_tip(&mut r);
+                r.ui.finish_floating_layer(below);
+            }
+            // the buttons drawn by the window up are the only ones a click on
+            // it can press (`point`), not the HUD's under it
+            let first_glyph = r.glyphs.list.len();
             let window_layer = (!self.search.open && self.pc_window().is_some_and(|(key, _)| self.pc_windows.enabled(key)))
                 .then(|| crate::pcwindows::begin(&mut r));
             if self.mode == 9 {
@@ -13714,6 +14042,8 @@ impl Play {
             if let Some(layer) = window_layer {
                 self.pc_windows.show(&mut r, layer, self.pc_window());
             }
+            let window_glyphs = (!self.search.open && self.pc_window().is_some()).then(|| r.glyphs.list.split_off(first_glyph));
+            (r.modern, r.grounded) = (false, false);
             r.ui.anchor = Anchor::Right;
             r.ui.vertical = Vertical::Top;
             // DrawStatus: under water, the breath gauge
@@ -13775,6 +14105,9 @@ impl Play {
                 self.macro_gems.character(self.player.server_id, &self.dump.player.name);
                 self.hud_menus.place_macros(&self.macro_gems.on);
                 let held_text = self.macro_held_text();
+                // what is out of reach or out of power (`extras/play.rs`)
+                let cue_now = self.session.now() as i64;
+                self.spell_cues(cue_now);
                 let abilities = &self.abilities;
                 let inventory = &self.dump.inventory.items;
                 let gear = &self.gear;
@@ -13862,6 +14195,8 @@ impl Play {
                         self.hud_menus.hide_equipment();
                     }
                     (r.ui.anchor, r.ui.vertical) = (anchor, vertical);
+                    // the player's own cast bar above the ability bars (`castbar`)
+                    self.draw_cast_bar(&mut r);
                 } else {
                     self.hud_menus.hide_utility();
                     let m = crate::hudlayout::begin(r.ui, crate::hudlayout::Piece::QuickMenus);
@@ -13910,6 +14245,22 @@ impl Play {
             } else {
                 crate::hudlayout::set_buttons(Vec::new());
             }
+            if self.handles_up() {
+                // (each frame: a piece can come under a still mouse)
+                crate::hudlayout::hover(self.extras.pointer.filter(|&f| !self.links.covers(f) && self.floats.hold.is_none() && !self.floats.covers(f)), now as i64);
+                crate::hudlayout::draw_handles(&mut r, now as i64);
+            } else {
+                crate::hudlayout::hover(None, 0);
+            }
+            // over the HUD, and what the world draws after it (`hud`)
+            let over = r.ui.quads.len();
+            self.draw_ally(&mut r);
+            hud.draw_fx_tip(&mut r);
+            if self.pc_window().is_none() {
+                self.draw_floats(vui, &mut r, now as i64);
+                self.draw_icon_tip(&mut r);
+            }
+            self.draw_extras(&mut r, now as i64);
             self.draw_cursor_gem(vui, &mut r, size);
             self.hud_cursor.draw(&mut r);
             // `EQOA_GLYPHS=1`: the button glyphs drawn, whenever they change
@@ -13918,6 +14269,9 @@ impl Play {
                 eprintln!("glyphs (mode {}): {}", self.mode, list.join(", "));
             }
             self.glyphs = std::mem::take(&mut r.glyphs);
+            if let Some(list) = window_glyphs {
+                self.glyphs = crate::pointer::Glyphs::of(list);
+            }
             self.bars = std::mem::take(&mut r.bars);
             // DrawFade, last, as `Process` draws it after every window: black
             // over the whole screen at the fade's alpha (the game's spans the
@@ -13937,6 +14291,7 @@ impl Play {
                 }
             }
             r.ui.end();
+            self.floats.tail = r.ui.quads.len().saturating_sub(over);
             self.hud = Some((vui_o, assets, hud_o));
         } else {
             crate::hudlayout::frame_end();
@@ -14087,7 +14442,14 @@ impl Play {
     fn target_effects(&self, id: Option<u32>) -> Vec<crate::hud::MemberFx> {
         let Some(id) = id.filter(|_| crate::settings::debuff_icons() == crate::settings::DebuffIcons::Target) else { return Vec::new() };
         let now = self.session.now();
-        self.session.npc_debuffs_of(id, now).into_iter().map(|e| crate::hud::MemberFx { icon: e.icon, name: e.name, left_ms: e.left_ms }).collect()
+        // whose it is said with its name, where it is not the player's own
+        let whose = |w: u8| match w {
+            net::session::NPC_DEBUFF_PET => " (your pet)",
+            net::session::NPC_DEBUFF_MERC => " (your mercenary)",
+            _ => "",
+        };
+        let pc = crate::settings::pc_mode();
+        self.session.npc_debuffs_of(id, now).into_iter().map(|e| crate::hud::MemberFx { icon: e.icon, name: if pc && !e.name.is_empty() { e.name + whose(e.whose) } else { e.name }, left_ms: e.left_ms }).collect()
     }
 
     /// Number Colors: the server told to tag the numbers while a row is not
@@ -14283,10 +14645,19 @@ impl Play {
     pub fn hud_press(&mut self, at: [f32; 2], size: (u32, u32)) -> bool {
         use crate::hudlayout::{Beyond, Button, Press};
         let f = render::ui::frame_from_window(size, at);
+        // the pop-up windows (`floats`), over the HUD
+        if !self.extras_over() && self.floats_press(f) { return true; }
         if matches!(self.mode, 0 | 33 | 38) && !self.search.open && !crate::hideui::hidden() && self.links.press(f) { return true; }
         if self.bar_press(at, size) { return true; }
         let key = self.pc_window().map(|(id, _)| id);
         if self.pc_windows.press(key, f) { return true; }
+        if self.extras_over() { return false; }
+        if self.shelf_press(f) { return true; }
+        // a piece's handle in play (`hudlayout::draw_handles`)
+        if self.handles_up() && crate::hudlayout::press_handle(f, Beyond::of(size)) {
+            self.cues.push(crate::sound::Cue::Ui(11));
+            return true;
+        }
         // the dyers' colour picker up: every press is its (`dyeplay`)
         if self.dyepick_owns() {
             return self.pc_windows.input(key, f).is_none_or(|p| self.dyepick_press(p));
@@ -14312,10 +14683,12 @@ impl Play {
     /// with it. False with none dragged.
     pub fn hud_drag(&mut self, at: [f32; 2], size: (u32, u32)) -> bool {
         let f = render::ui::frame_from_window(size, at);
+        if self.floats_drag(f, size) { return true; }
         if self.links.drag(f) { return true; }
         if self.bar_drag(at, size) { return true; }
         let key = self.pc_window().map(|(id, _)| id);
         if self.pc_windows.drag(key, f) { return true; }
+        if self.shelf_drag(f) { return true; }
         if self.dyepick_owns() && self.pc_windows.input(key, f).is_some_and(|p| self.dyepick_drag(p)) {
             return true;
         }
@@ -14340,7 +14713,7 @@ impl Play {
         if lines && !self.links.covers(f) {
             let now = self.session.now();
             if let Some(c) = self.wnd_chat.as_mut() {
-                for t in (1..=crate::chat::TABS).rev() {
+                for t in (1..=crate::chat::PANES).rev() {
                     let p = Self::chat_pane_point(pt, size, t);
                     if let Some(pane) = c.pane_mut(t)
                         && pane.bar_press(p)
@@ -14373,7 +14746,7 @@ impl Play {
         let pt = (at[0] as f64, at[1] as f64);
         let mut took = false;
         if let Some(c) = self.wnd_chat.as_mut() {
-            for t in 1..=crate::chat::TABS {
+            for t in 1..=crate::chat::PANES {
                 let p = Self::chat_pane_point(pt, size, t);
                 if let Some(pane) = c.pane_mut(t).filter(|p| p.bar_dragging()) {
                     took |= pane.bar_moved(p);
@@ -14399,7 +14772,7 @@ impl Play {
     fn bar_release(&mut self) -> bool {
         let mut took = self.bar_follow.take().is_some();
         if let Some(c) = self.wnd_chat.as_mut() {
-            for t in 1..=crate::chat::TABS {
+            for t in 1..=crate::chat::PANES {
                 if let Some(pane) = c.pane_mut(t) {
                     took |= pane.bar_release();
                 }
@@ -14427,7 +14800,7 @@ impl Play {
 
     /// The press let go: a dragged piece stays, kept. False with none.
     pub fn hud_release(&mut self) -> bool {
-        self.bar_release() || self.links.release() || self.pc_windows.release() || self.dyepick_release() || crate::hudlayout::release() || self.raid_drag_release()
+        self.floats_release() || self.bar_release() || self.links.release() || self.pc_windows.release() || self.shelf_release() || self.dyepick_release() || crate::hudlayout::release() || self.raid_drag_release()
     }
 
     /// The meter cleared, and the server told to drop the fight under way.
@@ -14507,7 +14880,8 @@ impl Play {
             let at = tabs.iter().position(|t| t.0 == c.tab()).unwrap_or(0);
             Some(tabs[(at + 1) % tabs.len()].0)
         } else if let Ok(n) = a.parse::<usize>() {
-            Some(n)
+            // (a channel's tab by its place in the row)
+            if crate::settings::pc_mode() && crate::settings::client().chat_channels { tabs.get(n).map(|t| t.0) } else { Some(n) }
         } else {
             tabs.iter().find(|t| t.1.eq_ignore_ascii_case(a)).map(|t| t.0)
         };
@@ -14702,13 +15076,34 @@ impl Play {
     /// true when it took it.
     pub fn book_wheel(&mut self, at: (f64, f64), size: (u32, u32), lines: f32) -> bool {
         let f = render::ui::frame_from_window(size, [at.0 as f32, at.1 as f32]);
+        if self.floats_wheel(f, lines, self.ctrl) {
+            return true;
+        }
         let at = self.pc_windows.input(self.pc_window().map(|(id, _)| id), f);
-        // the item menu's Bags grid (`bags`): its rows
+        let rows = if lines > 0.0 { lines.ceil() } else { lines.floor() } as i32;
+        // the modern PC inventory (`skin`): its list or its inspect pane
+        // scrolled, never the selection moved as the d-pad would
         if self.mode == 13 && self.items.visible {
-            let rows = if lines > 0.0 { lines.ceil() } else { lines.floor() } as i32;
+            if self.items.pc_skinned() {
+                self.items.wheel(at.unwrap_or([-1.0, -1.0]), rows);
+                return true;
+            }
+            // the item menu's Bags grid (`bags`): its rows
             return at.is_some_and(|at| self.items.wheel(at, rows));
         }
-        self.mode == 5 && at.is_some_and(|at| self.book.wheel(at, lines))
+        // the modern PC Esc menu (`skin`): the wheel scrolls its list
+        if self.mode == 13 {
+            return self.start.as_mut().is_some_and(|s| s.menu.pc_wheel(lines, &s.menus));
+        }
+        // the modern PC ability page (`skin`): its list, detail pane or slots
+        if self.mode == 5 {
+            if self.book.pc_skinned() {
+                self.book.wheel(at.unwrap_or([-1.0, -1.0]), lines);
+                return true;
+            }
+            return at.is_some_and(|at| self.book.wheel(at, lines));
+        }
+        false
     }
 
     pub fn raid_wheel(&mut self, at: (f64, f64), size: (u32, u32), lines: f32) -> bool {
@@ -16352,8 +16747,8 @@ mod commands {
     /// walk held, and the menu opened and closed again puts the framing back
     /// as the play camera (the camera orbiting on its own round a player who
     /// walks and turns under it); a boat taken so carries the framing; a
-    /// framing saved over the framing puts a framing back; and the close
-    /// alone puts back the camera the open before saved.
+    /// framing saved over the framing puts a framing back; and a close
+    /// alone, nothing framed, leaves the camera as it is.
     #[test]
     fn a_coach_taken_with_the_inventory_up_leaves_the_camera_behind_the_player() {
         let iso = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../run/eqoa.iso");
@@ -16448,13 +16843,13 @@ mod commands {
             p.close_start_menu(0);
             frame_end(&mut p, &mut walker);
             assert_eq!(walker.cam.camera_mode, 3, "the follow orbit, not the framing");
-            // zoomed in to 5 since the last open; the control: the close
-            // alone (the open's ask overwritten by it, as the client kept
-            // one) puts back the camera the open before saved, at 8
+            // zoomed in to 5 since the last open: a close alone (a window
+            // opened straight from play) leaves the camera as it is, where it
+            // put back the one the open before saved, at 8
             walker.cam.set_orbit_distance(F::new(5.0));
             p.race_frame_due.push(false);
             frame_end(&mut p, &mut walker);
-            assert_eq!(walker.cam.cur.dist.0, 8.0, "the control: the camera of the open before");
+            assert_eq!(walker.cam.cur.dist.0, 5.0, "not the camera of the open before");
             // opened and closed between two frames: the camera as it was
             walker.cam.set_orbit_distance(F::new(5.0));
             p.open_start_menu(true);
@@ -16627,6 +17022,71 @@ mod commands {
         p.pointer = Some(at(0.0));
         set(MouseoverCast::MouseoverFirst, false);
         assert_eq!(p.mouseover_target(&heal), None, "the control: the Controller interface");
+        crate::settings::testing::reset(false);
+    }
+
+    /// Self Cast: with an enemy targeted a heal, a buff and a cure are the
+    /// player's own and a bolt the enemy's, the target and the attack as they
+    /// were; a friend targeted is healed; off, and in the Controller interface,
+    /// each goes at the target.
+    #[test]
+    fn a_heal_in_a_fight_is_the_players_own() {
+        use crate::settings::{ClientOptions, client, set_client};
+        const FOE: u32 = 0x500;
+        const MATE: u32 = 0x300;
+        crate::settings::testing::reset(false);
+        let set = |pc_mode, self_cast| set_client(ClientOptions { pc_mode, ..client() }.stone_with(|s| s.self_cast = self_cast));
+        let mut p = liveplay::tests::play();
+        let someone = |id, name: &str, p256| net::entity::Entity { id, kind: net::entity::TYPE_CREATURE, p19: 128, creature: Some(net::entity::Creature { name: name.into(), p256, ..Default::default() }), ..Default::default() };
+        p.entities.slots[1] = Some(someone(FOE, "a gnoll", 0));
+        p.entities.slots[2] = Some(someone(MATE, "Vaelstor", 2));
+        for (id, name, desc) in [(1, "Minor Healing", "Heals the target for 50 hit points"), (2, "Fire Bolt", "Target, decrease hitpoints by 40 (fire damage)"), (3, "Strength", "Increases the target's strength for 30 min"), (4, "Antidote", "Target, removes Poison"), (5, "Grasping Roots", "Roots the target for 2 min"), (6, "Entrance", "Mesmerizes the target, 1min"), (7, "Mending Winds", "Slowly heals the target for 20 HP per tick")] {
+            p.abilities.insert(id, net::dump::Ability { id, slot: id, valid: 1, scope: 1, name: name.into(), desc: desc.into(), ..Default::default() });
+        }
+        let me = p.self_id32().unwrap();
+        let cast = |p: &mut Play, id: i64| {
+            p.session.record = Some(Vec::new());
+            p.send_0032(id);
+            let sent = p.session.record.take().unwrap();
+            let m = &sent.iter().find(|m| m.1.starts_with(&[0x32, 0])).expect("cast").1;
+            u32::from_le_bytes(m[7..11].try_into().unwrap())
+        };
+        set(true, true);
+        p.target_id(FOE);
+        p.auto_attack = true;
+        assert_eq!([1, 2, 3, 4, 5, 6, 7].map(|id| cast(&mut p, id)), [me, FOE, me, me, FOE, FOE, me]);
+        assert!(p.target == FOE && p.auto_attack, "the enemy still the target");
+        for (pc, on) in [(true, false), (false, true)] {
+            set(pc, on);
+            assert_eq!(cast(&mut p, 1), FOE, "{pc} {on}");
+        }
+        set(true, true);
+        p.target_id(MATE);
+        assert!(!p.auto_attack, "a friend targeted ends the attack, as ever");
+        assert_eq!(cast(&mut p, 1), MATE);
+        // the enemy dead, its corpse gone, nobody targeted: the player's own, and
+        // the bolt still at the target
+        p.target_id(FOE);
+        let corpse = |p: &mut Play, p18, p19| {
+            let e = p.entities.slots[1].as_mut().unwrap();
+            (e.p18, e.p19) = (p18, p19);
+        };
+        for (p18, p19) in [(0, 0), (2, 0), (2, 128)] {
+            corpse(&mut p, p18, p19);
+            assert_eq!([1, 2, 3].map(|id| cast(&mut p, id)), [me, FOE, me], "dead: {p18} {p19}");
+        }
+        p.entities.slots[1] = None;
+        assert_eq!(cast(&mut p, 1), me, "gone from the scene");
+        p.clear_target();
+        assert_eq!([1, 2].map(|id| cast(&mut p, id)), [me, u32::MAX], "nobody targeted");
+        // a stranger's pet, and an NPC no one may attack (a raid's to keep healed)
+        p.entities.slots[1] = Some(someone(FOE, "Rattles", 3));
+        p.target_id(FOE);
+        assert_eq!(cast(&mut p, 1), FOE, "a pet");
+        let mut queen = someone(FOE, "The Red Queen", 0);
+        queen.creature.as_mut().unwrap().npc_flags = 0x80;
+        p.entities.slots[1] = Some(queen);
+        assert_eq!(cast(&mut p, 1), FOE, "an NPC to help");
         crate::settings::testing::reset(false);
     }
 
@@ -20720,3 +21180,9 @@ mod stacked_pad_tests {
 #[cfg(test)]
 #[path = "offline_hud_test.rs"]
 mod offline_hud_test;
+
+// Stone UI (hook)
+#[path = "stone/play.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

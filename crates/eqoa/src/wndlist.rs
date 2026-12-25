@@ -439,6 +439,7 @@ fn row_word(vui: &Vui, word: i32) -> String {
         // a merc's window's Take Back and Give, the inventory's Give to Merc (`mercwnd`)
         w if crate::mercwnd::word(w).is_some() => crate::mercwnd::word(w).unwrap_or_default().to_string(),
         // Hide Look and Show Look on a worn item (`hidelook`)
+        w if crate::extras::marks::word(w).is_some() => crate::extras::marks::word(w).unwrap_or_default().to_string(),
         w if crate::hidelook::word(w).is_some() => crate::hidelook::word(w).unwrap_or_default().to_string(),
         _ => vui.words.get(word as u16 as i32, vui.language).to_string(),
     }
@@ -751,7 +752,13 @@ impl WndMenu {
                 }
                 if let Some(m) = e.sub {
                     let step = (self.list.sel - self.list.top) * 44;
-                    let pos = if self.list.style == 1 { [self.list.pos[0] + 155, self.list.pos[1] + step] } else { [self.list.pos[0] + 139, self.list.pos[1] + step + 10] };
+                    let pos = if self.list.style == 1 && crate::settings::pc_mode() {
+                        crate::skin::menus::popup_pos(self.list.sel - self.list.top, menus.list[m].entries.len() as i32)
+                    } else if self.list.style == 1 {
+                        [self.list.pos[0] + 155, self.list.pos[1] + step]
+                    } else {
+                        [self.list.pos[0] + 139, self.list.pos[1] + step + 10]
+                    };
                     let s = self.sub.get_or_insert_with(|| MiniMenu::new(m));
                     s.list.pos = pos;
                     s.menu = m;
@@ -874,3 +881,7 @@ mod tests {
         assert_eq!(m.point([600.0, 400.0]), vec![key::TRIANGLE], "off everything: closed only");
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/wndlist.rs"]
+mod stone_ui;

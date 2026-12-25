@@ -38,7 +38,7 @@ pub struct LivePlay {
     pub wnd: GroupSearch,
     /// `OpenGroupSearch` asked: the window opens with the next HUD frame, a
     /// leader's (state 0) or a player's (1)
-    open: Option<bool>,
+    pub(super) open: Option<bool>,
     keys: Vec<(i32, bool)>,
     /// the server offered the live auction form (`OP_AUCTION_FORM`), and
     /// what the client last answered
@@ -219,7 +219,7 @@ impl Play {
 
     /// The levels `LevelRange` takes: each group member's, as its creature
     /// shows it, else one's own; out of a group, one's own.
-    fn lfg_range(&self) -> (i32, i32) {
+    pub(super) fn lfg_range(&self) -> (i32, i32) {
         let own = self.dump.player.level as i32;
         let levels: Vec<i32> = if self.group.in_group {
             self.group.members[..self.group.count()]

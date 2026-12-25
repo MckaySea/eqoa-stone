@@ -60,6 +60,9 @@ pub enum ItemOut {
     /// Give and Take Back, the inventory's Give to the merc: `mercwnd`), with
     /// the item's index
     Custom(u32, i32),
+    /// The client's own: Destroy asked of an item that is locked
+    /// (`extras::marks`), refused
+    Locked(i32),
 }
 
 /// The four inventory menus, with their sub-menus, as the frame's
@@ -365,6 +368,25 @@ pub struct ItemMenu {
     pointer: Option<[f32; 2]>,
     /// the player's class, race and level (`set_player`), for Compare Gear
     player: (i64, i64, i64),
+    /// the last draw used the modern PC inventory skin (skin)
+    pc_skin: bool,
+    /// the right-hand inspect pane's scroll lines, limit, and the item it
+    /// showed last frame so another item starts at the top (`skin`)
+    detail_scroll: i32,
+    detail_max: i32,
+    detail_last_item: i32,
+    /// the item row under the pointer, set when the pointer moves so arrow
+    /// keys can move the selection while the mouse rests (`skin`)
+    hover_row: Option<i32>,
+    hover_dirty: bool,
+    /// the list's (menu, selection, row count) at the last modern draw: the
+    /// wheel's scrolled view stays put until the selection itself moves
+    /// (`skin`)
+    pc_list_seen: Option<(i32, i32, i32)>,
+    /// the PC inventory's search (`extras::field`), and whether its words just
+    /// changed
+    pub field: crate::extras::field::Field,
+    pub searched: bool,
 }
 
 impl Default for ItemMenu {
@@ -407,6 +429,15 @@ impl Default for ItemMenu {
             bag_cells: 0,
             pointer: None,
             player: (0, 0, 0),
+            pc_skin: false,
+            detail_scroll: 0,
+            detail_max: 0,
+            detail_last_item: -1,
+            hover_row: None,
+            hover_dirty: false,
+            pc_list_seen: None,
+            field: Default::default(),
+            searched: false,
         }
     }
 }
@@ -429,6 +460,10 @@ impl ItemMenu {
     /// `ChangeSlot`'s rules), the quantity picker and the box take it as
     /// theirs. The keys to press.
     pub fn point(&mut self, p: [f32; 2]) -> Vec<i32> {
+        if self.searchable() && self.field.press(p) {
+            self.searched = true;
+            return Vec::new();
+        }
         match self.focus {
             // the description scrolls on the wheel; its legend is glyphs
             Focus::Inspect => Vec::new(),
@@ -457,6 +492,22 @@ impl ItemMenu {
                         }
                         keys.extend(crate::pointer::steps(self.menu, t, key::LEFT, key::RIGHT));
                         keys
+                    }
+                    None if self.pc_skin => {
+                        // the modern inventory (skin): one click on an item
+                        // selects it and opens its action menu; clicking
+                        // another item while a menu is up closes it and opens
+                        // the new item's, over two frames
+                        let popup = m.sub.as_ref().is_some_and(|s| s.visible);
+                        if let Some(row) = m.list.row_at(p) {
+                            let was = m.list.sel;
+                            m.list.sel = row;
+                            if popup {
+                                return if row == was { vec![key::TRIANGLE] } else { vec![key::TRIANGLE, key::CROSS] };
+                            }
+                            return vec![key::CROSS];
+                        }
+                        m.point(p)
                     }
                     None => m.point(p),
                 }
@@ -493,9 +544,11 @@ impl ItemMenu {
     }
 
     /// The pointer over the window (frame points), or gone: the item under
-    /// it described and compared in place of the selection's.
+    /// it described and compared in place of the selection's, and in the
+    /// modern PC skin the hovered row noted for the next draw (`skin`).
     pub fn hover(&mut self, p: Option<[f32; 2]>) {
         self.pointer = p;
+        self.hover_dirty = true;
     }
 
     /// The player's class, race and level this frame (Compare Gear's).
@@ -503,17 +556,37 @@ impl ItemMenu {
         self.player = (class, race, level);
     }
 
-    /// The wheel over the grid: its rows scrolled (`lines` up positive).
+    /// The wheel's rows (`lines` up positive) over the grid, or in the
+    /// modern PC inventory (skin) over the right-hand inspect pane or the
+    /// item list: the panel's text or the list's rows scroll, and the
+    /// selection stays where it is. True when the wheel was taken.
     pub fn wheel(&mut self, p: [f32; 2], lines: i32) -> bool {
-        if !self.visible || !self.bags_on() || self.focus != Focus::Menu {
+        if !self.visible || self.focus != Focus::Menu {
             return false;
         }
-        let g = crate::bags::grid_rect();
-        if p[0] < (g[0] - 8) as f32 || p[0] >= (g[2] + 8) as f32 || p[1] < (g[1] - 8) as f32 || p[1] >= (g[3] + 8) as f32 {
-            return false;
+        if self.bags_on() {
+            let g = crate::bags::grid_rect();
+            if p[0] < (g[0] - 8) as f32 || p[0] >= (g[2] + 8) as f32 || p[1] < (g[1] - 8) as f32 || p[1] >= (g[3] + 8) as f32 {
+                return false;
+            }
+            self.bag.scroll(-lines, self.bag_cells);
+            return true;
         }
-        self.bag.scroll(-lines, self.bag_cells);
-        true
+        if self.pc_skin && self.menu >= 0 {
+            if crate::skin::menus::in_rect(crate::skin::menus::DETAIL, p) {
+                self.detail_scroll = (self.detail_scroll - lines).clamp(0, self.detail_max);
+            } else {
+                // the item list's rows: the view scrolls a row a notch, the
+                // selection stays until the pointer or a key moves it
+                let tab = self.menu.clamp(0, 3) as usize;
+                let list = &mut self.menus[tab].list;
+                let count = list.count();
+                let max = (count - crate::skin::menus::IROWS).max(0);
+                list.top = (list.top - lines).clamp(0, max);
+            }
+            return true;
+        }
+        false
     }
 
     /// A pointer in the grid (`point`): with the popup up, its row used or,
@@ -692,6 +765,7 @@ impl ItemMenu {
             m.visible = false;
         }
         self.visible = true;
+        self.searched = true;
         self.tab = 0;
         self.desc.clear();
         self.menu = 0;
@@ -704,6 +778,13 @@ impl ItemMenu {
         self.bag.carry = None;
         self.bag.hover = None;
         self.bag.show(crate::bags::cells(self.bag_order.len()));
+        self.detail_last_item = -1;
+        self.detail_scroll = 0;
+        self.detail_max = 0;
+        self.hover_row = None;
+        self.hover_dirty = self.pointer.is_some();
+        self.pc_list_seen = None;
+        self.field.clear();
     }
 
     /// `ShowMenu(reset)`: the tab's menu shown and given the focus.
@@ -747,6 +828,12 @@ impl ItemMenu {
         self.fade_in = 1;
         self.alpha = 1.0;
         self.time = now;
+        self.detail_last_item = -1;
+        self.detail_scroll = 0;
+        self.detail_max = 0;
+        self.hover_row = None;
+        self.hover_dirty = self.pointer.is_some();
+        self.pc_list_seen = None;
     }
 
     /// `ChangeSlot`: slots 0-1 for a type-2 item; type 7 and the third
@@ -1062,6 +1149,10 @@ impl ItemMenu {
             Focus::Menu if self.bags_on() => self.bag_key(vui, r, key, down, inv, info, waiting, cues, out),
             Focus::Menu => {
                 let Some(tab) = (self.menu >= 0).then_some(self.menu as usize) else { return };
+                if self.pc_skin && matches!(key, 17 | 18 | 19 | 20 | 136 | 137 | 138 | 139) {
+                    self.hover_row = None;
+                    self.hover_dirty = false;
+                }
                 // left and right fall through the menu to here (OnKeyDown)
                 if down && matches!(key, 17 | 136 | 18 | 137) && !self.menus[tab].sub.as_ref().is_some_and(|s| s.visible) {
                     self.change_tab(if matches!(key, 17 | 136) { -1 } else { 1 }, now, cues);
@@ -1092,6 +1183,21 @@ impl ItemMenu {
     fn action(&mut self, tab: usize, msg: u32, id: i32, inv: &ItemList, info: &Info, vui: &Vui, r: &mut dyn Raster, waiting: bool, cues: &mut Vec<i32>, out: &mut Vec<ItemOut>) {
         let now = vui.time;
         let valid = id >= 0 && (id as usize) < inv.items.len() && !waiting;
+        // the client's own marks: put on or taken off here, and what is locked
+        // is not destroyed
+        if let Some(it) = usize::try_from(id).ok().and_then(|k| inv.items.get(k)) {
+            use crate::extras::marks::{MSG_JUNK, MSG_LOCK, Mark, locked, toggle};
+            if matches!(msg, MSG_JUNK | MSG_LOCK) {
+                toggle(&it.item.name, if msg == MSG_JUNK { Mark::Junk } else { Mark::Locked });
+                cues.push(13);
+                return;
+            }
+            if msg == 0x0206_0000 && locked(it) {
+                out.push(ItemOut::Locked(id));
+                cues.push(10);
+                return;
+            }
+        }
         let mut sound = 13;
         if waiting {
             sound = 10;
@@ -1184,6 +1290,13 @@ impl ItemMenu {
         let dt = (now - self.time) as f32 * 0.001;
         self.time = now;
         let bags = self.bags_on();
+        self.pc_skin = !bags && crate::settings::pc_mode() && crate::skin::menus::ready(r);
+        if self.pc_skin {
+            crate::skin::menus::draw_backdrop(r);
+            r.anchor(Anchor::Middle);
+            self.draw_pc(vui, r, info, cues, now, dt);
+            return;
+        }
         if bags {
             self.bag_order = crate::bags::order(info.inv, crate::settings::bag_sort());
             self.bag_cells = crate::bags::cells(info.inv.items.len());
@@ -1559,6 +1672,283 @@ mod tests {
             [0, 0, 640, 448]
         }
         fn set_viewport(&mut self, _: [i32; 4]) {}
+    }
+
+    /// A PC-skin test raster: 21 px text (the dense font), 8 px glyphs, no
+    /// surfaces, recording the strings drawn scaled through the default
+    /// `draw_string_scaled` -> `draw_string`.
+    #[derive(Default)]
+    struct Skinned {
+        texts: Vec<String>,
+    }
+
+    impl Layout for Skinned {}
+
+    impl Raster for Skinned {
+        fn blit(&mut self, _: u32, _: u32, _: [i32; 2], _: [i32; 2], _: [i32; 2], _: i32, _: f32) {}
+        fn stretch_blit(&mut self, _: u32, _: u32, _: [i32; 2], _: [i32; 2], _: [i32; 2], _: [i32; 2], _: i32, _: f32) {}
+        fn fill_fan(&mut self, _: [f32; 4], _: [[i32; 2]; 4]) {}
+        fn blit_full(&mut self, _: u32, _: u32, _: [i32; 2], _: i32, _: f32) {}
+        fn draw_string(&mut self, _: [i32; 2], _: [f32; 4], s: &[u16]) {
+            self.texts.push(String::from_utf16_lossy(s));
+        }
+        fn draw_centered_string(&mut self, _: [i32; 2], _: [f32; 4], s: &[u16], _: u32) {
+            self.texts.push(String::from_utf16_lossy(s));
+        }
+        fn string_width(&self, s: &[u16]) -> i32 {
+            s.len() as i32 * 8
+        }
+        fn point_size(&self) -> i32 {
+            21
+        }
+        fn viewport(&self) -> [i32; 4] {
+            [0, 0, 640, 448]
+        }
+        fn set_viewport(&mut self, _: [i32; 4]) {}
+        fn has(&self, _: u32) -> bool {
+            false
+        }
+    }
+
+    /// The modern PC inventory: hovering a row selects it and shows its full
+    /// inspect text in the right pane, the wheel over that pane scrolls the
+    /// overflowing text, one click on a row opens its action menu, and
+    /// hovering a row of that menu highlights it (its click uses it at once).
+    #[test]
+    fn the_pc_inventory_hovers_inspects_scrolls_and_opens_actions_with_one_click() {
+        crate::settings::testing::reset(false);
+        crate::settings::set_ui_mode(true).unwrap();
+        let mut vui = crate::pointer::testing::vui();
+        vui.time = 1_000;
+        let mut sword = it(12, 0, 0, 1);
+        sword.item.name = "Runed Staff".into();
+        sword.item.desc = "Glows near the dead.".into();
+        sword.item.damage = 42;
+        sword.item.durability = 5000;
+        sword.item.max_hp = 100;
+        sword.cur_hp = 100;
+        sword.item.class_mask = -1;
+        sword.item.race_mask = -1;
+        let mut ring = it(8, 0, 0, 1);
+        ring.item.name = "Warden's Signet".into();
+        ring.item.desc = "A heavy signet worn by the wardens of the northern marches. Its silver band warms when the dead draw near, and its weight has turned aside many a careless blow. Those who wear it speak of hearing old oaths on the wind, and of finding their way home through fog that hides every road. ".repeat(3);
+        ring.item.durability = 5000;
+        ring.item.max_hp = 100;
+        ring.cur_hp = 100;
+        ring.item.class_mask = -1;
+        ring.item.race_mask = -1;
+        let inv = ItemList { p04: 0, items: vec![sword, ring] };
+        let base = [0; 29];
+        let info = Info { words: &vui.words, inv: &inv, hp: [0; 4], base: &base, cur: None, class: 0, level: 35, attack_words: &[] };
+        let mut m = ItemMenu::default();
+        m.set_built(build(&inv, [30, 30, 30, 40], &|_| -1, &|_| true));
+        m.open(&vui, &Skinned::default());
+        let mut cues = Vec::new();
+        m.change_tab(1, 1_100, &mut cues);
+        let row = |i: i32| [130.0, 68.0 + 38.0 * i as f32 + 18.0];
+        let mut r = Skinned::default();
+        m.draw(&vui, &mut r, &info, &mut cues);
+        assert!(m.pc_skin);
+
+        m.hover(Some(row(1)));
+        let mut r = Skinned::default();
+        m.draw(&vui, &mut r, &info, &mut cues);
+        assert_eq!(m.menus[1].list.sel, 1, "hover selects the row");
+        assert_eq!(m.detail_last_item, 1, "the inspect pane follows the hover");
+        assert!(r.texts.iter().any(|t| t == "Warden's Signet"), "the item's name is drawn: {:?}", r.texts);
+        assert!(r.texts.iter().any(|t| t.contains("silver band warms")), "the inspect text is drawn");
+        assert!(m.detail_max > 0, "the long inspect text overflows the pane");
+
+        assert!(m.wheel([500.0, 180.0], -2), "the wheel over the right pane");
+        assert_eq!(m.detail_scroll, 2.min(m.detail_max));
+        assert!(m.wheel([500.0, 180.0], 1));
+        assert_eq!(m.detail_scroll, 1.min(m.detail_max));
+        let before_list = (m.menus[1].list.sel, m.menus[1].list.top, m.detail_scroll);
+        assert!(m.wheel(row(1), 1), "over the list the wheel scrolls the list, not the pane");
+        assert_eq!((m.menus[1].list.sel, m.menus[1].list.top, m.detail_scroll), before_list, "two items: the list fits and the selection stays");
+        let mut out = Vec::new();
+
+        // the keyboard moves the selection while the pointer rests on a row
+        let mut r = Skinned::default();
+        m.key(&vui, &mut r, key::UP, true, &inv, &info, false, &mut cues, &mut out);
+        m.draw(&vui, &mut r, &info, &mut cues);
+        assert_eq!(m.menus[1].list.sel, 0, "the arrow key moved off the hovered row");
+        m.key(&vui, &mut r, key::UP, false, &inv, &info, false, &mut cues, &mut out);
+
+        // another item resets the pane's scroll and shows that item
+        m.hover(Some(row(0)));
+        let mut r = Skinned::default();
+        m.draw(&vui, &mut r, &info, &mut cues);
+        assert_eq!(m.detail_last_item, 0);
+        assert_eq!(m.detail_scroll, 0);
+        assert!(r.texts.iter().any(|t| t == "Runed Staff"));
+
+        // one click on the selected row opens its action menu in that click
+        assert_eq!(m.point(row(0)), vec![key::CROSS]);
+        assert_eq!(m.menus[1].list.sel, 0);
+        m.key(&vui, &mut r, key::CROSS, true, &inv, &info, false, &mut cues, &mut out);
+        let sub = m.menus[1].sub.as_ref().expect("the equipment row has actions");
+        assert!(sub.visible, "one click's Cross opened the action menu");
+        assert_eq!(sub.list.pos, crate::skin::menus::popup_pos(0, 5));
+
+        // the menu is drawn; hovering its second row (Inspect) highlights it
+        let pos = sub.list.pos;
+        let popup_row = [pos[0] as f32 + 30.0, pos[1] as f32 + 6.0 + 26.0 + 10.0];
+        m.hover(Some(popup_row));
+        let mut r = Skinned::default();
+        m.draw(&vui, &mut r, &info, &mut cues);
+        assert_eq!(m.menus[1].sub.as_ref().unwrap().list.sel, 1, "hover highlights the action");
+        assert_eq!(m.point(popup_row), vec![key::CROSS]);
+        m.key(&vui, &mut r, key::CROSS, true, &inv, &info, false, &mut cues, &mut out);
+        assert!(m.focus == Focus::Inspect, "the second action, Inspect, ran");
+        crate::settings::testing::reset(false);
+    }
+
+    /// The modern PC inventory's list scrolls with the wheel rather than
+    /// moving the selection as the d-pad would: the rows shown change, the
+    /// selection and the inspect pane stay, and the view follows the
+    /// selection again once an arrow key moves it.
+    #[test]
+    fn the_pc_inventory_wheel_scrolls_the_list_without_moving_the_selection() {
+        crate::settings::testing::reset(false);
+        crate::settings::set_ui_mode(true).unwrap();
+        let mut vui = crate::pointer::testing::vui();
+        vui.time = 1_000;
+        let mut items = Vec::new();
+        for k in 0..12 {
+            let mut sword = it(12, 0, 0, 1);
+            sword.item.name = format!("Blade {k}");
+            sword.item.class_mask = -1;
+            sword.item.race_mask = -1;
+            items.push(sword);
+        }
+        let inv = ItemList { p04: 0, items };
+        let base = [0; 29];
+        let info = Info { words: &vui.words, inv: &inv, hp: [0; 4], base: &base, cur: None, class: 0, level: 35, attack_words: &[] };
+        let mut m = ItemMenu::default();
+        m.set_built(build(&inv, [30, 30, 30, 40], &|_| -1, &|_| true));
+        m.open(&vui, &Skinned::default());
+        let mut cues = Vec::new();
+        m.change_tab(1, 1_100, &mut cues);
+        let row = |i: i32| [130.0, 68.0 + 38.0 * i as f32 + 18.0];
+        let mut r = Skinned::default();
+        m.hover(Some(row(0)));
+        m.draw(&vui, &mut r, &info, &mut cues);
+        assert!(m.pc_skin);
+        assert_eq!((m.menus[1].list.sel, m.menus[1].list.top), (0, 0));
+        // the wheel over the list scrolls the rows shown two down
+        assert!(m.wheel(row(2), -2));
+        let mut r = Skinned::default();
+        m.draw(&vui, &mut r, &info, &mut cues);
+        assert_eq!(m.menus[1].list.top, 2, "the wheel scrolled the list");
+        assert_eq!(m.menus[1].list.sel, 0, "the selection stayed on the first item");
+        assert!(r.texts.iter().any(|t| t == "Blade 2"), "the scrolled-to rows are drawn: {:?}", r.texts);
+        assert_eq!(r.texts.iter().filter(|t| *t == "Blade 0").count(), 1, "the rows scrolled off are not in the list (only the inspect pane's title names it): {:?}", r.texts);
+        // clamped at the end and back at the top
+        assert!(m.wheel(row(2), -50));
+        m.draw(&vui, &mut r, &info, &mut cues);
+        assert_eq!(m.menus[1].list.top, 3, "clamped to the last nine rows");
+        assert!(m.wheel(row(2), 50));
+        m.draw(&vui, &mut r, &info, &mut cues);
+        assert_eq!((m.menus[1].list.top, m.menus[1].list.sel), (0, 0));
+        // an arrow key moves the selection and the view follows it
+        assert!(m.wheel(row(2), -3));
+        m.draw(&vui, &mut r, &info, &mut cues);
+        assert_eq!((m.menus[1].list.top, m.menus[1].list.sel), (3, 0));
+        let mut out = Vec::new();
+        m.key(&vui, &mut r, key::DOWN, true, &inv, &info, false, &mut cues, &mut out);
+        let mut r = Skinned::default();
+        m.draw(&vui, &mut r, &info, &mut cues);
+        assert_eq!(m.menus[1].list.sel, 1, "the arrow key moved the selection");
+        assert_eq!(m.menus[1].list.top, 1, "the view jumped back to show it");
+        crate::settings::testing::reset(false);
+    }
+
+    /// The modern inventory's Move action: the carried item is named in the
+    /// list's header, the pointer selects the destination row, and one click
+    /// there sends the swap.
+    #[test]
+    fn the_pc_move_action_carries_the_item_and_swaps_on_the_next_click() {
+        crate::settings::testing::reset(false);
+        crate::settings::set_ui_mode(true).unwrap();
+        let mut vui = crate::pointer::testing::vui();
+        vui.time = 1_000;
+        let mut sword = it(12, 0, 0, 1);
+        sword.item.name = "Runed Staff".into();
+        sword.item.class_mask = -1;
+        sword.item.race_mask = -1;
+        let mut ring = it(8, 0, 0, 1);
+        ring.item.name = "Silver Band".into();
+        ring.item.class_mask = -1;
+        ring.item.race_mask = -1;
+        let inv = ItemList { p04: 0, items: vec![sword, ring] };
+        let base = [0; 29];
+        let info = Info { words: &vui.words, inv: &inv, hp: [0; 4], base: &base, cur: None, class: 0, level: 35, attack_words: &[] };
+        let mut m = ItemMenu::default();
+        m.set_built(build(&inv, [30, 30, 30, 40], &|k| 100 + k as i32, &|_| true));
+        m.open(&vui, &Skinned::default());
+        let mut cues = Vec::new();
+        m.change_tab(1, 1_100, &mut cues);
+        let row = |i: i32| [130.0, 68.0 + 38.0 * i as f32 + 18.0];
+        let mut r = Skinned::default();
+        m.hover(Some(row(0)));
+        m.draw(&vui, &mut r, &info, &mut cues);
+        let mut out = Vec::new();
+        m.action(1, 0x0205_0000, 0, &inv, &info, &vui, &mut r, false, &mut cues, &mut out);
+        assert!(m.menus[1].list.x60, "Move carries the row");
+        let mut r = Skinned::default();
+        m.hover(Some(row(1)));
+        m.draw(&vui, &mut r, &info, &mut cues);
+        assert_eq!(m.menus[1].list.sel, 1, "the destination row follows the pointer");
+        assert!(r.texts.iter().any(|t| t.starts_with("Moving: Runed Staff")), "the carried item is named: {:?}", r.texts);
+        assert!(r.texts.iter().any(|t| t == "Place"), "the footer says how to place it");
+        assert_eq!(m.point(row(1)), vec![key::CROSS]);
+        m.key(&vui, &mut r, key::CROSS, true, &inv, &info, false, &mut cues, &mut out);
+        assert_eq!(out, vec![ItemOut::Swap(0, 1)]);
+        assert!(!m.menus[1].list.x60, "the move is done");
+        crate::settings::testing::reset(false);
+    }
+
+    /// The modern PC weapon-set chooser: Prepare draws its sets in the right
+    /// card and a pointer on a set's row steps the selection there.
+    #[test]
+    fn the_pc_gear_chooser_draws_its_rows_and_takes_a_pointer() {
+        crate::settings::testing::reset(false);
+        crate::settings::set_ui_mode(true).unwrap();
+        let mut vui = crate::pointer::testing::vui();
+        vui.time = 1_000;
+        let mut sword = it(12, 0, 0, 1);
+        sword.item.name = "Runed Staff".into();
+        sword.item.class_mask = -1;
+        sword.item.race_mask = -1;
+        let inv = ItemList { p04: 0, items: vec![sword] };
+        let base = [0; 29];
+        let info = Info { words: &vui.words, inv: &inv, hp: [0; 4], base: &base, cur: None, class: 0, level: 35, attack_words: &[] };
+        let mut m = ItemMenu::default();
+        m.set_built(build(&inv, [30, 30, 30, 40], &|_| 100, &|_| true));
+        m.set_gear(crate::gear::View {
+            on: true,
+            names: ["Dirk".into(), String::new(), "Pick".into(), String::new(), "bare hands".into()],
+            icons: [-1; 5],
+            badges: [-1; 5],
+            empty: [true; 4],
+        });
+        m.open(&vui, &Skinned::default());
+        let mut cues = Vec::new();
+        m.change_tab(1, 1_100, &mut cues);
+        let mut r = Skinned::default();
+        let mut out = Vec::new();
+        m.action(1, 0x0207_0000, 0, &inv, &info, &vui, &mut r, false, &mut cues, &mut out);
+        assert_eq!(out, vec![ItemOut::UseItem(0, 0)], "a weapon not worn is put on first");
+        assert!(m.focus == Focus::Gear && m.menu == -2);
+        let mut r = Skinned::default();
+        m.draw(&vui, &mut r, &info, &mut cues);
+        assert!(r.texts.iter().any(|t| t == "Weapon Set"), "the chooser's heading: {:?}", r.texts);
+        let row2 = [500.0, 58.0 + 28.0 * 2.0 + 13.0];
+        assert_eq!(m.point(row2), vec![key::DOWN, key::DOWN]);
+        let bare = [500.0, 58.0 + 28.0 * 4.0 + 13.0];
+        assert!(m.point(bare).is_empty(), "bare hands is not a set to pick");
+        crate::settings::testing::reset(false);
     }
 
     /// Destroy asks for every item, in the Yes/No box starting on No, and
@@ -2147,3 +2537,9 @@ mod tests {
         crate::settings::testing::reset(false);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/itemmenu.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

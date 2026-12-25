@@ -1529,3 +1529,7 @@ mod tests {
         assert!(t.0.iter().any(|(_, s)| s.contains(crate::wholist::SORT)), "the client's ○ Sort: {:?}", t.0);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/guild.rs"]
+mod stone_ui;

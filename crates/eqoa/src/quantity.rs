@@ -5,10 +5,14 @@
 //! 286), and the legend. Enter hands the value up (293), at most the
 //! maximum; Triangle cancels (260). A pointer (`pointer`) puts the cursor on
 //! the digit it is on, and above or below one changes it as up or down do.
+//!
+//! In the PC interface's skin it is the client's own (`draw_pc`): the number with
+//! a step either side, One, Half and All, and its two answers as buttons; the
+//! wheel, the arrows and the number keys set it too.
 
 use crate::pointer::{Hits, MOVED, key};
 use crate::startmenu::KeyFlash;
-use vi::ui::{Raster, Vui, Window, wide};
+use vi::ui::{Raster, Skin, Vui, Window, wide};
 
 /// What the picker tells its parent.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -18,6 +22,7 @@ pub enum QuantityUp {
     /// 260
     Cancel,
 }
+
 
 #[derive(Default)]
 pub struct Quantity {
@@ -31,6 +36,11 @@ pub struct Quantity {
     window: Window,
     pub keys: KeyFlash,
     pub visible: bool,
+    /// what the answer does ("Sell"), for the PC interface's button
+    pub verb: &'static str,
+    /// the next digit typed begins the number again
+    fresh: bool,
+    pointer: Option<[f32; 2]>,
     /// each digit drawn (its index), the room above it (10 + index) and
     /// below it (20 + index)
     hits: Hits,
@@ -51,12 +61,31 @@ impl Quantity {
         self.window.close(true);
         self.window.open(false);
         self.keys.reset();
+        (self.verb, self.fresh) = ("OK", true);
     }
 
     /// A pointer at frame point `p`: the cursor to the digit under it, and
     /// above or below it the digit changed (up, down). The keys to press.
     pub fn point(&mut self, p: [f32; 2]) -> Vec<i32> {
         let Some(h) = self.hits.at(p) else { return Vec::new() };
+        let v = match h {
+            LESS => self.value() - 1,
+            MORE => self.value() + 1,
+            LESS_10 => self.value() - 10,
+            // (from the 1 it opens on, to a round ten)
+            MORE_10 if self.value() == 1 => 10,
+            MORE_10 => self.value() + 10,
+            ONE => 1,
+            HALF => self.max / 2,
+            ALL => self.max,
+            YES => return vec![key::CROSS],
+            NO => return vec![key::TRIANGLE],
+            _ => 0,
+        };
+        if h >= LESS {
+            self.set(v);
+            return vec![MOVED];
+        }
         let mut keys = Vec::new();
         if h % 10 != self.cursor {
             self.cursor = h % 10;
@@ -147,6 +176,9 @@ impl Quantity {
 
     /// `OnDrawSelf`, then the repeating pad keys.
     pub fn draw(&mut self, vui: &Vui, r: &mut dyn Raster, cues: &mut Vec<i32>) {
+        if r.skinned() {
+            return self.draw_pc(vui, r, cues);
+        }
         let rows = if self.price >= 0 { 6 } else { 5 };
         self.window.init(vui, r, [320, 180], 270, rows, 1);
         self.window.draw(vui, r);
@@ -213,6 +245,30 @@ mod tests {
         assert_eq!(q.key(138, true, &mut cues), None, "a pad key only starts its repeat");
     }
 
+    /// The PC interface's picker: its buttons, the steps and the typed digits keep
+    /// the number from one to the most, and the two answers are their keys.
+    #[test]
+    fn the_pc_picker_is_set_by_buttons_and_digits() {
+        let mut q = Quantity { max: 37, fresh: true, digits: [0, 0, 0, 1], ..Default::default() };
+        for (k, id) in [LESS, MORE, LESS_10, MORE_10, ONE, HALF, ALL, YES, NO].into_iter().enumerate() {
+            q.hits.push([k as i32 * 10, 0, k as i32 * 10 + 10, 10], id);
+        }
+        let hit = |q: &mut Quantity, id: i32| { let k = id - LESS; (q.point([k as f32 * 10.0 + 5.0, 5.0]), q.value()) };
+        assert_eq!(hit(&mut q, LESS), (vec![MOVED], 1), "never none");
+        assert_eq!(hit(&mut q, MORE_10).1, 10);
+        assert_eq!(hit(&mut q, MORE).1, 11);
+        assert_eq!((hit(&mut q, ALL).1, hit(&mut q, HALF).1, hit(&mut q, ONE).1), (37, 18, 1));
+        q.digit(2);
+        q.digit(5);
+        assert_eq!(q.value(), 25);
+        q.digit(9);
+        assert_eq!(q.value(), 37, "past the most: the most");
+        assert_eq!((hit(&mut q, YES).0, hit(&mut q, NO).0), (vec![key::CROSS], vec![key::TRIANGLE]));
+        q.all("Sell");
+        q.step(-3);
+        assert_eq!((q.value(), q.verb), (34, "Sell"));
+    }
+
     #[test]
     fn a_digit_past_the_maximum_snaps_to_it() {
         let mut q = Quantity { max: 12, cursor: 2, shown: 2, digits: [0, 0, 0, 1], ..Default::default() };
@@ -225,3 +281,9 @@ mod tests {
         assert_eq!((q.cursor, *cues.last().unwrap()), (2, 9), "two digits shown: no further left");
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/quantity.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

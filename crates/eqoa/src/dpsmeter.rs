@@ -1028,7 +1028,11 @@ pub fn draw(ui: &mut UiRaster, s: &Shown, p: &Panel) {
     ui.ui.anchor = Anchor::Right;
     ui.ui.vertical = Vertical::Top;
     let r = p.rect.map(|v| v as f32);
-    ui.solid(3, BACK, corners(r));
+    if crate::skin::stone::on() {
+        ui.shape(crate::skin::shape::Shape::Round, [r[0] - 3.0, r[1] - 3.0, r[2] - r[0] + 6.0, r[3] - r[1] + 6.0], 5.0, crate::skin::paint::PANEL);
+    } else {
+        ui.solid(3, BACK, corners(r));
+    }
     ui.solid(3, HEAD_BACK, corners([r[0], r[1], r[2], r[1] + HEAD_H as f32]));
     let Some(font) = ui.assets.font else { return };
     let scale = TEXT_H / ui.ui.fonts[font].height.max(1) as f32;

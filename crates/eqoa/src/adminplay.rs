@@ -897,6 +897,8 @@ mod tests {
         fn set_viewport(&mut self, _: [i32; 4]) {}
     }
 
+    impl crate::ui::Layout for Bars {}
+
     /// The whole list on the TEST menu's TRIGGER menu, through the game's own
     /// `VIWndMainMenu` (Programming's second entry opens it): a line a trigger
     /// that is on, by slot, labelled with the slot and the name ("140 Marr

@@ -911,3 +911,9 @@ mod tests {
         testing::reset(false);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/bindpage.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

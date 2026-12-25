@@ -39,6 +39,9 @@ winit = "0.30.13"
 pollster = "1.0.1"
 glam = "0.34.1"
 png = "0.18.1"
+# The modern skin's font (`skin::font`): Inter Regular, rasterized at run time
+# into the UI's own glyph atlas.
+ab_glyph = "0.2.32"
 jpeg-decoder = { version = "0.3.2", default-features = false }
 # A texture pack's DDS files (`texpack`): BC1, BC2, BC3 and BC7, as PCSX2 reads them
 bcdec_rs = "0.2.1"

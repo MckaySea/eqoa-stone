@@ -120,7 +120,9 @@ pub struct Cell {
 /// only when `pets` (Pet Effects on). A cell's scale is its height over 34.
 pub fn layout(lines: &[Line], cell_w: i32, cap_w: i32, pets: bool) -> Vec<Cell> {
     let n = lines.iter().filter(|l| l.whose == ON_PLAYER).count();
-    let (k, per_row, most_rows) = player_size(n);
+    // the modern PC skin keeps the rows narrower, between the unit frame and
+    // the target box (`skin`)
+    let (k, per_row, most_rows) = if crate::settings::pc_mode() { (0.8, 8, PLAYER_ROWS) } else { player_size(n) };
     let mine: Vec<usize> = (0..lines.len()).filter(|&i| lines[i].whose == ON_PLAYER).take(per_row * most_rows).collect();
     let theirs: Vec<usize> = if pets { (0..lines.len()).filter(|&i| lines[i].whose == ON_PET).take(PER_ROW).collect() } else { Vec::new() };
     let mut out = Vec::new();
@@ -500,9 +502,11 @@ impl BuffWnd {
         let w = if info { vui.string_width(r, &name) + vui.string_width(r, &left) + 36 } else { 0 }.max(win.text_width(vui, r, &hint) + 20).max(180);
         let h = if info { fh * 2 + 12 } else { fh + 12 };
         let at = info_at(c.r, [w, h], screen);
+        if !r.skin(vi::ui::Skin::Tip, at, [w, h], 1.0) {
         r.blit(icon_id("black"), 0, at, [0, 0], [w, h], 3, 0.8);
         let fp = FrameParam { tl: (101, 0), top: (102, 0), tr: (103, 0), right: (104, 1), br: (106, 0), bottom: (102, 2), bl: (105, 0), left: (104, 0) };
         vui.blit_frame(r, at, [w, h], &fp, 3, 1.0, true);
+        }
         let mut y = at[1] + 5;
         if info {
             vui.draw_string_ex(r, &name, at[0] + 10, y, [1.0, 1.0, 0.0, 1.0], true);
@@ -586,6 +590,34 @@ mod tests {
         assert_eq!(player_size(8), (1.0, 8, 1));
         assert_eq!(player_size(9), (0.75, 10, 2));
         assert_eq!(player_size(16), (0.75, 10, 2), "the server's most");
+    }
+
+    /// In the PC interface the player's buff rows use 0.8 scale, eight to a
+    /// row, and the piece is shifted right of the unit frame while the target
+    /// box sits 150 frame pixels further right, so the rows clear both the
+    /// 138-wide frame at (62, 14) and the target box. The control: the
+    /// Controller interface keeps its original rows.
+    #[test]
+    fn pc_buff_rows_clear_the_unit_frame_and_the_target_box() {
+        crate::settings::testing::reset(false);
+        crate::settings::set_ui_mode(true).unwrap();
+        let b = crate::hudlayout::Beyond::of((960, 540));
+        let at = |piece, p: [f32; 2]| crate::hudlayout::frame_point(piece, p, b)[0];
+        let frame_end = at(crate::hudlayout::Piece::Player, [62.0 + 138.0, 14.0]);
+        let target_left = at(crate::hudlayout::Piece::Target, [20.0, 348.0]);
+        for n in [1usize, 8, 14, 16] {
+            let cells = layout(&set(n as u32, 0), 37, 13, true);
+            assert_eq!(cells.len(), n);
+            assert!(cells.iter().all(|c| (c.r[3] - 27.2).abs() < 0.01), "0.8 scale");
+            let left = cells.iter().map(|c| c.r[0]).fold(f32::MAX, f32::min) - 13.0 * 0.8;
+            let right = cells.iter().map(|c| c.r[0] + c.r[2]).fold(0.0, f32::max) + 3.0 * 0.8;
+            let (l, r) = (at(crate::hudlayout::Piece::Effects, [left, 15.0]), at(crate::hudlayout::Piece::Effects, [right, 15.0]));
+            assert!(l >= frame_end + 5.0, "{n}: buffs start {l} after frame end {frame_end}");
+            assert!(r <= target_left, "{n}: buffs end {r} before target {target_left}");
+        }
+        crate::settings::testing::reset(false);
+        let wide = layout(&set(16, 0), 37, 13, true);
+        assert!(wide.iter().any(|c| (c.r[3] - 25.5).abs() < 0.01), "the Controller keeps ten to a row at 0.75");
     }
 
     /// Buff Timers (petition 2924): seconds under a minute, minutes under an

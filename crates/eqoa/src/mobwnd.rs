@@ -351,3 +351,7 @@ mod tests {
         assert!(!m.is_open() && !m.close());
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/mobwnd.rs"]
+mod stone_ui;

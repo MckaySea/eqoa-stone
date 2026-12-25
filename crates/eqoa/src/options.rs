@@ -817,6 +817,7 @@ impl WndOptions {
         }
         keys
     }
+
     /// `OnMessage` 295 with the focus coming from outside: the window (300
     /// wide, seven rows and one each for Extended, Controls and Macros,
     /// titled 788) opening, the values kept, the menu. Its bottom is where
@@ -1040,23 +1041,7 @@ impl WndOptions {
                 self.save_count = 4;
             }
             27 | 132 => {
-                let s = self.saved;
-                o.follow = s.follow;
-                o.inverted = s.inverted;
-                o.battle = s.battle;
-                o.stereo = s.stereo;
-                o.fx_volume = s.fx_volume;
-                o.music_volume = s.music_volume;
-                o.compact = s.compact;
-                o.no_damage = s.no_damage;
-                crate::settings::set_client(self.saved_client);
-                crate::settings::set_binds(self.saved_binds.clone());
-                if self.spell_bar_scale_edited {
-                    crate::hudlayout::set_piece_scale_percent(crate::hudlayout::Piece::SpellBars, self.saved_spell_bar_scale);
-                    self.spell_bar_scale_edited = false;
-                }
-                ups.push(OptionsUp::Volume(0, o.fx_volume));
-                ups.push(OptionsUp::Volume(1, o.music_volume));
+                self.put_back(o, ups);
                 ups.push(OptionsUp::Apply);
             }
             _ => {}
@@ -1265,6 +1250,7 @@ impl WndOptions {
                     }
                 };
                 match self.item {
+                    i if stone_step(i, d, &mut c.stone) => {}
                     item if crate::accessibility::Vision::item(item) => {
                         c.vision.change(item, d);
                     }
@@ -1657,8 +1643,8 @@ impl WndOptions {
                             slide(&mut c.number_sizes[row], crate::numsize::MIN, crate::numsize::MAX, crate::numsize::STEP);
                         }
                     }
-                    CHAT_WIDTH => slide(&mut c.chat_width, 50, 125, 5),
-                    CHAT_ROWS => slide(&mut c.chat_rows, 3, 12, 1),
+                    CHAT_WIDTH => slide(&mut c.chat_width, crate::settings::CHAT_WIDTH_MOST[0], crate::settings::CHAT_WIDTH_MOST[1], 5),
+                    CHAT_ROWS => slide(&mut c.chat_rows, 3, crate::settings::CHAT_ROWS_MOST, 1),
                     // Hotkey Label Size (petition 2945): the PC bars' key
                     // names from the next frame (`hudmenu::shortcut_label`)
                     HOTKEY_LABEL => slide(&mut c.hotkey_label_scale, crate::settings::HOTKEY_LABEL_MIN, 100, 5),
@@ -2427,7 +2413,10 @@ impl WndOptions {
         self.window.text_box(vui, r, &wide("Mode"), 30, 0, 76, 1, UI_COLORS[mode_focus as usize], 0);
         if mode_focus { self.window.tick_r(vui, r, 25, 0, true); }
         for (name, selected, x, w, hit) in [("PC", pc, 106, 54, MODE_PC_HIT), ("Controller", !pc, 162, 124, MODE_PAD_HIT)] {
-            self.window.draw_frame(vui, r, x, 0, w, 1, if selected { 96 } else { 64 });
+            let at = rows_rect(&self.window, vui, r, x + 20, 0, w - 20, 1);
+            if !(selected && r.skinned() && r.skin(vi::ui::Skin::Row(true), [at[0], at[1] - 1], [at[2] - at[0], 16], 1.0)) {
+                self.window.draw_frame(vui, r, x, 0, w, 1, if selected { 96 } else { 64 });
+            }
             self.window.text_box(vui, r, &wide(name), x + 2, 0, w - 4, 1, UI_COLORS[selected as usize], 8);
             if self.page == -1 {
                 let mut bounds = rows_rect(&self.window, vui, r, x, 0, w, 1);
@@ -2437,7 +2426,8 @@ impl WndOptions {
         }
         for (k, id) in MENU.into_iter().enumerate() {
             let on = self.sel == k as i32;
-            let s = if on { format!("|q{}|w", w(id)) } else { w(id) };
+            let lit = on && r.skinned() && lit_row(&self.window, vui, r, k as i32 + 1);
+            let s = if on && !lit { format!("|q{}|w", w(id)) } else { w(id) };
             self.window.text_box(vui, r, &wide(&s), 40, k as i32 + 1, width - 80, 1, UI_COLORS[on as usize], 8);
             if self.page == -1 {
                 self.hits.push(rows_rect(&self.window, vui, r, 40, k as i32 + 1, width - 80, 1), k as i32);
@@ -2466,6 +2456,13 @@ impl WndOptions {
     fn draw_rows_painted(&mut self, vui: &Vui, r: &mut dyn Raster, labels: &[Vec<u16>], values: &[Option<Vec<u16>>], paints: &[Option<[f32; 4]>]) {
         self.window2.draw(vui, r);
         let width = self.window2.size[0];
+        // a page the game leaves untitled is named in the row it leaves empty
+        if r.skinned() && self.window2.title.chars().is_empty()
+            && let Some(&id) = MENU.get(self.sel.max(0) as usize).filter(|&&id| id >= 0)
+        {
+            let name = wide(vui.words.get(id, vui.language));
+            self.window2.text_box(vui, r, &name, 40, 0, width - 80, 1, UI_COLORS[1], 8);
+        }
         for (k, label) in labels.iter().enumerate() {
             let c = UI_COLORS[(self.row == k as i32) as usize];
             self.window2.text_box(vui, r, label, 40, k as i32 + 1, width - 80, 1, c, 0);
@@ -2627,7 +2624,8 @@ impl WndOptions {
         let width = w.size[0];
         for (k, name) in names.iter().enumerate() {
             let on = sel == k as i32;
-            let s = if on { format!("|q{name}|w") } else { name.to_string() };
+            let lit = on && r.skinned() && lit_row(w, vui, r, k as i32 + 1);
+            let s = if on && !lit { format!("|q{name}|w") } else { name.to_string() };
             w.text_box(vui, r, &wide(&s), 40, k as i32 + 1, width - 80, 1, UI_COLORS[on as usize], 8);
             if live {
                 hits.push(rows_rect(w, vui, r, 40, k as i32 + 1, width - 80, 1), k as i32);
@@ -2795,6 +2793,7 @@ impl WndOptions {
                 ITEM_QUICKBARS if !crate::settings::pc_mode() => Some("Shown with Stacked Spell Bars".to_string()),
                 _ => None,
             },
+            Note::ChatTabs if let Some(n) = stone_chat_note(self.item) => Some(n),
             Note::ChatTabs => Some("Name a tab in chat: /tabname 1 Loot".to_string()),
             Note::Preset => preset_of_row(self.item).map(|p| if p == crate::settings::recommended() { "Recommended for this device" } else { p.about() }.to_string()),
             Note::Shortcuts => match self.item {
@@ -3063,7 +3062,7 @@ const CENTER: [i32; 2] = [320, 246];
 /// Extended's rows, by the item each changes (`change`), and their labels.
 /// A row is drawn by its item (`value_text`, or `slider_at` for a slider)
 /// and shown on the page of the category that lists it (`CATEGORIES`).
-const EXTENDED_ITEMS: &[(i32, &str)] = &[
+const THEIR_ITEMS: &[(i32, &str)] = &[
     (600, "Colorblind Mode"),
     (601, "High Contrast"),
     (602, "Con labels"),
@@ -3933,7 +3932,7 @@ const ALL_CATEGORIES: [Category; 48] = [
     Category { name: "Custom Map", items: &[628, 629, 630, 631, 632, 633, 634], note: Note::CustomColors, folder: F_ACCESS },
     Category { name: "Custom Chat", items: &[635, 636, 637, 638, 639, 640, 641, 642, 643, 644, 645], note: Note::CustomColors, folder: F_ACCESS },
 ];
-const CATEGORIES: &[Category] = &ALL_CATEGORIES;
+const CATEGORIES: &[Category] = &STONE_CATEGORIES;
 
 /// Action Bars' rows, both interfaces': Item Quickbars next to the bars'
 /// count (the Controller's Ability Bars, the PC's Spell Bar Rows: item 22
@@ -3970,6 +3969,7 @@ fn category(i: usize) -> Category {
         "Status Windows" if !pc => STATUS_WINDOWS_PAD,
         _ => cat.items,
     };
+    cat.items = stone_page(cat.name, pc).unwrap_or(cat.items);
     cat
 }
 
@@ -4270,6 +4270,9 @@ fn label_of(item: i32) -> &'static str {
 /// An Extended row's value as its frame shows it; none for a slider
 /// (`slider_at`).
 fn value_text(vui: &Vui, item: i32) -> Option<Vec<u16>> {
+    if let Some(v) = stone_value(vui, item) {
+        return Some(v);
+    }
     let c = crate::settings::client();
     let on_off = |on: bool| wide(vui.words.get(if on { 551 } else { 552 }, vui.language));
     Some(match item {
@@ -4585,8 +4588,8 @@ fn slider_at(item: i32) -> Option<(f32, Option<u16>)> {
             let v = c.number_sizes[crate::numsize::row_of_item(item)?];
             (at(v as f32, crate::numsize::MIN as f32, crate::numsize::MAX as f32), Some(v as u16))
         }
-        CHAT_WIDTH => (at(c.chat_width as f32, 50.0, 125.0), Some(c.chat_width as u16)),
-        CHAT_ROWS => (at(c.chat_rows as f32, 3.0, 12.0), Some(c.chat_rows as u16)),
+        CHAT_WIDTH => (at(c.chat_width as f32, crate::settings::CHAT_WIDTH_MOST[0] as f32, crate::settings::CHAT_WIDTH_MOST[1] as f32), Some(c.chat_width as u16)),
+        CHAT_ROWS => (at(c.chat_rows as f32, 3.0, crate::settings::CHAT_ROWS_MOST as f32), Some(c.chat_rows as u16)),
         HOTKEY_LABEL => (at(c.hotkey_label_scale as f32, crate::settings::HOTKEY_LABEL_MIN as f32, 100.0), Some(c.hotkey_label_scale as u16)),
         CHAT_OPACITY => (c.chat_opacity as f32 / 100.0, Some(c.chat_opacity as u16)),
         CHAT_TEXT_SIZE => {
@@ -4783,7 +4786,7 @@ mod tests {
         let saved = String::from_utf8(testing::kept("client.opt").expect("Save Changes wrote client options")).unwrap();
         assert!(saved.contains("chat_text_size=23
 "), "text size persisted: {saved}");
-        assert_eq!(settings::chat_text_scale(), 23.0 / 21.0);
+        assert_eq!(settings::chat_text_scale(), 23.0 / 21.0 * settings::PC_CHAT_TEXT);
 
         window.open(&vui, &NullRaster, &options);
         window.item = CHAT_FADE_DELAY;
@@ -7215,6 +7218,7 @@ mod tests {
                 ("Name Plates", vec!["Name Distance", "Name Plate Size", "Overlapping Names", "Own Name Plate"]),
             ];
             if pc {
+                hud.insert(2, ("Look & Alerts", vec!["Theme", "Accent Color", "Pop-up Notices", "Low Health Warning", "Low Health Sound", "Spell Slot Cues", "Smooth Health Bars", "Drag to Move & Resize", "Pop-up Windows"]));
                 hud.push(("Mouse", vec!["System", "Qeynos Crest", "Faydark Leaf", "Neriak Fang", "Menu Arrow", "Cursor Size"]));
             }
             assert_eq!(of(&["HUD"]), hud, "HUD: what is drawn over the world, pc={pc}");
@@ -7225,7 +7229,7 @@ mod tests {
             };
             assert_eq!(
                 of(&["Chat"]),
-                vec![("Chat Window", chat), ("Chat Tabs", vec!["Say", "Tells", "Group", "Guild", "Shouts", "Combat", "Loot", "Rolls", "Experience", "System", "Raid"])],
+                vec![("Chat Window", chat), ("Chat Tabs", if pc { vec!["Channel Tabs"] } else { Vec::new() }.into_iter().chain(["Say", "Tells", "Group", "Guild", "Shouts", "Combat", "Loot", "Rolls", "Experience", "System", "Raid"]).collect())],
                 "Chat, pc={pc}"
             );
             assert_eq!(
@@ -7237,7 +7241,7 @@ mod tests {
                 ],
                 "Map & Quests"
             );
-            let auto = if pc { vec!["Auto-Cast", "Auto-Cast Group Heals", "Auto-Cast Take Turns", "Auto-Target", "Auto-Target Swap", "Mouseover Casting"] } else { vec!["Auto-Cast", "Auto-Cast Group Heals", "Auto-Cast Take Turns", "Auto-Target", "Auto-Target Swap"] };
+            let auto = if pc { vec!["Auto-Cast", "Auto-Cast Group Heals", "Auto-Cast Take Turns", "Auto-Target", "Auto-Target Swap", "Ally Target", "Self Cast", "Mouseover Casting"] } else { vec!["Auto-Cast", "Auto-Cast Group Heals", "Auto-Cast Take Turns", "Auto-Target", "Auto-Target Swap"] };
             assert_eq!(
                 of(&["Combat"]),
                 vec![
@@ -7258,7 +7262,7 @@ mod tests {
                 vec![
                     ("Camera", vec!["Camera Distance", "3rd Person Turn Speed", "1st Person Turn Speed", "Screen Shake", "First Person Body"]),
                     ("Movement & Travel", vec!["A/D Keys", "Strafe Speed", "Walk Through Pets", "Walk Through Players", "Coach Talk on Arrival"]),
-                    ("Loot & Inventory", vec!["Auto-Loot", "Inventory Style", "Bag Sort", "Compare Gear"]),
+                    ("Loot & Inventory", if pc { vec!["Auto-Loot", "Loot at the Mouse", "Inventory Style", "Bag Sort", "Compare Gear"] } else { vec!["Auto-Loot", "Inventory Style", "Bag Sort", "Compare Gear"] }),
                     ("Music Player", vec!["Music Player", "Track", "Shuffle", "Repeat"]),
                 ],
                 "Gameplay"
@@ -7931,7 +7935,7 @@ mod tests {
         for k in [key::DOWN, key::DOWN, key::DOWN, key::CROSS] {
             w.key(&vui, &mut NullRaster, &mut o, k, 0, &mut cues, &mut ups);
         }
-        let off_rows = [44, 45, 85, TARGET_LEVEL, TARGET_OF_TARGET, 70, 71, 72, 64, 65, 66, 67, 68, 69, 80, 81, 86, HEALTH_NUMBERS, 83, BUFF_TIMERS, BLOOD_COUNT, STAT_WINDOW, 58, GROUP_EFFECTS, NPC_DEBUFFS, 78, AUTO_HEAL_GROUP, AUTO_TAKE_TURNS, 79, AUTO_TARGET_SWAP, 22, 90, SPELL_BAR_LAYOUT, UTILITY_LAYOUT, SPELL_BAR_SIZE, ITEM_ICONS, BAR_COUNTS, ITEM_QUICKBARS, SPELL_COOLDOWNS, MOUSEOVER_CAST, AUTO_LOOT, ATTACK_ABILITIES, DPS_COLUMNS, DPS_SORT, DPS_HIDE_MERCS, DPS_MERC_ROWS, DPS_LINES, crate::numcolor::TAKEN_ITEM, COMBAT_TEXT, COACH_TALK, STRAFE_SPEED];
+        let off_rows = [44, 45, 85, TARGET_LEVEL, TARGET_OF_TARGET, 70, 71, 72, 64, 65, 66, 67, 68, 69, 80, 81, 86, HEALTH_NUMBERS, 83, BUFF_TIMERS, BLOOD_COUNT, STAT_WINDOW, 58, GROUP_EFFECTS, NPC_DEBUFFS, 78, AUTO_HEAL_GROUP, AUTO_TAKE_TURNS, 79, AUTO_TARGET_SWAP, 22, 90, SPELL_BAR_LAYOUT, UTILITY_LAYOUT, SPELL_BAR_SIZE, ITEM_ICONS, BAR_COUNTS, ITEM_QUICKBARS, SPELL_COOLDOWNS, ALLY_TARGET, SELF_CAST, MOUSEOVER_CAST, AUTO_LOOT, ATTACK_ABILITIES, DPS_COLUMNS, DPS_SORT, DPS_HIDE_MERCS, DPS_MERC_ROWS, DPS_LINES, crate::numcolor::TAKEN_ITEM, COMBAT_TEXT, COACH_TALK, STRAFE_SPEED];
         qol::set_off(0xFFF);
         for &(item, _) in EXTENDED_ITEMS.iter() {
             assert_eq!(qol::item_off(item, TARGET_LEVEL), off_rows.contains(&item), "row {item}");
@@ -8283,12 +8287,12 @@ mod tests {
         let n = items.len();
         items.dedup();
         assert_eq!(items.len(), n, "an item named twice in EXTENDED_ITEMS");
-        for c in ALL_CATEGORIES.iter() {
+        for c in CATEGORIES.iter() {
             for i in c.items {
                 assert!(EXTENDED_ITEMS.iter().any(|r| r.0 == *i), "{}'s item {i} has no row", c.name);
             }
         }
-        let listed: Vec<i32> = ALL_CATEGORIES.iter().flat_map(|c| c.items.iter().copied()).collect();
+        let listed: Vec<i32> = CATEGORIES.iter().flat_map(|c| c.items.iter().copied()).collect();
         let mut once = listed.clone();
         once.sort_unstable();
         once.dedup();
@@ -8496,3 +8500,9 @@ mod tests {
         assert_eq!(want.iter().map(|&x| foliage_distance_name(x)).collect::<Vec<_>>(), ["Retail", "1.5x", "2x", "3x"][..want.len()].to_vec());
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/options.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

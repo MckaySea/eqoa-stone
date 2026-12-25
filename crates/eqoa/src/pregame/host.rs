@@ -152,7 +152,8 @@ impl Host {
             if assets.font.is_none() {
                 let id = vi::ui::font_id() as i32;
                 if let Some(f) = (0..c.nodes.len()).filter(|&n| c.nodes[n].ty == 0x7000).find_map(|n| esf::font::read(c, n).filter(|f| f.id == id)) {
-                    assets.font = Some(ui.add_font(device, queue, &f));
+                    // the modern skin's readable font (`skin`)
+                    assets.add_font(ui, device, queue, &f);
                 }
             }
         }
@@ -284,6 +285,9 @@ impl Host {
             let mut layer = renderer.ui.take().unwrap();
             let ui = &mut layer;
             ui.begin(size);
+            // the PC interface's skin and accent, as in the world (`skin`)
+            let pc = crate::settings::pc_mode();
+            ui.dyes = if pc { crate::settings::client().accent.dyes() } else { Vec::new() };
             let assets = self.assets.as_ref().unwrap();
             if let Some(n) = self.pre.loading_picture() {
                 // the launcher's picture, put straight into the frame
@@ -310,6 +314,8 @@ impl Host {
                     v.time = now;
                 }
                 let mut r = assets.raster(ui);
+                r.modern = pc && crate::skin::menus::ready(&r);
+                (r.keycaps, r.enter) = (r.modern, true);
                 if self.world.is_some() || self.pre.client_loading() {
                     // `LoadingProgress`'s 2D half (the gears are drawn by the
                     // window): Frontiers' layout, the original game's in the

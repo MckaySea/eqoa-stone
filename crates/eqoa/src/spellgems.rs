@@ -60,6 +60,9 @@ pub(super) struct SpellGems {
     cursor: Option<[f32; 2]>,
     carried: Option<Carried>,
     change: Option<Change>,
+    /// where the ability displaced by the one on its way goes: the slot that
+    /// one left (`move_gem_to`)
+    swap: Option<i64>,
 }
 
 impl Play {
@@ -69,7 +72,7 @@ impl Play {
             && !self.loading.up() && !crate::hideui::hidden() && !self.hud_moving()
     }
 
-    fn pc_gem_at(&self, at: [f32; 2], size: (u32, u32)) -> Option<i64> {
+    pub(super) fn pc_gem_at(&self, at: [f32; 2], size: (u32, u32)) -> Option<i64> {
         let frame = frame_from_window(size, at);
         let bar = hudlayout::local_point(Piece::SpellBars, frame, Beyond::of(size));
         let slot = self.hud_menus.pc_slot_at(bar)?;
@@ -87,7 +90,7 @@ impl Play {
     /// A gem press owns its release too. A carried gem is placed on a new
     /// slot press, so letting go after pickup leaves it on the pointer.
     pub fn spell_gem_press(&mut self, at: [f32; 2], size: (u32, u32), now: u32) -> bool {
-        if !self.spell_gems_active() {
+        if !self.spell_gems_active() || self.extras_over() {
             return false;
         }
         let slot = self.pc_gem_at(at, size);
@@ -203,6 +206,7 @@ impl Play {
     fn return_gem(&mut self) {
         let Some(gem) = self.pc_gems.carried.as_mut() else { return };
         gem.returning = true;
+        self.pc_gems.swap = None;
         if self.pc_gems.change.is_none() {
             self.return_next_gem();
         }
@@ -266,7 +270,7 @@ impl Play {
 
     pub(super) fn spell_gem_frame(&mut self, now: u32) {
         if self.pc_gems.change.is_some_and(|c| now.wrapping_sub(c.sent) >= REPLY_MS) {
-            self.pc_gems.change = None;
+            (self.pc_gems.change, self.pc_gems.swap) = (None, None);
             if let Some(gem) = self.pc_gems.carried.as_mut() {
                 gem.returning = false;
             }
@@ -337,6 +341,13 @@ impl Play {
         match (c.after, valid) {
             (After::Removed { destination: Some(_) }, Some(false)) if self.gem_returning() => self.return_next_gem(),
             (After::Removed { destination }, Some(false)) => self.place_gem(c.id, destination),
+            (After::Placed, Some(true)) if self.pc_gems.swap.is_some() && !self.gem_returning() => {
+                let home = self.pc_gems.swap.take();
+                self.pc_gems.carried = displaced.zip(home).map(|(id, home)| Carried::new(id, home));
+                if let Some(id) = displaced {
+                    self.place_gem(id, home);
+                }
+            }
             (After::Placed, Some(true)) => {
                 if let Some(gem) = self.pc_gems.carried.as_mut() && let Some(id) = displaced {
                     gem.id = id;
@@ -501,6 +512,32 @@ mod tests {
         play.ability_slot(4, 1);
         assert_eq!(play.gem_in_slot(1).unwrap().id, 20);
         assert_eq!(play.carried_gem(), None);
+    }
+
+    /// Out of the abilities' window (`floats`): one on the bars put where another is
+    /// changes places with it, nothing left on the pointer; put where nothing is it
+    /// only goes there.
+    #[test]
+    fn two_abilities_change_places() {
+        let mut play = fixture();
+        play.move_gem_to(10, 39);
+        assert_eq!(packets(&mut play), [vec![0x33, 0, 0x55, 0, 0, 0, 3, 0]]);
+        play.move_gem_to(20, 5);
+        assert!(packets(&mut play).is_empty(), "one at a time");
+        play.ability_slot(3, 0);
+        assert_eq!(packets(&mut play), [vec![0x33, 0, 0x55, 0, 0, 0, 3, 39]]);
+        play.ability_slot(3, 39);
+        assert_eq!(packets(&mut play), [vec![0x33, 0, 0x55, 0, 0, 0, 4, 0]]);
+        play.ability_slot(4, 0);
+        assert_eq!((play.gem_in_slot(39).unwrap().id, play.gem_in_slot(0).unwrap().id), (10, 20));
+        assert_eq!(play.carried_gem(), None);
+        assert!(packets(&mut play).is_empty());
+        play.move_gem_to(10, 7);
+        play.ability_slot(3, 39);
+        play.ability_slot(3, 7);
+        assert_eq!(play.gem_in_slot(7).unwrap().id, 10);
+        assert!(play.gem_in_slot(39).is_none() && play.carried_gem().is_none());
+        assert_eq!(packets(&mut play).len(), 2);
     }
 
     #[test]
@@ -714,3 +751,7 @@ mod tests {
         assert!(packets(&mut play).is_empty(), "nothing sent for moving it");
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/spellgems.rs"]
+mod stone_ui;

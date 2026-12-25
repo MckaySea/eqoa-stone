@@ -15,19 +15,19 @@ use net::dump::ItemList;
 pub struct NpcWindows {
     /// `HaveCorpse` and `m_corpse`
     pub corpse: Option<ItemList>,
-    loot: Loot,
-    loot_open: bool,
+    pub(super) loot: Loot,
+    pub(super) loot_open: bool,
     /// Auto Loot over the corpse open (`loot::AutoLoot`)
     auto_loot: AutoLoot,
     /// `m_merchant` and its fields (0x00B7)
     pub shop: Shop,
     merchant: Merchant,
-    merchant_open: bool,
+    pub(super) merchant_open: bool,
     /// `VIClient`'s trade fields
     pub trade_state: TradeState,
-    trade: Trade,
-    trade_start: bool,
-    trade_ask: bool,
+    pub(super) trade: Trade,
+    pub(super) trade_start: bool,
+    pub(super) trade_ask: bool,
     keys: Vec<(i32, bool)>,
 }
 
@@ -111,7 +111,7 @@ impl Play {
     }
 
     /// `VIWndGame::SetChatMode` (288): the chat box fixed (1) or live (0).
-    fn chat_mode(&mut self, m: i32) {
+    pub(super) fn chat_mode(&mut self, m: i32) {
         if let Some(c) = self.wnd_chat.as_mut() {
             c.mode = m;
         }
@@ -177,10 +177,14 @@ impl Play {
                 self.npcw.auto_loot = AutoLoot::default();
                 self.npcw.corpse = None;
                 self.npcw.loot.ml.set(None);
+                if self.floats.loot.on {
+                    self.loot_gone();
+                }
             }
             0x001A => {
                 // Msg001A: every corpse item into the inventory, as far as
                 // it goes
+                let mut looted = Vec::new();
                 if let Some(c) = self.npcw.corpse.as_mut() {
                     let mut i = 0;
                     while i < c.items.len() {
@@ -189,10 +193,16 @@ impl Play {
                         let limit = item.item.max_stack;
                         let n = crate::inventory::add_item(&mut self.dump.inventory, &item, limit, crate::inventory::pack_cap());
                         crate::inventory::took(c, i, n);
+                        if n > 0 {
+                            looted.push(net::dump::NetItem { quantity: n, ..item.clone() });
+                        }
                         if n != item.quantity {
                             i += 1;
                         }
                     }
+                }
+                for it in &looted {
+                    self.notice_item(it, "Looted");
                 }
             }
             0x0052 => self.dump.player.p34 = r.signed(),
@@ -244,7 +254,11 @@ impl Play {
         let limit = item.item.max_stack;
         let n = crate::inventory::add_item(&mut self.dump.inventory, &item, limit, crate::inventory::pack_cap());
         crate::inventory::took(corpse, slot, n);
-        eprintln!("play: looted {n} of {} ({} on the corpse)", item.item.name, corpse.items.len());
+        let left = corpse.items.len();
+        if n > 0 {
+            self.notice_item(&net::dump::NetItem { quantity: n, ..item.clone() }, "Looted");
+        }
+        eprintln!("play: looted {n} of {} ({} on the corpse)", item.item.name, left);
     }
 
     /// 0x003B with the merchant open: sound 3, and the request answered.
@@ -284,13 +298,14 @@ impl Play {
         if self.npcw.corpse.is_some() {
             self.session.send_opcode(0x0016);
         }
+        self.loot_gone();
         if self.npcw.shop.id.is_some() {
             self.merchant_close();
         }
     }
 
     /// `MerchantClose`.
-    fn merchant_close(&mut self) {
+    pub(super) fn merchant_close(&mut self) {
         if self.mode == 10 {
             self.mode = 0;
         }
@@ -331,7 +346,7 @@ impl Play {
     }
 
     /// `TradeName`: the partner's name, or "Unknown".
-    fn trade_name(&self) -> String {
+    pub(super) fn trade_name(&self) -> String {
         let with = self.npcw.trade_state.with;
         self.entities.slots.iter().flatten().find(|e| e.id == with && with != u32::MAX).and_then(|e| e.creature.as_ref()).map_or_else(|| "Unknown".to_string(), |c| c.name.clone())
     }
@@ -339,10 +354,11 @@ impl Play {
     /// `Msg0057`: someone asks to trade. In play, the ask (mode 16); else
     /// word 626 with the name, "busy" (sub 20) to them, and forgotten.
     fn trade_offered(&mut self, partner: u32, id: u32) {
+        let free = self.mode == 0 && !self.trade_floats();
         let st = &mut self.npcw.trade_state;
         st.partner = partner;
         st.with = id;
-        if self.mode == 0 {
+        if free {
             st.asked = false;
             self.mode = 16;
             self.npcw.trade_ask = true;
@@ -364,11 +380,12 @@ impl Play {
             self.chat_mode(0);
             self.mode = 0;
         }
+        self.trade_floats_done();
         self.npcw.trade_state.reset();
     }
 
     /// `TradeCancel`: sub 1 to the partner, then `Trade16`.
-    fn trade_cancel(&mut self) {
+    pub(super) fn trade_cancel(&mut self) {
         let msg = self.npcw.trade_state.send_sub(1);
         self.session.send(&msg);
         self.trade_done();
@@ -386,7 +403,7 @@ impl Play {
     }
 
     /// The 0x0056 cases the dispatcher handles itself.
-    fn trade_message(&mut self, m: TradeMsg) {
+    pub(super) fn trade_message(&mut self, m: TradeMsg) {
         match m {
             TradeMsg::Accepted(id) => {
                 // Trade02: SetMode(0), whatever was up put away (the start
@@ -465,8 +482,10 @@ impl Play {
             let icon = |it: &net::dump::NetItem| crate::inventory::item_icon(it, flags) as i32;
             let can_use = |it: &net::dump::NetItem| crate::inventory::can_use(it, class, race, level);
             let compare = |it: &net::dump::NetItem| crate::compare::Inspection::new(info.inv, it, class, race, level);
+            let in_words = |it: &net::dump::NetItem| crate::compare::in_words(info.inv, it, class, race, level, info.words);
             let w = &mut self.npcw;
             let empty = ItemList::default();
+            let selling = self.extras.sale.running().then_some((self.extras.sale.sold, self.extras.sale.of));
             for (k, down) in std::mem::take(&mut w.keys) {
                 match self.mode {
                     1 => {
@@ -474,7 +493,7 @@ impl Play {
                         loot_out.extend(w.loot.key(k, down, w.corpse.as_ref().unwrap_or(&empty), &describe, now, &mut cues));
                     }
                     10 => {
-                        let view = crate::merchant::View { info: &info, shop: &w.shop, coin: self.dump.player.p34 as i32, can_use: &can_use, inv_icon: &icon, compare: &compare };
+                        let view = crate::merchant::View { info: &info, shop: &w.shop, coin: self.dump.player.p34 as i32, can_use: &can_use, inv_icon: &icon, compare: &compare, words: &in_words, selling };
                         w.merchant.key(vui, r, &view, k, down, &mut cues, &mut merch_out);
                     }
                     15 | 16 => w.trade.key(vui, r, &w.trade_state, k, down, &mut cues, &mut trade_out),
@@ -491,7 +510,7 @@ impl Play {
                     loot_out.extend(w.auto_loot.step(now, crate::settings::auto_loot(), ml, corpse, inv, crate::inventory::pack_cap()));
                 }
                 10 => {
-                    let view = crate::merchant::View { info: &info, shop: &w.shop, coin: self.dump.player.p34 as i32, can_use: &can_use, inv_icon: &icon, compare: &compare };
+                    let view = crate::merchant::View { info: &info, shop: &w.shop, coin: self.dump.player.p34 as i32, can_use: &can_use, inv_icon: &icon, compare: &compare, words: &in_words, selling };
                     w.merchant.draw(vui, r, &view, &mut cues, &mut merch_out);
                 }
                 15 | 16 => w.trade.draw(vui, r, &w.trade_state, &info, &icon, &can_use, &mut cues),
@@ -499,92 +518,39 @@ impl Play {
             }
         }
         self.cues.extend(cues.into_iter().map(crate::sound::Cue::Ui));
+        // Auto Loot over the pop-up, as over the page
+        if self.floats.loot.on && !self.floats.loot.want && self.mode != 1 {
+            let empty = ItemList::default();
+            let ml = self.npcw.loot.ml.on();
+            let w = &mut self.npcw;
+            loot_out.extend(w.auto_loot.step(now, crate::settings::auto_loot(), ml, w.corpse.as_ref().unwrap_or(&empty), &self.dump.inventory, crate::inventory::pack_cap()));
+        }
         for o in loot_out {
             eprintln!("play: loot request {o:?}");
-            match o {
-                LootOut::Close => self.session.send_opcode(0x0016),
-                LootOut::One(key, n) => {
-                    // SendLoot(25, key, n)
-                    let mut w = net::stream::Writer::op(0x0019);
-                    w.u32(key as u32).u32(n as u32);
-                    self.session.send(&w.data);
-                }
-                LootOut::All => self.session.send_opcode(0x001A),
-                // the master looter's (`masterloot`): to the server, which says
-                // what it did in raid chat and sends the corpse again
-                LootOut::Assign { key, id } => {
-                    self.session.send_raid_command(net::raid::Command::Assign { key, id });
-                }
-                LootOut::Abandon => {
-                    self.session.send_raid_command(net::raid::Command::Abandon);
-                }
+            self.loot_do(o);
+        }
+        // Sell Junk's next, once the server has answered the last (`extras::marks`)
+        if self.mode == 10 || self.floats.is_open(crate::floats::Win::Merchant) {
+            let now = self.session.now() as i64;
+            if let Some((i, n)) = self.extras.sale.next(&self.dump.inventory, self.npcw.shop.pending, now) {
+                merch_out.push(MerchantOut::Sell(i as i32, n as i32));
             }
+        } else {
+            self.extras.sale.stop();
         }
         for o in merch_out {
-            match o {
-                MerchantOut::Close => self.merchant_close(),
-                MerchantOut::ChatMode(m) => self.chat_mode(m),
-                MerchantOut::Buy(i, n) => {
-                    // MerchantRequest: SendOpSigned2Int(74, i, n, id)
-                    let mut w = net::stream::Writer::op(0x004A);
-                    w.signed(i as i64).signed(n as i64).u32(self.npcw.shop.id.unwrap_or(u32::MAX));
-                    self.session.send(&w.data);
-                    self.npcw.shop.pending = true;
-                }
-                MerchantOut::Sell(i, n) => {
-                    // SellItem: SendOpIntSignedInt(75, key, n, id), while it holds that many
-                    if let Some(it) = self.dump.inventory.items.get(i.max(0) as usize).filter(|it| i >= 0 && it.quantity >= n as i64) {
-                        let mut w = net::stream::Writer::op(0x004B);
-                        w.u32(it.inv_index).signed(n as i64).u32(self.npcw.shop.id.unwrap_or(u32::MAX));
-                        self.session.send(&w.data);
-                        self.npcw.shop.pending = true;
-                    }
-                }
-                MerchantOut::Word(id) => self.show_word(id),
-            }
+            self.merchant_do(o);
         }
         for o in trade_out {
-            match o {
-                TradeOut::Cancel => self.trade_cancel(),
-                TradeOut::Agree => {
-                    // 268 from the ask: TradeSetup, TradeSend2, Start, chat 1
-                    let coin = self.coin();
-                    self.npcw.trade_state.setup(&self.dump.inventory, coin);
-                    self.trade_send(2);
-                    if self.mode == 16 {
-                        self.npcw.trade.start(vui, r, now);
-                        self.chat_mode(1);
-                    }
-                }
-                TradeOut::Add(i, n) => match self.npcw.trade_state.send_add(i, n) {
-                    Some(m) if self.npcw.trade_state.with != u32::MAX => self.session.send(&m),
-                    _ => self.trade_done(),
-                },
-                TradeOut::Remove(i) => {
-                    if self.npcw.trade_state.with == u32::MAX {
-                        self.trade_done();
-                    } else if let Some(m) = self.npcw.trade_state.send_remove(i) {
-                        self.session.send(&m);
-                    }
-                }
-                TradeOut::Money(x) => {
-                    if self.npcw.trade_state.with == u32::MAX {
-                        self.trade_done();
-                    } else {
-                        let m = self.npcw.trade_state.send_money(x);
-                        self.session.send(&m);
-                    }
-                }
-                TradeOut::Accept => self.trade_send(6),
-                TradeOut::Unaccept => self.trade_send(7),
-                TradeOut::Chat(text) => {
-                    if !text.is_empty() {
-                        self.chat_line(&text);
-                    }
-                }
+            let agree = o == TradeOut::Agree;
+            self.trade_do(o);
+            if agree && self.mode == 16 {
+                self.npcw.trade.start(vui, r, now);
+                self.chat_mode(1);
             }
         }
     }
+
 }
 
 #[cfg(test)]
@@ -893,3 +859,7 @@ mod tests {
         assert_eq!(p.chat.len(), lines, "nothing said");
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/npcw.rs"]
+mod stone_ui;

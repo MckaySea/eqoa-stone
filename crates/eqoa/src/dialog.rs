@@ -322,6 +322,12 @@ impl QuestTail<'_> {
 }
 
 impl Raster for QuestTail<'_> {
+    fn skin(&mut self, piece: vi::ui::Skin, at: [i32; 2], size: [i32; 2], alpha: f32) -> bool {
+        self.0.skin(piece, at, size, alpha)
+    }
+    fn skinned(&self) -> bool {
+        self.0.skinned()
+    }
     fn blit(&mut self, id: u32, flags: u32, at: [i32; 2], a: [i32; 2], b: [i32; 2], mode: i32, alpha: f32) {
         self.0.blit(id, flags, at, a, b, mode, alpha)
     }
@@ -494,7 +500,7 @@ impl MBox {
     pub fn draw(&mut self, vui: &Vui, r: &mut dyn Raster, now: i64) -> Option<BoxAnswer> {
         let yellow = [1.0, 1.0, 0.0, self.alpha];
         let white = [1.0, 1.0, 1.0, self.alpha];
-        let pos = self.pos;
+        let mut pos = self.pos;
         let text = self.text.clone();
         let mut width = 375;
         let lines = self.window.count_lines(vui, r, &text, width);
@@ -511,6 +517,10 @@ impl MBox {
         let n = self.window.count_lines(vui, r, &text, width);
         let h = vui.font_height(r) - 4;
         let size = [width + 32, (n + 2) * h + 32];
+        // the game window's question in the middle of the skin's screen (skin)
+        if r.skinned() && pos == [80, 115] {
+            pos = [320 - size[0] / 2, 200 - size[1] / 2];
+        }
         self.window.init(vui, r, [pos[0] + size[0] / 2, size[1] / 2 + pos[1] - 16], width, n, 1);
         self.window.open(true);
         // Update: the fade, and the timeout
@@ -521,7 +531,9 @@ impl MBox {
             answer = Some(BoxAnswer::No(self.p1, self.p2));
             self.timeout = -1;
         }
-        r.blit(vi::ui::icon_id("black"), 0, pos, [0, 0], size, 3, self.alpha * 0.75);
+        if !r.skin(vi::ui::Skin::Panel(101), pos, size, self.alpha * 0.75) {
+            r.blit(vi::ui::icon_id("black"), 0, pos, [0, 0], size, 3, self.alpha * 0.75);
+        }
         let fp = vi::ui::FrameParam { tl: (101, 0), top: (102, 0), tr: (103, 0), right: (104, 1), br: (106, 0), bottom: (102, 2), bl: (105, 0), left: (104, 0) };
         vui.blit_frame(r, pos, size, &fp, 3, self.alpha, true);
         self.window.text_box(vui, r, &text, 0, 0, width, n, white, 9);
@@ -543,11 +555,15 @@ impl MBox {
         let fh = vui.font_height(r);
         self.hits.clear();
         for (k, &(id, x)) in buttons.iter().enumerate() {
+            if r.skinned() {
+                let w = vui.string_width(r, &word(id)) / 2 + 24;
+                r.skin(vi::ui::Skin::Bar(if k as i32 == sel { crate::skin::window::LIT } else { 0 }), [x - w, y - 12], [w * 2, 24], self.alpha);
+            }
             vui.draw_centered_string_ex(r, &word(id), x, y, if k as i32 == sel { yellow } else { white }, 3, true);
             let w = vui.string_width(r, &word(id)) >> 1;
             self.hits.push([x - w - 24, y - fh, x + w + 24, y + fh]);
         }
-        if let Some(&(id, x)) = buttons.get(sel as usize) {
+        if let Some(&(id, x)) = buttons.get(sel as usize).filter(|_| !r.skinned()) {
             let w = vui.string_width(r, &word(id)) >> 1;
             y -= 5;
             vui.blit_ex(r, 89, [x - 20 - w, y], 3, self.alpha, 0);
@@ -735,3 +751,7 @@ mod tests {
         assert!(r.1.iter().any(|(_, c, s)| c[..3] == [1.0, 1.0, 1.0] && s == "How about one to Fayspires?"), "its own question mark white");
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/dialog.rs"]
+mod stone_ui;

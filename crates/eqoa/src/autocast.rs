@@ -1300,6 +1300,93 @@ pub fn find<'a>(abilities: &'a BTreeMap<i64, Ability>, which: &str) -> Option<&'
 mod tests {
     use super::*;
 
+    /// Self Cast (`self_cast`): the records' own words for what does its target
+    /// good, each the player's in a fight, and for what is an enemy's.
+    #[test]
+    fn what_does_good_is_the_players_own_in_a_fight() {
+        let mine = |name: &str, desc: &str, scope| self_cast(&Ability { id: 1, scope, name: name.into(), desc: desc.into(), ..Default::default() });
+        for d in [
+            "Heals the target. Modified by CHA.",
+            "CM: Heals the target. Costs the target hit points.",
+            "Transfer some of your health to the target.",
+            "Heals the target 20 HP per tick for 24 seconds. Modified by CHA.",
+            "Surrounds the target with a restorative aura that steadily restores health over time. Modified by WIS.",
+            "Increases the Strength and Stamina of the target.",
+            "Increases the target's movement speed. Removes harmful effects from the target.",
+            "CM: A buff that increases the target's armor.",
+            "CM: Damages those who strike the target.",
+            "Damages those who strike the target.",
+            "Enchants the target's weapon with taunt: what its blows strike comes to hate it more.",
+            "Changes the target's appearance to a spirit's: it is invisible and runs faster for 10 minutes.",
+            "Makes the target larger",
+            "Shrinks the target.",
+            "Imbues a target with spirit.",
+            "Removes a curse from the target.",
+            "This spell will remove Minor Poison from the target.",
+            "Reduces damage taken by the target.",
+            "Increases the target's resistance to fear for 30 minutes.",
+            "Restores the target's power.",
+            "Target, Increase Hitpoints by 45, Decrease Hitpoints by 134 Self Only",
+            "Target, Increase HP per tic by 15 ; Increase 25% based on CHA, Decrease Power by 1, 24sec",
+            "Target, Increase AC by 1000, Decrease AC to self by 500, 18sec",
+            "Target, Increase Maximum HP by 300, Increase Maximum Power by 300, Add Offensive Proc: Decrease",
+            "Target, Increase Maximum HP by 390, Increase AC by 390, 30min, 30rad, 293hate",
+            "Target, Add Defensive Proc, Increase Hate by 100, 5min",
+            "Target, Add Offensive Proc, Damage Target when they hit , 42sec",
+            "Target, damages target when it hits, 42sec",
+            "Target, Inflicts Damage on mob when it hits, 60sec",
+            "Target, Damage Shield Decrease Hitpoints by 40, Heal 20 when hit, Increase PR by 45",
+            "Target, DamageShield, 5min",
+            "Target, buff DR, PR by 10 ; Increase 5% based on CHA, 30min",
+            "Target, Resist Fire 25%",
+            "Target, Cure up to 2 harmful effects",
+            "Target, removes poison",
+            "Target, Invis, Sow, 10min",
+            "Target, Levitate, 10min",
+            "Target, Dwarf form, Faction Change, 10min",
+            "Target, Haste 30%, 10min",
+        ] {
+            assert!(mine("", d, 1), "the player's: {d}");
+            assert!(!mine("", d, 0) && !mine("", d, 2) && !mine("", d, 3), "only one cast at a target: {d}");
+        }
+        for d in [
+            "Strikes the target for cold damage.",
+            "Drains the target's life force, healing the caster's group.",
+            "CM: Drains the target's Power and gives it to the caster. Resisted by AR.",
+            "CM: A touch of the devoted's will saps the target's stamina, agility and armor for a minute.",
+            "Lowers the target's STR, AGI and DEX by 10 for 2 minutes. Modified by WIS. Resisted by DR.",
+            "Weighs down the target's arms reducing their strength. Modified by CHA.",
+            "Reduces the target's armor class.",
+            "Slows the target's attacks for 2 min",
+            "Roots the target for 2 min",
+            "Roots entangle the target's feet preventing movement.",
+            "Puts the target to sleep for 1 min",
+            "Silences the target for 1 min",
+            "Calms the target. Resisted by AR.",
+            "Increases the target's hate",
+            "Target, Decrease Hitpoints by 30, Increase AC by 140, 7.5min",
+            "Target, ecrease Hitpoints by 708 ; Increase 30% based on DEX",
+            "TARGET Debuff HP by 400 and Buff Power per tic by 300 for 18 seconds",
+            "Target undead, Decrease HP by 32, 5min",
+            "Target Animal, Charm up to level 50, 45min",
+            "Target, Charm ; Increase 25% based on CHA, 10min",
+            "Target, Lull ; Increase 10% based on CHA, 18sec",
+            "Target, Mez, 1min",
+            "Target, Root, 36sec",
+            "Target, Drain HP by 20 give self",
+            "Target, Increase Hate by 100 ; Increase 10% based on STR, Increase HP by 4 to self ; Increase 5% based on CHA",
+            "Target, Increase AC by 500 to Self, Increase Hate by 795, 12sec",
+            "Target, Increase Caster HP by 1160, Decrease HP by 12000",
+            "Target, Set Maximum Power to 1, 10sec",
+            "Target, Pickpocket, +48Hate",
+            "Target, Resurrect Player: restore 35% experience debt",
+            "Target, Gate to bind point",
+        ] {
+            assert!(!mine("", d, 1), "the target's: {d}");
+        }
+        assert!(!mine("Grasping Roots", "Holds the target for 2 min", 1), "by its name");
+    }
+
     fn ab(id: i64, slot: i64, name: &str, desc: &str, scope: i64) -> Ability {
         Ability { id, slot, valid: 1, name: name.into(), desc: desc.into(), scope, power_cost: 10, cast_time: 2, range: 30.0, ..Default::default() }
     }
@@ -2540,3 +2627,8 @@ mod tests {
     }
 }
 
+// Stone UI (hook)
+#[path = "stone/autocast.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

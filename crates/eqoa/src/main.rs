@@ -52,6 +52,7 @@ mod cape;
 // the player's own order of their characters at character select
 mod charorder;
 mod chat;
+mod skin;
 mod dialog;
 mod attackclock;
 mod aura;
@@ -86,6 +87,9 @@ mod icon_art;
 mod saveicon;
 mod editbox;
 mod clipboard;
+mod extras;
+mod floats;
+mod iconbar;
 mod focus;
 mod fog;
 mod frames;

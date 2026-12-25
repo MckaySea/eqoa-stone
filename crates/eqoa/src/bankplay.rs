@@ -18,8 +18,10 @@ pub struct BankPlay {
     wnd: Bank,
     /// `VIWndAuctionSearch` (mode 39) and the kind it was opened for
     search: crate::auctionwnd::SearchWnd,
-    search_open: Option<u32>,
-    open: bool,
+    pub(super) search_open: Option<u32>,
+    /// whom the bank was last opened by: a sale is made to them
+    pub(super) banker: Option<u32>,
+    pub(super) open: bool,
     keys: Vec<(i32, bool)>,
     /// Until when a page turn's item messages play no sound (petition 3530:
     /// a turn takes every record of the page off with 0x1250 and puts the
@@ -47,7 +49,7 @@ impl BankPlay {
 
 impl Default for BankPlay {
     fn default() -> Self {
-        BankPlay { state: 0, auction: crate::auction::Auction::new(), wnd: Bank::default(), search: Default::default(), search_open: None, open: false, keys: Vec::new(), page_quiet: None }
+        BankPlay { state: 0, auction: crate::auction::Auction::new(), wnd: Bank::default(), search: Default::default(), search_open: None, banker: None, open: false, keys: Vec::new(), page_quiet: None }
     }
 }
 
@@ -81,7 +83,10 @@ impl Play {
         if self.mode == 39 {
             self.mode = 0;
         }
-        self.open_start_menu(false);
+        // opened from play by its key, it is play again
+        if self.from_menu.is_some() {
+            self.open_start_menu(false);
+        }
     }
 
     /// The auction form's editor has the keyboard.
@@ -119,6 +124,7 @@ impl Play {
             0x124D => {
                 // only from play (IsLootable): OpenBank, VIBankControl::Close
                 if self.mode == 0 {
+                    self.bank.banker = Some(self.target);
                     self.cues.push(crate::sound::Cue::Ui(15));
                     self.bank.open = true;
                     self.mode = 11;
@@ -158,13 +164,19 @@ impl Play {
             0x1206 => {
                 // Recv1206: the auction's replies (IsAuctionMode: the search, mode 39)
                 let now = self.session.now() as i64;
-                let (state, notes) = self.bank.auction.recv(&mut self.dump.bank, data, self.mode == 39, now);
+                let float = self.floats.is_open(crate::floats::Win::Auction);
+                let (state, notes) = self.bank.auction.recv(&mut self.dump.bank, data, self.mode == 39 || float, now);
+                if float {
+                    self.house_told(data);
+                }
                 if let Some(st) = state {
                     self.bank.state = st;
                 }
                 for n in notes {
                     match n {
                         crate::auction::AuctionNote::Sound => self.cues.push(crate::sound::Cue::Ui(5)),
+                        // the pop-up says what it found itself
+                        crate::auction::AuctionNote::Word(_) if float => {}
                         crate::auction::AuctionNote::Word(id) => {
                             let text = self.words.as_ref().map_or_else(String::new, |w| w.get(id, 0).to_string());
                             self.add_chat(text, crate::auction::CYAN);
@@ -173,6 +185,7 @@ impl Play {
                 }
             }
             0x00D7 => {
+                self.house_refused();
                 self.bank.state = 0;
                 return false;
             }
@@ -195,7 +208,7 @@ impl Play {
     }
 
     /// The window's opens, keys, drawing, and what it asks.
-    pub(super) fn run_bank(&mut self, vui: &vi::ui::Vui, r: &mut dyn vi::ui::Raster) {
+    pub(super) fn run_bank(&mut self, vui: &vi::ui::Vui, r: &mut dyn crate::ui::Layout) {
         if std::mem::take(&mut self.bank.open) {
             // `m_auction`: the dump's flag, or the live word's bit 0x01 (`live`)
             let auction = crate::live::features().auction(self.dump.bank.p78cc);
@@ -244,54 +257,15 @@ impl Play {
                 let v = View { idle: b.state == 0 && !out.iter().any(|o| matches!(o, BankOut::Move(..) | BankOut::MoveMoney(..))), ..view };
                 b.wnd.key(vui, r, &v, k, down, now, &mut cues, &mut out);
             }
-            b.wnd.draw(vui, r, &info, &view, &icon, &can_use, now, &mut cues);
+            if b.wnd.paged() {
+                b.wnd.draw_page(vui, r, &info, &view, &icon, &can_use, now, &mut cues);
+            } else {
+                b.wnd.draw(vui, r, &info, &view, &icon, &can_use, now, &mut cues);
+            }
         }
         self.cues.extend(cues.into_iter().map(crate::sound::Cue::Ui));
         for o in out {
-            match o {
-                BankOut::Close => self.bank_close(),
-                BankOut::ChatMode(m) => {
-                    if let Some(c) = self.wnd_chat.as_mut() {
-                        c.mode = m;
-                    }
-                }
-                BankOut::Move(from_bank, slot, n) => {
-                    // VIBankControl::Move: the record's key in the list it leaves
-                    let list = if from_bank != 0 { &self.dump.bank.items } else { &self.dump.inventory };
-                    if let Some(it) = list.items.get(slot.max(0) as usize).filter(|_| slot >= 0) {
-                        let mut w = net::stream::Writer::op(0x1254);
-                        w.u32(self.target).u8(from_bank).u32(it.inv_index).signed(n as i64);
-                        self.session.send(&w.data);
-                        self.bank.state = 2;
-                    }
-                }
-                BankOut::MoveMoney(dir, n) => {
-                    let mut w = net::stream::Writer::op(0x1255);
-                    w.u32(self.target).u8(dir).signed(n as i64);
-                    self.session.send(&w.data);
-                    self.bank.state = 1;
-                }
-                BankOut::Auction => {}
-                BankOut::Sell(slot, n, a, b, c) => {
-                    // VIBankControl::Sell: the bank record's key, the count
-                    // (the live client's quantity), state 3
-                    if let Some(it) = self.dump.bank.items.items.get(slot.max(0) as usize).filter(|_| slot >= 0) {
-                        let msg = crate::auction::Auction::sell(self.target, it.inv_index, n, a, b, c);
-                        self.session.send(&msg);
-                        self.bank.state = 3;
-                    }
-                }
-                BankOut::CannotSell => {
-                    let text = self.words.as_ref().map_or_else(String::new, |w| w.get(1727, 0).to_string());
-                    self.add_chat(text, [1.0, 0.25, 0.25, 1.0]);
-                }
-                // the bank's page (petition 3297): the server's own "/bank
-                // next" or "/bank prev", sent as the chat line sends it typed
-                BankOut::Page(d) => {
-                    self.bank.page_quiet = Some(web_time::Instant::now() + PAGE_QUIET);
-                    self.chat_line(crate::bank::page_line(d))
-                }
-            }
+            self.bank_do(o);
         }
     }
 
@@ -418,3 +392,7 @@ mod page_quiet_tests {
         assert!(b.page_quiet.is_none());
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/bankplay.rs"]
+mod stone_ui;

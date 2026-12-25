@@ -378,8 +378,10 @@ pub fn draw(vui: &Vui, r: &mut dyn Raster, bag: &Bag, cells: &[Option<Cell>], us
     let title = wide(&format!("Bags  {used}/{room}"));
     vui.draw_string_ex(r, &title, ORIGIN[0], 16, gold, true);
     let b = SORT_BUTTON;
-    rect(r, [0.12, 0.1, 0.06, 0.9], [b[0], b[1]], [b[2], b[3]]);
-    outline(r, [0.62, 0.52, 0.28, 1.0], b, 1);
+    if !carved(r, vi::ui::Skin::Plate, b, 1.0) {
+        rect(r, [0.12, 0.1, 0.06, 0.9], [b[0], b[1]], [b[2], b[3]]);
+        outline(r, [0.62, 0.52, 0.28, 1.0], b, 1);
+    }
     let label = wide(&format!("Sort: {}", sort.name()));
     let w = r.string_width(&label);
     // the Controller interface's: □ before it, the button that turns it
@@ -405,8 +407,11 @@ pub fn draw(vui: &Vui, r: &mut dyn Raster, bag: &Bag, cells: &[Option<Cell>], us
 pub fn draw_grid(vui: &Vui, r: &mut dyn Raster, grid: &Grid, bag: &Bag, cells: &[Option<Cell>], pulse: f32, active: bool, base: i32, hits: &mut crate::pointer::Hits) {
     let (white, gold) = ([1.0; 4], [0.95, 0.82, 0.45, 1.0]);
     let g = grid.rect();
-    rect(r, [0.02, 0.02, 0.015, 0.72], [g[0] - 8, g[1] - 8], [g[2] + 8, g[3] + 8]);
-    outline(r, [0.62, 0.52, 0.28, 1.0], [g[0] - 8, g[1] - 8, g[2] + 8, g[3] + 8], 1);
+    let back = [g[0] - 8, g[1] - 8, g[2] + 8, g[3] + 8];
+    if !carved(r, vi::ui::Skin::Panel(101), back, 0.75) {
+        rect(r, [0.02, 0.02, 0.015, 0.72], [back[0], back[1]], [back[2], back[3]]);
+        outline(r, [0.62, 0.52, 0.28, 1.0], back, 1);
+    }
     let (cols, shown) = (grid.cols, grid.rows);
     let n = cells.len() as i32;
     for c in bag.top * cols..(bag.top * cols + shown * cols).min(n) {
@@ -613,3 +618,9 @@ mod tests {
         assert_eq!(drop_target(&[], 0, 0), None);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/bags.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

@@ -244,23 +244,22 @@ pub fn fit(mut c: Compare, room: i32) -> Compare {
     c
 }
 
-/// The comparison drawn at `at` (its top left, frame points), `WIDTH` wide:
+/// The comparison drawn at `at` (its top left, frame points):
 /// a dark panel with a gold rule, the replaced items' names, then a line a
-/// stat with the candidate's value, the worn value and the difference.
-pub fn draw(vui: &vi::ui::Vui, r: &mut dyn vi::ui::Raster, c: &Compare, inv: &ItemList, at: [i32; 2], alpha: f32) {
-    draw_w(vui, r, c, inv, at, WIDTH, alpha);
-}
-
-/// `draw`, the panel `width` wide (`columns`).
+/// stat with the candidate's value, the worn value and the difference; the
+/// panel `width` wide (`columns`).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_w(vui: &vi::ui::Vui, r: &mut dyn vi::ui::Raster, c: &Compare, inv: &ItemList, at: [i32; 2], width: i32, alpha: f32) {
     use vi::ui::wide;
     let [col_new, col_worn, col_diff] = columns(width);
     let h = height(c);
     let [x, y] = at;
-    r.fill_fan([0.04, 0.035, 0.025, 0.88 * alpha], [[x, y], [x + width, y], [x + width, y + h], [x, y + h]]);
     let gold = [0.78, 0.66, 0.35, alpha];
-    for (a, b) in [([x, y], [x + width, y + 1]), ([x, y + h - 1], [x + width, y + h]), ([x, y], [x + 1, y + h]), ([x + width - 1, y], [x + width, y + h])] {
+    let carved = crate::bags::carved(r, vi::ui::Skin::Panel(101), [x - 2, y - 2, x + width + 2, y + h + 2], 0.75 * alpha);
+    if !carved {
+        r.fill_fan([0.04, 0.035, 0.025, 0.88 * alpha], [[x, y], [x + width, y], [x + width, y + h], [x, y + h]]);
+    }
+    for (a, b) in [([x, y], [x + width, y + 1]), ([x, y + h - 1], [x + width, y + h]), ([x, y], [x + 1, y + h]), ([x + width - 1, y], [x + width, y + h])].into_iter().filter(|_| !carved) {
         r.fill_fan(gold, [a, [b[0], a[1]], b, [a[0], b[1]]]);
     }
     let white = [1.0, 1.0, 1.0, alpha];
@@ -495,3 +494,9 @@ mod tests {
         settings::testing::reset(false);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/compare.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

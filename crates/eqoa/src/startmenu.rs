@@ -86,6 +86,11 @@ pub mod keys {
     pub const LEFT: i32 = 136;
     pub const RIGHT: i32 = 137;
     pub const CROSS: i32 = 134;
+    /// The modern PC menu's own, past every code of the game's (skin): the
+    /// first entry and the last, and `PICK + n` the n-th entry opened at once.
+    pub const HOME: i32 = 1000;
+    pub const END: i32 = 1001;
+    pub const PICK: i32 = 1010;
 }
 
 /// A message up the window tree.
@@ -158,6 +163,28 @@ pub struct MainMenu {
     window: Window,
     scroll: TextScroll,
     flash: KeyFlash,
+    /// the last draw used the modern PC skin (skin)
+    pc_skin: bool,
+    /// the row under the pointer in the modern PC skin (skin)
+    hover: Option<i32>,
+    /// where the pointer is, kept from menu to menu, so the row lit is always
+    /// the one under it: after a sub-menu opens, a back, the wheel (skin)
+    pointer: Option<[f32; 2]>,
+    /// the pointer moved last, not the keys: a menu that comes up lights the
+    /// row under it, where the keys' keep their own selection
+    mouse: bool,
+    /// the row under the pointer to be found again with the next draw
+    aim: bool,
+    /// the row a click is on, until its ✕ arrives with the next frame of the
+    /// game's: the pointer moving on meanwhile (33 ms and more) no longer
+    /// takes the selection, and the click, to a neighbour
+    clicked: Option<i32>,
+    /// when a click opened this menu (`DOUBLE_CLICK_MS`)
+    opened: Option<i64>,
+    /// the names of the sub-menus down to this one, for the breadcrumbs
+    trail: Vec<String>,
+    /// the breadcrumbs drawn, each with how many menus back it is
+    crumbs: crate::pointer::Hits,
 }
 
 impl MainMenu {
@@ -179,11 +206,23 @@ impl MainMenu {
             window: Window::default(),
             scroll: TextScroll::default(),
             flash: KeyFlash::default(),
+            pc_skin: false,
+            hover: None,
+            pointer: None,
+            mouse: false,
+            aim: false,
+            clicked: None,
+            opened: None,
+            trail: Vec::new(),
+            crumbs: Default::default(),
         }
     }
 
     /// `OnMessage` 295: the focus arriving (`gain`) or leaving.
     fn focus(&mut self, vui: &Vui, r: &dyn Raster, gain: bool, now: i64) {
+        self.hover = None;
+        self.clicked = None;
+        self.aim = gain;
         if gain {
             self.x48 = true;
             self.blink = 1.0;
@@ -245,6 +284,7 @@ impl MainMenu {
                     s.visible = false;
                     s.unfocus();
                     s.x44 = false;
+                    (self.pointer, self.mouse) = (s.pointer, s.mouse);
                     self.scroll.offset = pos;
                     self.focus(vui, r, true, now);
                     self.x44 = true;
@@ -254,6 +294,7 @@ impl MainMenu {
                 Up::Action(..) => {
                     s.visible = false;
                     s.unfocus();
+                    (self.pointer, self.mouse) = (s.pointer, s.mouse);
                     self.focus(vui, r, true, now);
                     up
                 }
@@ -268,20 +309,78 @@ impl MainMenu {
             }
             return Up::None;
         }
+        let clicked = self.clicked.take();
+        if self.pc_skin {
+            let count = menus.list.get(self.menu).map_or(0, |m| m.entries.len()) as i32;
+            match key {
+                // left goes back a menu (never out of the first), right into
+                // the entry's own
+                136 => {
+                    if !self.sub2 {
+                        cues.push(9);
+                        return Up::None;
+                    }
+                    self.mouse = false;
+                    cues.push(8);
+                    return Up::Back;
+                }
+                137 => {
+                    if !menus.list[self.menu].entries.get(self.sel as usize).is_some_and(|e| e.msg == 0 && e.sub.is_some()) {
+                        cues.push(9);
+                        return Up::None;
+                    }
+                    self.mouse = false;
+                    cues.push(13);
+                    return self.select(vui, r, menus, now, loc);
+                }
+                keys::HOME => self.go(0, count, now, cues),
+                keys::END => self.go(count - 1, count, now, cues),
+                140 => self.go(self.sel - self.shown() + 1, count, now, cues),
+                142 => self.go(self.sel + self.shown() - 1, count, now, cues),
+                k if (keys::PICK..keys::PICK + 10).contains(&k) => {
+                    let row = k - keys::PICK;
+                    if row >= count {
+                        cues.push(9);
+                        return Up::None;
+                    }
+                    self.go(row, count, now, &mut Vec::new());
+                    cues.push(13);
+                    return self.select(vui, r, menus, now, loc);
+                }
+                _ => {}
+            }
+        }
         match key {
             27 | 132 => {
+                // Escape is the keyboard's; △ the pad's, a right click's or a
+                // breadcrumb's
+                if key == 27 {
+                    self.mouse = false;
+                }
                 cues.push(8);
                 Up::Back
             }
             13 | 134 => {
+                match clicked {
+                    Some(row) => {
+                        self.sel = row;
+                        self.opened = Some(now);
+                    }
+                    None => {
+                        self.mouse = false;
+                        self.opened = None;
+                    }
+                }
                 cues.push(13);
                 self.select(vui, r, menus, now, loc)
             }
             19 | 138 => {
+                self.mouse = false;
                 self.flash.press(138);
                 Up::None
             }
             20 | 139 => {
+                self.mouse = false;
                 self.flash.press(139);
                 Up::None
             }
@@ -299,7 +398,13 @@ impl MainMenu {
             return Up::Action(e.msg, e.id);
         }
         if let Some(m) = e.sub {
+            let mut trail = self.trail.clone();
+            trail.push(MainMenu::entry_text(vui, menus, &e).0);
+            let opened = self.opened.take().filter(|_| self.mouse);
+            let (pointer, mouse, pc_skin) = (self.pointer, self.mouse, self.pc_skin);
             let sub = self.sub.get_or_insert_with(|| Box::new(MainMenu::new(m, true)));
+            (sub.trail, sub.opened) = (trail, opened);
+            (sub.pointer, sub.mouse, sub.pc_skin) = (pointer, mouse, pc_skin);
             self.x44 = false;
             sub.scroll.offset = self.scroll.offset;
             sub.x44 = true;
@@ -320,6 +425,20 @@ impl MainMenu {
             return s.point(p, menus);
         }
         let count = menus.list[self.menu].entries.len() as i32;
+        if self.pc_skin {
+            // the second click of the double click that opened this menu
+            if self.opened.is_some_and(|t| (0..DOUBLE_CLICK_MS).contains(&(self.time - t))) {
+                return false;
+            }
+            let Some(row) = crate::skin::menus::start_row_at(p, count, self.top) else { return false };
+            (self.pointer, self.mouse) = (Some(p), true);
+            self.clicked = Some(row);
+            self.sel = row;
+            self.hover = Some(row);
+            self.blink_dir = 1;
+            self.blink = 1.0;
+            return true;
+        }
         let (x, y) = (p[0] as i32, p[1] as i32);
         // the bars: from (18, 56), 27 apart, seven shown
         let i = (y - 56).div_euclid(27);
@@ -339,7 +458,11 @@ impl MainMenu {
     pub fn refit(&mut self, menus: &Menus) {
         let count = menus.list.get(self.menu).map_or(0, |m| m.entries.len()) as i32;
         self.sel = self.sel.clamp(0, (count - 1).max(0));
-        self.top = self.top.clamp((self.sel - 6).max(0), self.sel.min((count - 7).max(0)));
+        let shown = self.shown();
+        self.top = self.top.clamp((self.sel - shown + 1).max(0), self.sel.min((count - shown).max(0)));
+        // the entries moved under a resting pointer
+        self.clicked = None;
+        self.aim = true;
         if let Some(s) = self.sub.as_mut() {
             s.refit(menus);
         }
@@ -347,6 +470,8 @@ impl MainMenu {
 
     /// `Scroll`: the selection moved by `d`, wrapping, seven bars shown.
     fn scroll_by(&mut self, d: i32, count: i32, now: i64, cues: &mut Vec<i32>) {
+        self.hover = None;
+        let shown = self.shown();
         let i = self.sel + d;
         cues.push(11);
         if i >= count {
@@ -354,10 +479,10 @@ impl MainMenu {
             self.top = 0;
         } else if i < 0 {
             self.sel = (count - 1).max(0);
-            self.top = (count - 7).max(0);
-        } else if self.top + 6 < i {
+            self.top = (count - shown).max(0);
+        } else if self.top + shown - 1 < i {
             self.sel += d;
-            self.top = self.sel - 6;
+            self.top = self.sel - shown + 1;
         } else if i < self.top {
             self.top = self.sel + d;
             self.sel += d;
@@ -373,7 +498,7 @@ impl MainMenu {
     }
 
     /// `OnDrawSelf` (only with the focus), then the sub-menu over it.
-    pub fn draw(&mut self, vui: &Vui, r: &mut dyn Raster, menus: &Menus, now: i64, st: &Stats, cues: &mut Vec<i32>) {
+    pub fn draw(&mut self, vui: &Vui, r: &mut dyn Layout, menus: &Menus, now: i64, st: &Stats, cues: &mut Vec<i32>) {
         if self.visible && self.x48 {
             self.draw_self(vui, r, menus, now, st, cues);
         }
@@ -382,9 +507,67 @@ impl MainMenu {
         }
     }
 
-    fn draw_self(&mut self, vui: &Vui, r: &mut dyn Raster, menus: &Menus, now: i64, st: &Stats, cues: &mut Vec<i32>) {
+    fn draw_self(&mut self, vui: &Vui, r: &mut dyn Layout, menus: &Menus, now: i64, st: &Stats, cues: &mut Vec<i32>) {
         let dt = (now - self.time) as f32 * 0.001;
         self.time = now;
+        self.pc_skin = crate::settings::pc_mode() && crate::skin::menus::ready(r);
+        if self.pc_skin {
+            let menu = &menus.list[self.menu];
+            let count = menu.entries.len() as i32;
+            // the wheel can have scrolled the list past the selection; the
+            // rows from `top` are drawn (`skin`)
+            self.top = self.top.clamp(0, (count - crate::skin::menus::SROWS).max(0));
+            // a menu just come up, or its list moved: the row under the
+            // pointer is the one lit, as a click there would take it
+            if std::mem::take(&mut self.aim) && self.mouse && self.clicked.is_none() {
+                self.aim_at(count);
+            }
+            let mut rows = Vec::new();
+            for row in self.top..count.min(self.top + crate::skin::menus::SROWS) {
+                if row < 0 {
+                    continue;
+                }
+                let e = &menu.entries[row as usize];
+                let (text, dim) = MainMenu::entry_text(vui, menus, e);
+                rows.push(crate::skin::menus::StartRow { text, dim, sub: e.msg == 0 && e.sub.is_some(), key: crate::play::SHORTCUTS.iter().position(|s| s.2 == e.msg).and_then(crate::play::window_key_name) });
+            }
+            let crumbs: Vec<String> = std::iter::once("Menu".to_string()).chain(self.trail.iter().cloned()).collect();
+            let class = crate::classlabel::long(&st.name).unwrap_or_else(|| vui.words.get(165 + st.class.clamp(0, 14), vui.language).to_string());
+            let role = format!("Level {} {}", st.level, class);
+            let location = self
+                .lines
+                .iter()
+                .filter_map(|l| {
+                    let n = l.iter().position(|&c| c == 0).unwrap_or(32);
+                    (n > 0).then(|| String::from_utf16_lossy(&l[..n]))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let view = crate::skin::menus::StartView {
+                crumbs: &crumbs,
+                rows: &rows,
+                count,
+                sel: if self.x34 { self.sel } else { -1 },
+                top: self.top,
+                hover: if self.x34 { self.hover } else { None },
+                stats: st,
+                name: st.name.trim(),
+                role: &role,
+                location: &location,
+            };
+            let back = crate::skin::menus::start_menu(r, &view);
+            self.crumbs.clear();
+            for (rr, n) in back {
+                self.crumbs.push(rr.map(|v| v.round() as i32), n);
+            }
+            if self.flash.pulse(138) {
+                self.scroll_by(-1, count, now, cues);
+            }
+            if self.flash.pulse(139) {
+                self.scroll_by(1, count, now, cues);
+            }
+            return;
+        }
         let menu = &menus.list[self.menu];
         let count = menu.entries.len() as i32;
         let lit = [10.0 / 255.0, 50.0 / 255.0, 70.0 / 255.0, 1.0];
@@ -751,6 +934,18 @@ impl StartMenu {
         if !self.visible {
             return;
         }
+        if crate::settings::pc_mode() && crate::skin::menus::ready(r) {
+            if self.main.visible {
+                crate::skin::menus::draw_backdrop(r);
+                r.anchor(Anchor::Middle);
+                self.main.draw(vui, r, menus, now, st, cues);
+                return;
+            }
+            if !crate::settings::inventory_bags() {
+                // the item menu draws the modern backdrop and inventory
+                return;
+            }
+        }
         r.anchor(Anchor::Frame);
         {
             let r = &mut Cut::new(r, BOTTOM_RAIL + RAIL_BAR);
@@ -818,7 +1013,7 @@ pub fn close_sides(vui: &Vui, r: &mut dyn Layout, middle: [i32; 2], band: bool) 
 /// a window whose other side is a frame of its own inside the picture
 /// (character select's view, the race page's) closes only the open edge.
 pub fn close_edges(vui: &Vui, r: &mut dyn Layout, middle: [i32; 2], band: bool, edges: [bool; 2]) {
-    if r.side() <= 0 {
+    if r.side() <= 0 || r.skinned() {
         return;
     }
     let (cap, side, corner, stud) = (vui.entry(36), vui.entry(42), vui.entry(39), vui.entry(43));
@@ -1399,6 +1594,221 @@ pub(crate) mod tests {
 
     impl Layout for Texts {}
 
+    /// A PC-skin raster: 21 px text (the dense font) and 8 px glyphs, drawing nothing.
+    struct Dense;
+
+    impl Raster for Dense {
+        fn blit(&mut self, _: u32, _: u32, _: [i32; 2], _: [i32; 2], _: [i32; 2], _: i32, _: f32) {}
+        fn stretch_blit(&mut self, _: u32, _: u32, _: [i32; 2], _: [i32; 2], _: [i32; 2], _: [i32; 2], _: i32, _: f32) {}
+        fn fill_fan(&mut self, _: [f32; 4], _: [[i32; 2]; 4]) {}
+        fn blit_full(&mut self, _: u32, _: u32, _: [i32; 2], _: i32, _: f32) {}
+        fn draw_string(&mut self, _: [i32; 2], _: [f32; 4], _: &[u16]) {}
+        fn draw_centered_string(&mut self, _: [i32; 2], _: [f32; 4], _: &[u16], _: u32) {}
+        fn string_width(&self, s: &[u16]) -> i32 {
+            s.len() as i32 * 8
+        }
+        fn point_size(&self) -> i32 {
+            21
+        }
+        fn viewport(&self) -> [i32; 4] {
+            [0, 0, 639, 447]
+        }
+        fn set_viewport(&mut self, _: [i32; 4]) {}
+    }
+
+    impl Layout for Dense {}
+
+    /// The PC menu skin: drawing it turns the modern layout on, hovering a
+    /// row selects and highlights it, a pointer click selects the row under
+    /// the pointer (the CROSS Play presses then opens its sub-menu), and a
+    /// point beside the list hits nothing.
+    #[test]
+    fn the_pc_menu_highlights_hovered_rows_and_clicks_them() {
+        crate::settings::testing::reset(false);
+        crate::settings::set_ui_mode(true).unwrap();
+        let vui = numbered_vui();
+        let loc = nowhere();
+        let mut menus = Menus::default();
+        let entries = (1..=4).map(|k| crate::client_image::MenuEntry { word: k, msg: 0x100 + k as u32, id: k, ..Default::default() }).collect();
+        let m = menus.push(Menu { x00: -1, x04: -1, entries });
+        let mut sm = StartMenu::new(m);
+        sm.visible = true;
+        let mut r = Dense;
+        sm.show_main(&vui, &r, true, 0, &loc);
+        sm.draw(&vui, &mut r, &menus, 16, &Stats::default(), &mut Vec::new());
+        assert!(sm.main.pc_skin);
+        let row = |i: i32| [100.0, crate::skin::menus::SROW_Y + crate::skin::menus::SROW_STEP * i as f32 + 12.0];
+        sm.hover(Some(row(2)), &menus);
+        assert_eq!(sm.main.sel, 2, "hovering the third row selects and highlights it");
+        assert!(sm.point(row(1), &menus));
+        assert_eq!(sm.main.sel, 1, "a click picks the row under the pointer");
+        assert!(!sm.point([245.0, row(1)[1]], &menus), "beside the list is nothing");
+        sm.hover(None, &menus);
+        sm.draw(&vui, &mut r, &menus, 32, &Stats::default(), &mut Vec::new());
+        crate::settings::testing::reset(false);
+    }
+
+    /// The modern PC Esc menu's list scrolls with the wheel instead of
+    /// moving the selection as the d-pad would: seventeen entries show twelve
+    /// at a time, the wheel scrolls the rows shown from 0 to 5 and back,
+    /// the selection stays, and an arrow key moves it and brings the view
+    /// back to it.
+    #[test]
+    fn the_pc_menu_wheel_scrolls_the_list_without_moving_the_selection() {
+        crate::settings::testing::reset(false);
+        crate::settings::set_ui_mode(true).unwrap();
+        let vui = numbered_vui();
+        let loc = nowhere();
+        let mut menus = Menus::default();
+        let entries = (1..=17).map(|k| crate::client_image::MenuEntry { word: k, msg: 0x100 + k as u32, id: k, ..Default::default() }).collect();
+        let m = menus.push(Menu { x00: -1, x04: -1, entries });
+        let mut sm = StartMenu::new(m);
+        sm.visible = true;
+        let mut r = Dense;
+        sm.show_main(&vui, &r, true, 0, &loc);
+        sm.draw(&vui, &mut r, &menus, 16, &Stats::default(), &mut Vec::new());
+        assert!(sm.main.pc_skin);
+        assert_eq!((sm.main.sel, sm.main.top), (0, 0));
+        assert!(sm.pc_wheel(-1.0, &menus), "the wheel down over the menu");
+        assert_eq!((sm.main.sel, sm.main.top), (0, 1), "the list scrolled; the selection stayed");
+        sm.draw(&vui, &mut r, &menus, 32, &Stats::default(), &mut Vec::new());
+        assert_eq!(sm.main.top, 1, "the draw keeps the scrolled view");
+        assert!(sm.pc_wheel(-50.0, &menus));
+        assert_eq!(sm.main.top, 5, "clamped to the last twelve rows");
+        assert!(sm.pc_wheel(50.0, &menus));
+        sm.draw(&vui, &mut r, &menus, 48, &Stats::default(), &mut Vec::new());
+        assert_eq!((sm.main.sel, sm.main.top), (0, 0), "back at the top");
+        // scrolling past the selection, then an arrow key: the view returns
+        assert!(sm.pc_wheel(-2.0, &menus));
+        assert_eq!(sm.main.top, 2);
+        sm.main.key(&vui, &r, &menus, crate::pointer::key::DOWN, true, 64, &loc, &mut Vec::new());
+        sm.draw(&vui, &mut r, &menus, 80, &Stats::default(), &mut Vec::new());
+        assert_eq!((sm.main.sel, sm.main.top), (1, 1), "the arrow key moved the selection and the view followed");
+        crate::settings::testing::reset(false);
+    }
+
+    /// A menu of six entries whose first opens a sub-menu of fourteen (Community
+    /// and its own), drawn in the PC skin, the pointer nowhere yet.
+    fn nested() -> (Vui, Menus, StartMenu) {
+        let vui = numbered_vui();
+        let mut menus = Menus::default();
+        let sub = menus.push(Menu { x00: -1, x04: 420, entries: (1..=14).map(|k| crate::client_image::MenuEntry { word: 100 + k, msg: 0x200 + k as u32, id: k, ..Default::default() }).collect() });
+        let mut entries: Vec<_> = (1..=6).map(|k| crate::client_image::MenuEntry { word: k, msg: 0x100 + k as u32, id: k, ..Default::default() }).collect();
+        entries[0] = crate::client_image::MenuEntry { word: 420, msg: 0, id: 0, sub: Some(sub), ..Default::default() };
+        let m = menus.push(Menu { x00: -1, x04: -1, entries });
+        let mut sm = StartMenu::new(m);
+        sm.visible = true;
+        sm.show_main(&vui, &Dense, true, 0, &nowhere());
+        sm.draw(&vui, &mut Dense, &menus, 16, &Stats::default(), &mut Vec::new());
+        (vui, menus, sm)
+    }
+
+    fn row_mid(i: i32) -> [f32; 2] {
+        [100.0, crate::skin::menus::SROW_Y + crate::skin::menus::SROW_STEP * i as f32 + 12.0]
+    }
+
+    /// A click opens the entry it was made on. Its ✕ is taken with the game's
+    /// next frame, 33 ms and more after the click, and the pointer that moved on
+    /// to a neighbour meanwhile took the selection, and the click, with it: Who
+    /// clicked, Guild opened.
+    #[test]
+    fn a_click_opens_its_own_row_though_the_pointer_moves_on() {
+        crate::settings::testing::reset(false);
+        crate::settings::set_ui_mode(true).unwrap();
+        let (vui, menus, mut sm) = nested();
+        for (click, then) in [(3, 4), (4, 3), (1, 5)] {
+            sm.show_main(&vui, &Dense, true, 0, &nowhere());
+            sm.visible = true;
+            assert!(sm.point(row_mid(click), &menus));
+            sm.hover(Some(row_mid(then)), &menus);
+            let up = sm.key(&vui, &Dense, &menus, keys::CROSS, true, 40, &nowhere(), &mut Vec::new());
+            assert_eq!(up, Up::Action(0x101 + click as u32, click + 1), "clicked row {click}, then over {then}");
+        }
+        crate::settings::testing::reset(false);
+    }
+
+    /// The row lit is the one under the pointer after every change of menu: a
+    /// sub-menu opened by a click lights the row under it, a right click back
+    /// the row there, the wheel the row that came under it. The keys keep their
+    /// own: Escape back lights the entry it came from.
+    #[test]
+    fn the_lit_row_is_the_one_under_the_pointer_in_every_menu() {
+        crate::settings::testing::reset(false);
+        crate::settings::set_ui_mode(true).unwrap();
+        let (vui, menus, mut sm) = nested();
+        let loc = nowhere();
+        let draw = |sm: &mut StartMenu, now: i64| sm.draw(&vui, &mut Dense, &menus, now, &Stats::default(), &mut Vec::new());
+        // Community clicked near its row, the pointer then resting lower
+        sm.hover(Some(row_mid(0)), &menus);
+        assert!(sm.point(row_mid(0), &menus));
+        sm.key(&vui, &Dense, &menus, keys::CROSS, true, 40, &loc, &mut Vec::new());
+        sm.hover(Some(row_mid(4)), &menus);
+        draw(&mut sm, 60);
+        let sub = sm.main.sub.as_ref().unwrap();
+        assert_eq!((sub.sel, sub.hover), (4, Some(4)));
+        assert_eq!(sub.trail, ["word 420"], "its breadcrumb");
+        // the wheel: the row that came under the pointer
+        assert!(sm.pc_wheel(-1.0, &menus));
+        draw(&mut sm, 90);
+        assert_eq!(sm.main.sub.as_ref().unwrap().sel, 5);
+        // a right click back: the first menu's row under it
+        sm.key(&vui, &Dense, &menus, crate::pointer::key::TRIANGLE, true, 120, &loc, &mut Vec::new());
+        draw(&mut sm, 140);
+        assert_eq!((sm.main.sel, sm.main.hover), (4, Some(4)));
+        // the keys: into Community and Escape back, the pointer still there
+        sm.key(&vui, &Dense, &menus, keys::PICK, true, 160, &loc, &mut Vec::new());
+        draw(&mut sm, 180);
+        assert_eq!((sm.main.sub.as_ref().unwrap().sel, sm.main.sub.as_ref().unwrap().hover), (0, None));
+        sm.key(&vui, &Dense, &menus, keys::ESCAPE, true, 200, &loc, &mut Vec::new());
+        draw(&mut sm, 220);
+        assert_eq!((sm.main.sel, sm.main.hover), (0, None), "Community, where it came from");
+        crate::settings::testing::reset(false);
+    }
+
+    /// The second click of a double click on an entry opens nothing in the
+    /// sub-menu it opened; a click after it does.
+    #[test]
+    fn a_double_click_opens_only_the_sub_menu() {
+        crate::settings::testing::reset(false);
+        crate::settings::set_ui_mode(true).unwrap();
+        let (vui, menus, mut sm) = nested();
+        let loc = nowhere();
+        assert!(sm.point(row_mid(0), &menus));
+        sm.key(&vui, &Dense, &menus, keys::CROSS, true, 1000, &loc, &mut Vec::new());
+        sm.draw(&vui, &mut Dense, &menus, 1100, &Stats::default(), &mut Vec::new());
+        assert!(!sm.point(row_mid(0), &menus), "the double click's second");
+        sm.draw(&vui, &mut Dense, &menus, 1400, &Stats::default(), &mut Vec::new());
+        assert!(sm.point(row_mid(0), &menus), "a click of its own");
+        crate::settings::testing::reset(false);
+    }
+
+    /// The PC menu's keys: right opens a sub-menu and nothing else, left goes
+    /// back and never out of the first menu, a number opens its entry, Home and
+    /// End the first and the last.
+    #[test]
+    fn the_pc_menu_takes_the_keyboard() {
+        crate::settings::testing::reset(false);
+        crate::settings::set_ui_mode(true).unwrap();
+        let (vui, menus, mut sm) = nested();
+        let loc = nowhere();
+        let key = |sm: &mut StartMenu, k: i32| sm.key(&vui, &Dense, &menus, k, true, 40, &loc, &mut Vec::new());
+        assert_eq!(key(&mut sm, keys::LEFT), Up::None, "left never closes the first menu");
+        assert!(sm.main.x48);
+        key(&mut sm, keys::RIGHT);
+        assert!(sm.main.sub.as_ref().is_some_and(|s| s.x48), "right into Community");
+        key(&mut sm, keys::END);
+        let sub = sm.main.sub.as_ref().unwrap();
+        assert_eq!((sub.sel, sub.top), (13, 2), "the last of fourteen, in view");
+        assert_eq!(key(&mut sm, keys::RIGHT), Up::None, "an entry with no menu of its own");
+        key(&mut sm, keys::HOME);
+        assert_eq!(sm.main.sub.as_ref().unwrap().sel, 0);
+        key(&mut sm, keys::LEFT);
+        assert!(sm.main.x48, "left back");
+        assert_eq!(key(&mut sm, keys::PICK + 9), Up::None, "no tenth entry");
+        assert_eq!(key(&mut sm, keys::PICK + 2), Up::Action(0x103, 3), "3 opens the third");
+        crate::settings::testing::reset(false);
+    }
+
     /// The bars' texts and colours of a TEST-menu-like menu of the eight
     /// TRIGGER entries (word 507, `Do2`'s message, ids 0 to 7) with `labels`
     /// (id, text, tail, dim): the seven bars drawn, top to bottom (centred on
@@ -1876,3 +2286,9 @@ mod recipe_book_tests {
         assert!(out.iter().any(|o| matches!(o, crate::craft::CraftOut::OpenRecipe(2))), "{out:?}");
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/startmenu.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

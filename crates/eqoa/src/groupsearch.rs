@@ -218,8 +218,8 @@ fn class_short(c: i32) -> i32 {
 
 /// The pickers' rows (0x013FB158, 0x013FB188): -1 ANY, -2 CLEAR, then the
 /// races and the classes in the order their names spell.
-const RACES: [i32; 12] = [-1, -2, 6, 2, 4, 1, 8, 3, 7, 0, 9, 5];
-const CLASSES: [i32; 17] = [-1, -2, 14, 5, 9, 7, 12, 10, 4, 11, 2, 1, 6, 3, 8, 0, 13];
+pub(crate) const RACES: [i32; 12] = [-1, -2, 6, 2, 4, 1, 8, 3, 7, 0, 9, 5];
+pub(crate) const CLASSES: [i32; 17] = [-1, -2, 14, 5, 9, 7, 12, 10, 4, 11, 2, 1, 6, 3, 8, 0, 13];
 
 /// The list's columns (0x013FAD80) and their headings' x (0x013FB100).
 const COLUMNS: [i32; 4] = [0, 195, 265, 335];
@@ -1048,7 +1048,7 @@ impl GroupSearch {
 /// under the player's place in the scene's grid (`CalcWorldGridOffset`), of
 /// the player's own world (`ZoneName(world, row - 1, col - 1)`, 641 off its
 /// bounds).
-fn location(vui: &Vui, v: &View, world: i32, pos: [f32; 3]) -> String {
+pub(crate) fn location(vui: &Vui, v: &View, world: i32, pos: [f32; 3]) -> String {
     let l = vui.words.get(18, vui.language);
     let g = v.loc;
     if g.cols == 1 && g.rows == 1 {
@@ -1571,3 +1571,7 @@ pub(crate) mod tests {
         assert_eq!(g.w.point(head), vec![142, 142, 142]);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/groupsearch.rs"]
+mod stone_ui;

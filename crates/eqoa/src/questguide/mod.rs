@@ -45,7 +45,7 @@
 //!   matched quest's chain before it), its home city once a line named one of
 //!   that city's quests, and the kills seen.
 
-mod data;
+pub(crate) mod data;
 #[cfg(test)]
 mod tests;
 

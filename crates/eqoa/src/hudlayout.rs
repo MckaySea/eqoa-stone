@@ -36,6 +36,8 @@ use std::cell::RefCell;
 /// The HUD's pieces that move, in the order they are drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Piece {
+    /// a channel's tab in a window of its own (`chat::CHANNEL_TABS`; the Stone UI's, a hook)
+    Chat4, Chat5, Chat6, Chat7, Chat8, Chat9, Chat10,
     /// the portrait's frame, the compass, the health, power and experience gauges
     Player,
     /// the group's bars, or a raid's list
@@ -97,7 +99,7 @@ pub enum Piece {
 }
 
 /// Each piece, in `Piece`'s order.
-pub const PIECES: [Piece; 27] = [
+const THEIR_PIECES: &[Piece] = &[
     Piece::Player, Piece::Group, Piece::Pet, Piece::Target, Piece::TargetOfTarget, Piece::Minimap, Piece::Quests,
     Piece::Meter, Piece::Faction, Piece::Effects, Piece::Chat, Piece::Chat1, Piece::Chat2, Piece::Chat3,
     Piece::Settings, Piece::Breath, Piece::QuickMenus, Piece::SpellBars, Piece::UtilityBars,
@@ -154,7 +156,7 @@ impl Piece {
             Piece::Chat1 => Some(1),
             Piece::Chat2 => Some(2),
             Piece::Chat3 => Some(3),
-            _ => None,
+            _ => self.stone_tab(),
         }
     }
 
@@ -198,12 +200,14 @@ impl Piece {
             Piece::MapTooltip => "maptip",
             Piece::HitRow => "combat-out",
             Piece::TakenRow => "combat-in",
+            p => p.stone_key(),
         }
     }
 
     /// Its name on its outline while the HUD moves.
     pub fn label(self) -> &'static str {
         match self {
+            p if p.stone_label().is_some() => p.stone_label().unwrap_or_default(),
             Piece::Player => "Character",
             Piece::Group => "Group",
             Piece::Pet => "Pet",
@@ -231,6 +235,7 @@ impl Piece {
             Piece::MapTooltip => "Map Tooltip",
             Piece::HitRow => "Your Hits",
             Piece::TakenRow => "Hits on You",
+            _ => "",
         }
     }
 
@@ -250,6 +255,8 @@ impl Piece {
                 crate::hudmenu::UtilityLayout::UpperLeft => (Edge::Start, Edge::Start),
                 crate::hudmenu::UtilityLayout::Below => (Edge::End, Edge::End),
             },
+            // a channel's window as the chat's own
+            _ => (Edge::End, Edge::End),
         }
     }
 }
@@ -343,8 +350,9 @@ impl Default for Layout {
     }
 }
 
+
 fn size_step(percent: u16) -> u16 {
-    (percent.clamp(50, 200) + 2) / 5 * 5
+    percent.clamp(SIZE_LEAST, SIZE_MOST)
 }
 
 impl Layout {
@@ -390,7 +398,7 @@ impl Layout {
             if it.clone().next() == Some("chat-size") {
                 it.next();
                 if let (Some(w), Some(h), None) = (it.next(), it.next(), it.next())
-                    && let (Ok(width @ 50..=125), Ok(rows @ 3..=12)) = (w.parse(), h.parse())
+                    && let (Ok(width @ 40..=200), Ok(rows @ 3..=30)) = (w.parse(), h.parse())
                 {
                     l.chat_size = Some((width, rows));
                 }
@@ -400,7 +408,7 @@ impl Layout {
                 it.next();
                 if let (Some(name), Some(value), None) = (it.next(), it.next(), it.next())
                     && let Some(piece) = PIECES.into_iter().find(|p| p.key() == name)
-                    && let Ok(percent @ 50..=200) = value.parse::<u16>()
+                    && let Ok(percent @ SIZE_LEAST..=SIZE_MOST) = value.parse::<u16>()
                 {
                     l.percent[piece.index()] = size_step(percent);
                 }
@@ -450,7 +458,7 @@ enum DragKind {
     Scale { rect: [f32; 4], direction: [f32; 2], percent: u16, place: Option<Place> },
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct ScaleGrip {
     piece: Piece,
     rect: [f32; 4],
@@ -466,6 +474,10 @@ struct ChatResize {
     /// A resize by the upper-left handle holds the opposite corner still,
     /// even when the PC preset originally aligned the box to the left edge.
     place: Option<Place>,
+    /// Which way the box grows: -1 to the left (up), 1 to the right (down).
+    way: [f32; 2],
+    /// By its handle in play: the box itself follows, not an outline.
+    live: bool,
 }
 
 impl ChatResize {
@@ -474,9 +486,11 @@ impl ChatResize {
     }
 
     fn update(&mut self, dx: f32, dy: f32) {
-        let width = self.initial[0] as f32 + dx / self.unit[0];
-        self.next = [(width / 5.0).round().clamp(10.0, 25.0) as u8 * 5,
-            (self.initial[1] as f32 + dy / self.unit[1]).round().clamp(3.0, 12.0) as u8];
+        let [least, most] = crate::settings::CHAT_WIDTH_MOST.map(f32::from);
+        let width = self.initial[0] as f32 - self.way[0] * dx / self.unit[0];
+        let width = if self.live { width.round() } else { (width / 5.0).round() * 5.0 };
+        self.next = [width.clamp(least, most) as u8,
+            (self.initial[1] as f32 - self.way[1] * dy / self.unit[1]).round().clamp(3.0, f32::from(crate::settings::CHAT_ROWS_MOST)) as u8];
     }
 }
 
@@ -490,6 +504,8 @@ pub enum Button {
 
 #[derive(Default)]
 struct State {
+    /// (hook)
+    stone: StoneState,
     /// the window's place the layout was read for (`multibox`)
     read_for: Option<(usize, bool)>,
     layout: Layout,
@@ -497,10 +513,10 @@ struct State {
     /// each piece's rectangle as drawn in the last HUD frame (frame pixels,
     /// moved), and where the game put it (unmoved); those of the frame being
     /// made
-    drawn: [Option<[f32; 4]>; N],
-    natural: [Option<[f32; 4]>; N],
-    making: [Option<[f32; 4]>; N],
-    making_natural: [Option<[f32; 4]>; N],
+    drawn: Each<Option<[f32; 4]>>,
+    natural: Each<Option<[f32; 4]>>,
+    making: Each<Option<[f32; 4]>>,
+    making_natural: Each<Option<[f32; 4]>>,
     drag: Option<Drag>,
     /// a press Move HUD took, not let go yet
     pressed: bool,
@@ -535,7 +551,7 @@ pub fn layout() -> Layout {
 }
 
 pub fn chat_pane_size(tab: usize) -> (u8, u8) {
-    with(|s| s.layout.pane_size(tab))
+    with(|s| s.stone.live_size.filter(|l| l.0 == tab).map_or_else(|| s.layout.pane_size(tab), |l| l.1.into()))
 }
 
 /// Whether Move HUD is on.
@@ -582,6 +598,8 @@ pub fn reset() {
         s.drag = None;
     });
     keep();
+    // the pop-up windows too
+    crate::floats::reset();
 }
 
 /// One piece where the game (or the client, for its own) puts it, kept so:
@@ -630,6 +648,7 @@ fn shift_in(s: &State, piece: Piece, b: Beyond) -> [f32; 2] {
         Some(at) => at.shift(piece, b),
         None if s.read_for.is_some_and(|(_, pc)| pc) => match pc_offset(piece, b, &s.layout) {
             Some(offset) => offset,
+            None if matches!(piece, Piece::Pet | Piece::Group) => column(s, piece, b),
             None if s.layout.percent[piece.index()] != 100 => [0.0; 2],
             None => return [0.0; 2],
         },
@@ -645,7 +664,7 @@ fn shift_in(s: &State, piece: Piece, b: Beyond) -> [f32; 2] {
         None => return [0.0; 2],
     };
     match s.natural[piece.index()] {
-        Some(n) if s.read_for.is_some_and(|(_, pc)| pc) && s.layout.get(piece).is_none() && matches!(piece, Piece::Chat1 | Piece::Chat2 | Piece::Chat3) => {
+        Some(n) if s.read_for.is_some_and(|(_, pc)| pc) && s.layout.get(piece).is_none() && piece.chat_tab().is_some_and(|t| t > 0) => {
             place_detached(s, piece, b, n, raw)
         }
         Some(n) => clamp(raw, n, b),
@@ -658,7 +677,7 @@ fn shift_in(s: &State, piece: Piece, b: Beyond) -> [f32; 2] {
 /// priority so two panes never keep stepping around each other across frames.
 fn place_detached(s: &State, piece: Piece, b: Beyond, n: [f32; 4], preferred: [f32; 2]) -> [f32; 2] {
     let mut obstacles = s.drawn;
-    for p in [Piece::Chat1, Piece::Chat2, Piece::Chat3] {
+    for p in PIECES.into_iter().filter(|p| p.chat_tab().is_some_and(|t| t > 0)) {
         if p == piece || (p.index() > piece.index() && s.layout.get(p).is_none()) {
             obstacles[p.index()] = None;
         }
@@ -693,6 +712,7 @@ fn place_detached(s: &State, piece: Piece, b: Beyond, n: [f32; 4], preferred: [f
     best
 }
 
+
 /// The PC action bars are centered, the target above them and chat in two
 /// columns at the sides. Lift main chat clear of the bars on narrower displays.
 fn pc_offset(piece: Piece, b: Beyond, layout: &Layout) -> Option<[f32; 2]> {
@@ -706,18 +726,22 @@ fn pc_offset(piece: Piece, b: Beyond, layout: &Layout) -> Option<[f32; 2]> {
     let side_room = (width - 340.0 * spell) * 0.5;
     // Reserve one extra row for a character's packed special abilities.
     let spell_height = (29.0 * (c.pc_action_rows.clamp(1, 4) as f32 + 1.0) + 8.0) * spell;
-    let main_y = if chat_width + 10.0 > side_room { -spell_height } else { -4.0 };
-    let left = -width + chat_width - 25.0 * chat + 8.0;
+    // the card's foot is this much over its window's (`chatlook`)
+    let foot = 28.0 * chat;
+    let main_y = foot - if chat_width + 10.0 > side_room { spell_height } else { 4.0 };
+    let left = -width + chat_width - 13.0 * chat + 8.0;
     // a chat row: Chat Text Size less 4 (17 at the game's)
-    let row = f32::from(c.chat_text_size.clamp(crate::settings::CHAT_TEXT_MIN, crate::settings::CHAT_TEXT_MAX)) - 4.0;
-    let pane_height = (c.chat_rows as f32 * row + 76.0) * chat;
+    let row = (f32::from(c.chat_text_size.clamp(crate::settings::CHAT_TEXT_MIN, crate::settings::CHAT_TEXT_MAX)) * crate::settings::PC_CHAT_TEXT).round() - 4.0;
+    let pane_height = (c.chat_rows as f32 * row + 34.0) * chat;
     let gear_lift = if 171.0 * factor(Piece::EquipmentBar) + 8.0 > side_room { (spell_height - 40.0 * k).max(0.0) } else { 0.0 };
-    let right_y = -122.0 * k - gear_lift;
+    let right_y = foot - 122.0 * k - gear_lift;
     Some(match piece {
-        // Beside the group, with room for two raid columns at the default size.
-        Piece::Pet => [212.0 * k, 0.0],
+        // Right of the modern PC unit frame, clear of its bars (`skin`).
+        Piece::Effects => [65.0 * factor(piece), 0.0],
         Piece::SpellBars => [-b.side - 320.0 * (1.0 - spell), -3.0],
-        Piece::Target => [320.0 + b.side - 107.0 * factor(piece), 18.0 - SCREEN_H - 2.0 * b.top + 100.0 * factor(piece)],
+        // the target box sits right of the modern PC unit frame's buff rows
+        // (`skin`), clear of them at 4:3 too
+        Piece::Target => [470.0 + b.side - 107.0 * factor(piece), 18.0 - SCREEN_H - 2.0 * b.top + 100.0 * factor(piece)],
         Piece::TargetOfTarget => {
             let [x, y] = crate::hud::TARGET_OF_TARGET_AT;
             let center = x + crate::hud::TARGET_OF_TARGET_WIDTH / 2.0;
@@ -729,17 +753,18 @@ fn pc_offset(piece: Piece, b: Beyond, layout: &Layout) -> Option<[f32; 2]> {
         Piece::Chat => [left, main_y],
         Piece::Chat1 => {
             let [pane_width, rows] = c.chat_pane_sizes[0].unwrap_or([c.chat_width, c.chat_rows]);
-            let height = (rows as f32 * row + 76.0) * factor(piece);
+            let height = (rows as f32 * row + 34.0) * factor(piece);
             // Main chat rises above four spell bars at 4:3. When that leaves
-            // too little space below the player frame, use the other column.
-            if SCREEN_H + 2.0 * b.top + main_y - pane_height - height < 90.0 * k {
+            // too little space below the player's column, use the other one.
+            if SCREEN_H + 2.0 * b.top + main_y - pane_height - height < 170.0 * k {
                 return Some([-8.0, right_y]);
             }
             let dx = (crate::chat::ChatSize::BASE_WIDTH as f32 * pane_width as f32 / 100.0 * factor(piece)).min(width) - chat_width;
             [left + dx, main_y - pane_height]
         }
         Piece::Chat2 => [-8.0, right_y],
-        Piece::Chat3 => [-8.0, right_y - (c.chat_pane_sizes[1].map_or(c.chat_rows, |s| s[1]) as f32 * row + 76.0) * factor(Piece::Chat2)],
+        p if p.chat_tab().is_some_and(|t| t > 3) => [-8.0, right_y],
+        Piece::Chat3 => [-8.0, right_y - (c.chat_pane_sizes[1].map_or(c.chat_rows, |s| s[1]) as f32 * row + 34.0) * factor(Piece::Chat2)],
         Piece::EquipmentBar => [-8.0, 94.0 * factor(piece) - gear_lift],
         Piece::UtilityBars if c.utility_layout == crate::hudmenu::UtilityLayout::Below => [-8.0, 94.0 * factor(piece) - gear_lift],
         _ => return None,
@@ -849,6 +874,10 @@ pub fn screen_rect(ui: &Ui, m: &Mark) -> [i32; 4] {
 fn covered(quads: &[render::ui::Quad]) -> Option<[f32; 4]> {
     let mut r = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
     for q in quads {
+        // a card's shadow is not the card
+        if q.color[..3] == [0.0, 0.0, crate::skin::paint::SHADE] {
+            continue;
+        }
         let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
         for p in &q.pos {
             b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
@@ -877,8 +906,8 @@ pub fn note(piece: Piece, r: [f32; 4], shift: [f32; 2]) {
 /// A HUD frame begun: nothing drawn of it yet.
 pub fn frame_begin() {
     with(|s| {
-        s.making = [None; N];
-        s.making_natural = [None; N];
+        s.making = [None; N].into();
+        s.making_natural = [None; N].into();
     });
 }
 
@@ -894,6 +923,8 @@ pub fn frame_end() {
                 s.natural[i] = s.making_natural[i].or(if dragged { s.natural[i] } else { None });
             }
         }
+        let up = |p: Piece| s.drawn[p.index()].is_some();
+        s.stone.pet_seen = up(Piece::Pet) || (s.stone.pet_seen && up(Piece::Group));
     });
 }
 
@@ -963,7 +994,7 @@ pub fn press(p: [f32; 2], b: Beyond) -> Press {
             let width = crate::chat::ChatSize::BASE_WIDTH as f32 * c.hud_scale as f32 / 10_000.0
                 * (f32::from(s.layout.percent[piece.index()]) / 100.0);
             let place = s.drawn[piece.index()].map(|rect| Place::of(piece, drawn_shift(s, piece, b), rect, b));
-            let resize = ChatResize { initial, next: initial, unit: [width, row], place };
+            let resize = ChatResize { initial, next: initial, unit: [width, row], place, way: [-1.0; 2], live: false };
             s.drag = Some(Drag { piece, from: p, shift: [0.0; 2], kind: DragKind::Chat(resize) });
             return Press::Piece(piece);
         }
@@ -1019,6 +1050,12 @@ pub fn drag_to(p: [f32; 2], b: Beyond) {
             DragKind::Chat(mut resize) => {
                 resize.update(d.from[0] - p[0], d.from[1] - p[1]);
                 s.drag = Some(Drag { kind: DragKind::Chat(resize), ..d });
+                if resize.live && let Some(tab) = d.piece.chat_tab() {
+                    s.stone.live_size = Some((tab, resize.next));
+                    // its box is drawn from its right and its bottom: one that
+                    // grows the other way moves over by as much
+                    s.layout.set(d.piece, resize.kept());
+                }
                 return;
             }
             DragKind::Scale { rect, direction, percent, place } => {
@@ -1073,11 +1110,12 @@ pub fn release() -> bool {
 
 fn finish_drag(drag: Option<Drag>) {
     let Some(d) = drag else { return };
+    with(|s| s.stone.live_size = None);
     if let DragKind::Chat(size) = d.kind {
         if size.initial != size.next {
             let controller = !crate::settings::pc_mode();
             with(|s| {
-                if let Some(place) = size.place { s.layout.set(d.piece, Some(place)); }
+                if let Some(place) = size.kept() { s.layout.set(d.piece, Some(place)); }
                 if controller { s.layout.chat_size = Some(size.next.into()); }
             });
             if controller || size.place.is_some() { keep(); }
@@ -1246,7 +1284,7 @@ pub fn load_profile(name: &str) -> String {
     with(|s| {
         s.layout = Layout::from_text(body);
         s.drag = None;
-        s.natural = [None; N];
+        s.natural = [None; N].into();
     });
     keep();
     if let Some(v) = body.lines().find_map(|l| l.strip_prefix("hudscale ")).and_then(|v| v.trim().parse::<u8>().ok()) {
@@ -1410,7 +1448,7 @@ pub fn draw_moving(r: &mut crate::ui::UiRaster) {
     let mut buttons = Vec::new();
     let pins = with(|s| s.layout.pinned);
     for (piece, mut at) in drawn_all() {
-        if held == Some(piece) && let Some(Drag { kind: DragKind::Chat(size), .. }) = drag {
+        if held == Some(piece) && let Some(Drag { kind: DragKind::Chat(size), .. }) = drag && !size.live {
             let [dx, dy] = size.delta();
             at[0] -= dx;
             at[1] -= dy;
@@ -1492,6 +1530,7 @@ pub fn draw_moving(r: &mut crate::ui::UiRaster) {
     ui.vertical = vertical;
     ui.shift = shift;
 }
+
 
 #[cfg(test)]
 pub(crate) fn testing_reset() {
@@ -1583,7 +1622,7 @@ mod tests {
         let before = Layout::from_text(old);
         assert_eq!(before.percent, [100; N]);
         let mut expected = before;
-        expected.percent[Piece::Target.index()] = 135;
+        expected.percent[Piece::Target.index()] = 136;
         let config = format!("{old}size target 136\nsize target 500\nsize typo 150\nsize chat -5\nsize minimap 55 extra\n");
         assert_eq!(Layout::from_text(&config), expected);
         assert_eq!(Layout::from_text(&expected.to_text()), expected);
@@ -1667,7 +1706,7 @@ mod tests {
         assert_eq!(chat_pane_size(0), (75, 7));
         reset();
         assert_eq!(chat_pane_size(0), (100, 5));
-        for bad in ["chat-size 49 5", "chat-size 100 13", "chat-size 100 4 extra"] {
+        for bad in ["chat-size 39 5", "chat-size 100 31", "chat-size 100 4 extra"] {
             assert_eq!(Layout::from_text(bad), Layout::default());
         }
     }
@@ -1728,7 +1767,7 @@ mod tests {
             (Piece::SpellBars, [175.5, 346.4, 464.5, 445.0]), (Piece::UtilityBars, [486.65, 358.85, 603.1, 383.5]),
             (Piece::EquipmentBar, [486.65, 389.45, 632.0, 414.1]), (Piece::Settings, [551.6, 418.25, 631.5, 440.35]),
         ];
-        let natural = [385.0, 323.05, 642.55, 448.85];
+        let natural = [376.0, 342.0, 633.2, 424.0];
         let bounds = |[x, y]: [f32; 2]| [natural[0] + x, natural[1] + y, natural[2] + x, natural[3] + y];
         let clear = |a: [f32; 4], b: [f32; 4]| a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1];
         let first = bounds(shift(Piece::Chat1, FOUR));
@@ -2127,3 +2166,9 @@ mod tests {
         assert_eq!(profile_names().len(), PROFILES_MOST);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/hudlayout.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

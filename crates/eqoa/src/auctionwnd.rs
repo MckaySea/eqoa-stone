@@ -42,7 +42,7 @@ const WEARS: [i32; 27] = [-2, -1, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
 /// The wear slot picker's CRAFTING row, this client's own (not the game's): no
 /// slot, the tradeskill gems. go-eqoa-server's search knows the value; it is
 /// listed only on a server that says so (`live::auction_crafting`).
-const WEAR_CRAFTING: i32 = 100;
+pub(crate) const WEAR_CRAFTING: i32 = 100;
 const ATTACKS: [i32; 11] = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 9, 10];
 
 /// `WEAR_CRAFTING`'s name, in capitals as the disc's slots are (WORDS.TXT has
@@ -230,7 +230,7 @@ impl Default for SearchWnd {
 }
 
 /// A lot as the item records it carries (for its icon and use).
-fn as_net_item(l: &AuctionItem) -> NetItem {
+pub(crate) fn as_net_item(l: &AuctionItem) -> NetItem {
     NetItem { quantity: l.quantity, cur_hp: l.cur_hp, charges: l.charges, equip_slot: -1, quick_slot: -1, inv_index: 0, item: l.item.clone() }
 }
 
@@ -2200,3 +2200,9 @@ mod tests {
         assert_eq!(g.w.race, RACES[5]);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/auctionwnd.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

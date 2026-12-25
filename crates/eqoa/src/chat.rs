@@ -45,6 +45,10 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use vi::ui::{Raster, Vui, Window};
 
+#[path = "chatlook.rs"]
+mod look;
+pub use look::{CHANNEL_TABS, channel_tab, tab_channel};
+
 /// The ring's size. The game's is 32 (`VIChatText::m_lines`, 5,136 bytes of
 /// the PS2's memory), holding the last 31 lines; the client's holds the last
 /// 1,000 (F3 2026-10-21: lines went off the top of the history too soon),
@@ -290,8 +294,10 @@ impl ChatText {
             .collect();
         let at = |s: &[u16], i: usize| s.get(i).copied().unwrap_or(0);
         let (mut w, mut space, mut pos, mut n) = (0, 0usize, 0usize, 0usize);
+        // (the game's 63 a line, in a box no wider than the game's)
+        let most = if self.width > ChatSize::BASE_WIDTH - 75 { 200 } else { 63 };
         while at(s, pos) != 0 {
-            while w < self.width && n < 63 && self.tail < LINES && at(s, pos) != 0 {
+            while w < self.width && n < most && self.tail < LINES && at(s, pos) != 0 {
                 if at(s, pos) == b' ' as u16 {
                     space = n;
                 }
@@ -419,6 +425,8 @@ struct ForCopy {
     /// when a box was last drawn (`clipboard::screen_time`)
     drawn: Option<f64>,
     text: Option<String>,
+    /// it is lines the player picked, not the newest
+    picked: bool,
     /// taken since the frame last looked: its sound
     copied: bool,
 }
@@ -531,7 +539,7 @@ pub fn is_shout(text: &str, color: [f32; 4], own: &str) -> bool {
     !name.is_empty() && !name.contains(':') && !name.eq_ignore_ascii_case(own)
 }
 
-/// The chat tabs besides Main (ticket 1951).
+/// The chat tabs besides Main the player routes the kinds to (ticket 1951).
 pub const TABS: usize = 3;
 /// A tab's name's most characters.
 pub const TAB_NAME_MOST: usize = 8;
@@ -810,37 +818,46 @@ pub fn speaker(text: &str, color: [f32; 4]) -> Option<(u16, u16)> {
 struct Tabs {
     parked: Vec<Option<ChatText>>,
     active: usize,
-    unread: [bool; TABS + 1],
+    unread: [bool; PANES + 1],
     /// someone's tell or whisper to the player came in while the tab was not
     /// shown (`tell_to_player`): its red dot, until the tab is shown
-    told: [bool; TABS + 1],
+    told: [bool; PANES + 1],
     hits: Vec<([i32; 4], usize)>,
     /// each kind's tab (0 Main) and the tabs' names, as the settings have them
     routes: [u8; KINDS],
     names: [[char; TAB_NAME_MOST]; TABS],
+    /// Channel Tabs: a tab to a channel, Main with them all but the fight's
+    channels: bool,
 }
 
 impl Default for Tabs {
     fn default() -> Self {
-        Tabs { parked: (0..=TABS).map(|_| None).collect(), active: 0, unread: [false; TABS + 1], told: [false; TABS + 1], hits: Vec::new(), routes: [0; KINDS], names: [['\0'; TAB_NAME_MOST]; TABS] }
+        Tabs { parked: (0..=PANES).map(|_| None).collect(), active: 0, unread: [false; PANES + 1], told: [false; PANES + 1], hits: Vec::new(), routes: [0; KINDS], names: [['\0'; TAB_NAME_MOST]; TABS], channels: false }
     }
 }
 
 impl Tabs {
     /// Whether tab `t` is there: Main always, another while a kind goes to it.
     fn exists(&self, t: usize) -> bool {
-        t == 0 || self.routes.iter().any(|&r| r as usize == t)
+        match t {
+            0 => true,
+            _ if self.channels => (TABS + 1..=PANES).contains(&t),
+            _ => self.routes.iter().any(|&r| r as usize == t),
+        }
     }
 
     /// The tabs there, in order, Main first.
     fn shown(&self) -> Vec<usize> {
-        (0..=TABS).filter(|&t| self.exists(t)).collect()
+        (0..=PANES).filter(|&t| self.exists(t)).collect()
     }
 
     /// Tab `t`'s name: Main; its own; else its first kind's.
     fn name(&self, t: usize) -> String {
         if t == 0 {
             return "Main".into();
+        }
+        if t > TABS {
+            return CHANNEL_TABS[t - TABS - 1].0.into();
         }
         let own = tab_name_text(&self.names[t - 1]);
         if !own.is_empty() {
@@ -890,6 +907,8 @@ fn draw_tell_dot(ui: &mut dyn crate::ui::Layout, x: i32, y: i32, d: i32) {
 pub struct ChatSize {
     width: i32,
     rows: i32,
+    /// the PC skin's: the rows run to the card's edge
+    tight: bool,
 }
 
 pub enum HistoryKey {
@@ -911,22 +930,25 @@ pub fn fade_quads(quads: &mut [render::ui::Quad], alpha: f32) {
 
 impl ChatSize {
     pub const BASE_WIDTH: i32 = 462;
-    pub const ORIGINAL: Self = Self { width: Self::BASE_WIDTH, rows: 5 };
+    pub const ORIGINAL: Self = Self { width: Self::BASE_WIDTH, rows: 5, tight: false };
 
     pub fn from_dimensions(opts: &crate::settings::ClientOptions, screen_width: f32, (width, rows): (u8, u8)) -> Self {
         let available = (screen_width * 100.0 / opts.hud_scale as f32).floor() as i32;
-        Self { width: (Self::BASE_WIDTH * width as i32 / 100).min(available), rows: rows as i32 }
+        Self { width: (Self::BASE_WIDTH * width as i32 / 100).min(available), rows: rows as i32, tight: false }
     }
 
     fn wrap_width(self) -> i32 {
-        self.width - 45
+        // (a ring is 30 narrower than this)
+        self.width - if self.tight { 20 } else { 45 }
     }
 
     fn init_window(self, w: &mut Window, vui: &Vui, ui: &dyn Raster, typing: bool, height: i32) {
         let rows = self.rows + i32::from(typing);
         let extra = (rows - 5) * (vui.font_height(ui) - 4);
         // Keep the original right edge and bottom text baseline as the box grows.
-        let center = [653 - (self.width + 1) / 2, 475 + extra.div_euclid(2) - height];
+        // (the skin's card whole inside it)
+        let right = if self.tight { 642 } else { 653 };
+        let center = [right - (self.width + 1) / 2, 475 + extra.div_euclid(2) - height];
         w.init(vui, ui, center, self.width, rows + 1, 1);
     }
 
@@ -1005,7 +1027,7 @@ pub struct WndChat {
     /// The chat tabs (the module's doc).
     tabs: Tabs,
     /// Detached tabs own their original history and their own interaction state.
-    panes: [Option<Box<WndChat>>; TABS],
+    panes: [Option<Box<WndChat>>; PANES],
     pane_title: Option<String>,
     control_hit: Option<[i32; 4]>,
     last_activity: Option<u32>,
@@ -1015,6 +1037,9 @@ pub struct WndChat {
     /// PC mode: the tab strip sits against the painted frame. Controller mode
     /// keeps its tabs where they were (`draw_tabs`).
     pub pc_tabs: bool,
+    /// The PC interface's skin (`chatlook`), and the card it last drew.
+    pub modern: bool,
+    card: Option<[f32; 4]>,
 }
 
 impl WndChat {
@@ -1027,6 +1052,9 @@ impl WndChat {
     /// Whether frame point `p` is on the box while it shows (before the right
     /// side's move), for a pointer.
     pub fn contains(&self, p: [f32; 2]) -> bool {
+        if let Some(c) = self.card.filter(|_| self.modern) {
+            return (self.window.is_open() || self.window.is_opening()) && p[0] >= c[0] && p[0] < c[2] && p[1] >= c[1] && p[1] < c[3];
+        }
         let (tl, br) = (self.window.top_left(), self.window.bottom_right());
         (self.window.is_open() || self.window.is_opening()) && p[0] >= tl[0] as f32 && p[0] < br[0] as f32 && p[1] >= tl[1] as f32 && p[1] < br[1] as f32
     }
@@ -1040,7 +1068,7 @@ impl WndChat {
     /// `Init`: the window is 462 wide and lines wrap at its width less 45.
     pub fn new() -> Self {
         let size = ChatSize::ORIGINAL;
-        WndChat { mode: 0, height: 0, target: 0, lines: 0, text: ChatText::new(size.wrap_width()), window: Window::default(), scroll: 0, top: 0, bottom: 0, history_held: false, held: 0, repeat: 0.0, cues: Vec::new(), shown: Vec::new(), sel: None, drag: None, bar: None, bar_grip: None, told: None, wheel: 0.0, following: false, arrived: 0, down_gap: f32::INFINITY, link_hits: Vec::new(), show_links: true, walk: None, name_hits: Vec::new(), click_names: false, pointer: None, always: false, size, opacity: 75, typing: false, row_height: 17, text_size: crate::settings::CHAT_TEXT_GAME, tabs: Tabs::default(), panes: std::array::from_fn(|_| None), pane_title: None, control_hit: None, last_activity: None, hovered: false, wake_on_message: false, wake_any_tab: false, pc_tabs: false }
+        WndChat { mode: 0, height: 0, target: 0, lines: 0, text: ChatText::new(size.wrap_width()), window: Window::default(), scroll: 0, top: 0, bottom: 0, history_held: false, held: 0, repeat: 0.0, cues: Vec::new(), shown: Vec::new(), sel: None, drag: None, bar: None, bar_grip: None, told: None, wheel: 0.0, following: false, arrived: 0, down_gap: f32::INFINITY, link_hits: Vec::new(), show_links: true, walk: None, name_hits: Vec::new(), click_names: false, pointer: None, always: false, size, opacity: 75, typing: false, row_height: 17, text_size: crate::settings::CHAT_TEXT_GAME, tabs: Tabs::default(), panes: std::array::from_fn(|_| None), pane_title: None, control_hit: None, last_activity: None, hovered: false, wake_on_message: false, wake_any_tab: false, pc_tabs: false, modern: false, card: None }
     }
 
     /// A pointer action or active interaction restores this pane without
@@ -1119,18 +1147,7 @@ impl WndChat {
     pub fn set_tabs(&mut self, routes: [u8; KINDS], names: [[char; TAB_NAME_MOST]; TABS]) {
         self.tabs.routes = routes.map(|r| if (r as usize) <= TABS { r } else { 0 });
         self.tabs.names = names;
-        for t in 1..=TABS {
-            // Keep an orphaned tab's history parked if its last route is removed.
-            // Its saved detach preference can take effect again when rerouted.
-            if !self.tabs.exists(t) { self.set_detached(t, false); }
-            let name = self.tabs.name(t);
-            if let Some(pane) = self.panes[t - 1].as_mut() {
-                pane.pane_title = Some(name);
-            }
-        }
-        if !self.tabs.exists(self.tabs.active) {
-            self.show_tab(0);
-        }
+        self.tabs_changed();
     }
 
     /// A line for the box (`add_text_linked`), into the tab its kind goes to;
@@ -1144,30 +1161,15 @@ impl WndChat {
     /// opens a tell to it.
     pub fn add_line_named(&mut self, text: &str, c: [f32; 4], now: u32, width: impl Fn(&[u16]) -> i32, links: &[net::itemlink::ChatLink], name: Option<(u16, u16)>) {
         let kind = kind_of(text, c);
-        let t = self.tabs.routes[kind.index()] as usize;
-        let wide: Vec<u16> = text.encode_utf16().collect();
-        if t > 0 && let Some(pane) = self.panes[t - 1].as_mut() {
-            if self.wake_on_message { pane.activity(now); }
-            let at_end = pane.scroll == 1 && pane.bottom == pane.text.end();
-            let seq = pane.text.seq;
-            pane.text.add_channel(&wide, c, now, width, links, name, kind);
-            if at_end && !pane.selecting() { pane.set_scroll(1); }
-            else if pane.scroll == 1 { pane.arrived += (pane.text.seq - seq) as usize; }
-        } else if t == self.tabs.active {
-            if self.wake_on_message { self.activity(now); }
-            let seq = self.text.seq;
-            self.text.add_channel(&wide, c, now, width, links, name, kind);
-            if self.scroll == 1 { self.arrived += (self.text.seq - seq) as usize; }
-        } else {
-            // a tab not shown is marked unread; only Any Tab wakes Main for
-            // it (Heirloom petition 2953)
-            if self.wake_on_message && self.wake_any_tab { self.activity(now); }
-            let ring = self.tabs.parked[t].get_or_insert_with(|| ChatText::new(self.size.wrap_width()));
-            ring.add_channel(&wide, c, now, width, links, name, kind);
-            self.tabs.unread[t] = true;
-            if kind == Kind::Tells && tell_to_player(text) {
-                self.tabs.told[t] = true;
-            }
+        let mut t = self.tabs.routes[kind.index()] as usize;
+        let mut twice = false;
+        if self.tabs.channels {
+            t = channel_tab(kind);
+            twice = self.panes[t - 1].is_none() && look::on_main(kind);
+        }
+        self.add_to_tab(t, text, c, now, &width, links, name, kind, twice && self.tabs.active == 0);
+        if twice {
+            self.add_to_tab(0, text, c, now, &width, links, name, kind, self.tabs.active == t);
         }
     }
 
@@ -1217,7 +1219,7 @@ impl WndChat {
     /// Shows tab `t` (one not there: nothing, false): its lines in the box, the
     /// selection and the walk let go, the history's view on its newest lines.
     pub fn show_tab(&mut self, t: usize) -> bool {
-        if t > TABS || !self.tabs.exists(t) || (t > 0 && self.panes[t - 1].is_some()) {
+        if t > PANES || !self.tabs.exists(t) || (t > 0 && self.panes[t - 1].is_some()) {
             return false;
         }
         self.tabs.unread[t] = false;
@@ -1243,7 +1245,7 @@ impl WndChat {
 
     /// Move, never copy, the tab's history between the main window and its pane.
     pub fn set_detached(&mut self, t: usize, detached: bool) -> bool {
-        if !(1..=TABS).contains(&t) { return false; }
+        if !(1..=PANES).contains(&t) { return false; }
         if detached {
             if !self.tabs.exists(t) || self.panes[t - 1].is_some() { return false; }
             if self.tabs.active == t { self.show_tab(0); }
@@ -1275,7 +1277,7 @@ impl WndChat {
     }
 
     fn history_pane(&self) -> Option<usize> {
-        (1..=TABS).find(|&t| self.pane(t).is_some_and(|p| p.history_held))
+        (1..=PANES).find(|&t| self.pane(t).is_some_and(|p| p.history_held))
     }
 
     pub fn history(&self) -> &Self {
@@ -1353,6 +1355,15 @@ impl WndChat {
     /// tell unread (`Tabs::told`) has a red dot in its top right corner
     /// besides (`draw_tell_dot`).
     fn draw_tabs(&mut self, vui: &Vui, ui: &mut dyn crate::ui::Layout) {
+        if self.modern {
+            if self.window.is_open() || self.window.is_opening() {
+                self.draw_header(ui);
+            } else {
+                self.tabs.hits.clear();
+                self.control_hit = None;
+            }
+            return;
+        }
         self.tabs.hits.clear();
         let shown: Vec<_> = self.tabs.shown().into_iter().filter(|&t| t == 0 || self.panes[t - 1].is_none()).collect();
         if shown.len() < 2 || !(self.fixed() || self.scroll == 1) || !(self.window.is_open() || self.window.is_opening()) {
@@ -1383,13 +1394,16 @@ impl WndChat {
                 [0.7, 0.7, 0.7, 1.0]
             };
             let tab_rect = [[x - 4, y - 1], [x + w + 4, y - 1], [x + w + 4, y + h - 3], [x - 4, y + h - 3]];
-            if self.opacity == 75 {
+            let shown_tab = t == self.tabs.active;
+            let skinned = ui.skin(vi::ui::Skin::Tab(shown_tab), tab_rect[0], [w + 8, h - 2], self.opacity as f32 / 100.0);
+            if skinned {
+            } else if self.opacity == 75 {
                 ui.fill_fan([0.0, 0.0, 0.0, 0.5], tab_rect);
             } else {
                 ui.fill_blended([0.0, 0.0, 0.0, self.opacity as f32 / 100.0], tab_rect);
             }
             vui.draw_string_ex(ui, &name, x, y, color, true);
-            if t == self.tabs.active {
+            if t == self.tabs.active && !skinned {
                 ui.fill_fan(color, [[x, y + h - 5], [x + w, y + h - 5], [x + w, y + h - 4], [x, y + h - 4]]);
             }
             if self.tabs.told[t] {
@@ -1405,6 +1419,8 @@ impl WndChat {
 
     /// PC pane control, in its own header above the window.
     pub fn draw_pane_control(&mut self, vui: &Vui, ui: &mut dyn crate::ui::Layout, pc: bool) {
+        // the skin's is in its header
+        if self.modern { return; }
         self.control_hit = None;
         if !pc || !(self.window.is_open() || self.window.is_opening()) { return; }
         let label = if let Some(title) = &self.pane_title {
@@ -1421,7 +1437,9 @@ impl WndChat {
         let x = tl[0] + 14;
         let tab_y = tl[1] + 13 - h;
         let y = if self.pane_title.is_some() { tab_y } else { tab_y - h + 2 };
-        ui.fill_fan([0.0, 0.0, 0.0, self.opacity as f32 / 100.0], [[x-4,y-1],[x+w+4,y-1],[x+w+4,y+h-3],[x-4,y+h-3]]);
+        if !ui.skin(vi::ui::Skin::Tab(false), [x - 4, y - 1], [w + 8, h - 2], self.opacity as f32 / 100.0) {
+            ui.fill_fan([0.0, 0.0, 0.0, self.opacity as f32 / 100.0], [[x-4,y-1],[x+w+4,y-1],[x+w+4,y+h-3],[x-4,y+h-3]]);
+        }
         let color = [1.0, 1.0, 0.6, 1.0];
         vui.draw_string_ex(ui, &text, x, y, color, true);
         if self.pane_title.is_some() && self.history_held {
@@ -1448,7 +1466,7 @@ impl WndChat {
 
     /// The inline editor occupies the last row inside the frame.
     pub fn input_rect(&self, vui: &Vui, ui: &dyn Raster) -> [i32; 4] {
-        let x = self.window.top_left()[0] + 20;
+        let x = self.window.top_left()[0] + if self.modern { look::INSET - 6 } else { 20 };
         let y = self.window.row_center(vui, ui, self.size.rows)[1] - self.row_height / 2;
         [x, y, x + self.size.width - 42, y + self.row_height]
     }
@@ -1611,7 +1629,12 @@ impl WndChat {
         }
         self.size.init_window(&mut self.window, vui, ui, self.typing, self.height);
         if self.window.is_open() || self.window.is_opening() || self.window.is_closing() {
-            self.window.draw_with_panel_opacity(vui, ui, self.opacity as f32 / 100.0);
+            if self.modern {
+                self.window.step_open();
+                self.draw_card(vui, ui);
+            } else {
+                self.window.draw_with_panel_opacity(vui, ui, self.opacity as f32 / 100.0);
+            }
         }
         self.shown.clear();
         self.link_hits.clear();
@@ -1645,7 +1668,9 @@ impl WndChat {
                 if tags {
                     self.window.text_box(vui, ui, &[channel.marker()], right, row, 17, 1, [1.0;4], 8 | 2);
                 }
-                if links.is_empty() {
+                if self.modern && !vision.contrast {
+                    self.draw_modern_row(vui, ui, &text, &links, name, color, [mid - step / 2, mid - step / 2 + step]);
+                } else if links.is_empty() {
                     self.window.text_box(vui, ui, &text, 25, row, self.window.size[0] - 45, 1, color, 0);
                 } else {
                     self.draw_linked_row(vui, ui, &text, &links, row, color, [mid - step / 2, mid - step / 2 + step]);
@@ -1669,9 +1694,13 @@ impl WndChat {
             let rows = self.size.rows as usize;
             let t = if n > rows { self.text.index(self.top) as f32 / (n - rows) as f32 } else { 0.0 };
             let tl = self.window.top_left();
-            let at = [tl[0] + 10, tl[1] + 10];
+            let at = match self.card.filter(|_| self.modern) {
+                Some(c) => [c[2] as i32 - 13, self.window.row_center(vui, ui, 0)[1] - self.row_height / 2],
+                None => [tl[0] + 10, tl[1] + 10],
+            };
+            let long = if self.modern { self.size.rows * self.row_height } else { self.window.bottom_right()[1] - tl[1] - 40 };
             // where it went is the box's own to grab (`bar_press`), not a window's
-            self.bar = self.window.draw_vscroll_bar(vui, ui, at, self.window.bottom_right()[1] - tl[1] - 40, t);
+            self.bar = self.window.draw_vscroll_bar(vui, ui, at, long, t);
         }
         let step = (dt * 200.0) as i32;
         if self.height < self.target {
@@ -1945,6 +1974,7 @@ impl WndChat {
             c.drawn = Some(crate::clipboard::screen_time());
             if let Some(text) = text {
                 c.text = text;
+                c.picked = now.1.is_some();
             }
             std::mem::take(&mut c.copied)
         });
@@ -1962,7 +1992,7 @@ impl WndChat {
     /// The highlight, over the game's own drawing (the client's), where the rows
     /// were laid: the text's column across.
     pub fn draw_selection(&self, ui: &mut dyn crate::ui::Layout) {
-        let x0 = self.window.top_left()[0] + 22;
+        let x0 = self.window.top_left()[0] + self.inset() - 3;
         let x1 = self.window.top_left()[0] + self.window.size[0] - 20;
         for (top, bottom) in self.selected() {
             ui.fill_blended(SELECTED, [[x0, top], [x1, top], [x1, bottom], [x0, bottom]]);
@@ -1986,7 +2016,7 @@ impl WndChat {
     /// starts 25 in; `y` is the row's top and bottom.
     fn note_name(&mut self, vui: &Vui, ui: &mut dyn Raster, text: &[u16], a: usize, n: usize, y: [i32; 2]) {
         let Some(run) = text.get(a..a + n) else { return };
-        let x0 = self.window.top_left()[0] + 25 + self.window.text_width(vui, ui, &text[..a]);
+        let x0 = self.window.top_left()[0] + self.inset() + self.window.text_width(vui, ui, &text[..a]);
         let w = self.window.text_width(vui, ui, run);
         self.name_hits.push(NameHit { rect: [x0, y[0], x0 + w, y[1]], name: String::from_utf16_lossy(run) });
     }
@@ -2396,12 +2426,12 @@ mod tests {
         c.add_line("Automated reply: Ann has flagged themselves AFK.", tell, 0, width, &[]);
         c.add_line("You hit a rat for 4 damage.", [1.0; 4], 0, width, &[]);
         assert!(c.tabs.unread[1] && c.tabs.unread[2], "both tabs green");
-        assert_eq!(c.tabs.told, [false; TABS + 1], "the player's own lines and a hit: no dot");
+        assert_eq!(c.tabs.told, [false; PANES + 1], "the player's own lines and a hit: no dot");
         assert!(dots(&mut c).is_empty());
 
         c.add_line("Bob tells you, 'invite me'", tell, 0, width, &[]);
         c.add_line("Cid whispers, 'over here'", tell, 0, width, &[]);
-        assert_eq!(c.tabs.told, [false, true, false, false], "Tells' tab alone");
+        assert_eq!(c.tabs.told[..4], [false, true, false, false], "Tells' tab alone");
         let dot = dots(&mut c);
         assert_eq!(dot.len(), 6, "one dot: an octagon's three quads over its rim's three");
         let tab = c.tabs.hits.iter().find(|(_, t)| *t == 1).unwrap().0;
@@ -2434,7 +2464,7 @@ mod tests {
         c.set_tabs(routes, [['\0'; TAB_NAME_MOST]; TABS]);
         assert!(c.show_tab(2));
         c.add_line("Dee tells you, 'hey'", tell, 0, width, &[]);
-        assert_eq!(c.tabs.told, [true, false, false, false]);
+        assert_eq!(c.tabs.told[..4], [true, false, false, false]);
         let dot = dots(&mut c);
         let main = c.tabs.hits.iter().find(|(_, t)| *t == 0).unwrap().0;
         assert_eq!(dot.len(), 6);
@@ -2490,7 +2520,7 @@ mod tests {
         assert_eq!(c.pane(1).unwrap().bottom, before);
         assert_eq!(c.pane(1).unwrap().text.count(), 12);
         assert_eq!(c.pane(2).unwrap().text.count(), 0);
-        c.pane_mut(1).unwrap().resize(ChatSize { width: 300, rows: 6 }, width);
+        c.pane_mut(1).unwrap().resize(ChatSize { width: 300, rows: 6, tight: false }, width);
         assert_eq!(c.pane(1).unwrap().size.width, 300);
         assert!(c.set_detached(1, false));
         assert!(c.show_tab(1));
@@ -2713,7 +2743,7 @@ mod tests {
         c.set_tabs(routes, [['\0'; TAB_NAME_MOST]; TABS]);
         let tell = "Ann tells you, 'meet me on the bridge with the Rusty Sword'";
         c.add_line(tell, [1.0; 4], 123, width, &[link(tell.find("Rusty").unwrap(), 11, 27)]);
-        c.resize(ChatSize { width: 231, rows: 8 }, width);
+        c.resize(ChatSize { width: 231, rows: 8, tight: false }, width);
         c.set_scroll(1);
         frame(&mut c, 0.1);
         assert_eq!(c.shown.len(), 8);
@@ -2799,7 +2829,7 @@ mod tests {
         let mut routes = [0; KINDS];
         routes[..3].copy_from_slice(&[1, 2, 3]);
         c.set_tabs(routes, ["Whispers", "Guildies", "Treasure"].map(tab_name));
-        c.resize(ChatSize { width: 231, rows: 3 }, width);
+        c.resize(ChatSize { width: 231, rows: 3, tight: false }, width);
         c.always = true;
         frame(&mut c, 0.1);
         let hits = c.tabs.hits.clone();
@@ -2819,7 +2849,7 @@ mod tests {
             let mut routes = [0; KINDS];
             routes[Kind::Tells.index()] = 1;
             c.set_tabs(routes, [['\0'; TAB_NAME_MOST]; TABS]);
-            c.resize(ChatSize { width: box_width, rows: 5 }, width);
+            c.resize(ChatSize { width: box_width, rows: 5, tight: false }, width);
             c.always = true;
             assert!(c.show_tab(1));
             c.draw(&v, &mut r, 0, 0.1);
@@ -3723,3 +3753,9 @@ mod tests {
         assert_eq!(c.shown.first().unwrap().seq, 17, "two lines back");
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/chat.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

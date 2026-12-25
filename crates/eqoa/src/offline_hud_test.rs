@@ -25,6 +25,8 @@ mod pc_window_test;
 mod resized_hud_test;
 #[path = "bag_view_test.rs"]
 mod bag_view_test;
+#[path = "modern_ui_test.rs"]
+mod modern_ui_test;
 
 struct Nowhere;
 impl net::session::Datagrams for Nowhere {
@@ -177,6 +179,280 @@ fn offline_touch_layout_editor_png() {
     }
 }
 
+/// The PC skin's unit frame, party rows, buff rows and hover card together,
+/// in the state the live screenshot showed misaligned (2026-12-15): the
+/// unit frame's bars carry their readings, the buff rows clear the unit
+/// frame and the target box, and the party rows keep their names and
+/// percentages off the health bars. The party's own buffs sit in a strip
+/// under each buffed member's card, and a second shot points at one icon to
+/// show its name and time in the HUD's tooltip.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_pc_skin_party_buffs_and_hover_png() {
+    let (mut lib, src, output) = offline_assets();
+    let script = crate::viewer::Script { ms: 1000, controls: Default::default() };
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    crate::settings::set_chat_detached(1, true).unwrap();
+    let mut p = fixture_play();
+    p.dump.player.name = "Brakka".into();
+    p.dump.player.exp = 18_755_712;
+    let m = |id: u32, name: &str, hp: u8| crate::group::Member { id, name: name.into(), active: true, hp_known: 1, hp, ..Default::default() };
+    p.group.in_group = true;
+    p.group.members = vec![m(0x100, "Brakka", 255), m(0x300, "Vaelstor", 255), m(0x301, "Sorinthe", 220), m(0x302, "Thornwick", 180)];
+    p.session.buffs_offer = true;
+    p.session.agree_buffs(true);
+    p.session.buffs = (1..=14u32)
+        .map(|i| {
+            let icon = FIXTURE_SPELLS[i as usize % FIXTURE_SPELLS.len()].2 as u32;
+            net::buffs::Line { whose: net::buffs::ON_PLAYER, removable: true, id: i, icon, left_ms: 60_000 * i, name: format!("Buff {i}"), stacks: 0 }
+        })
+        .collect();
+    p.session.buffs_at = p.session.now();
+    // the party's own effects (Extended's Group Effects): the PC party cards
+    // carry them in the buff strip under each member's bars
+    let fx = |i: usize, left_ms: u32, name: &str| net::session::MemberEffect { icon: FIXTURE_SPELLS[i].2 as u32, left_ms, name: name.into() };
+    p.session.group_effects = vec![
+        (0x300, vec![
+            fx(2, 240_000, "Chant of Battle"),
+            fx(3, 45_000, "Clashing Verses"),
+            fx(5, 7_200_000, "Root"),
+            fx(7, net::buffs::NO_END, "Fire Bolt"),
+        ]),
+        (0x301, vec![fx(4, 900_000, "Minor Healing"), fx(6, 120_000, "Excite")]),
+    ];
+    p.session.group_effects_at = p.session.now();
+    // a pet ahead of the camera to hover, so the hover card is in the shot
+    p.entities.slots[2] = Some(net::entity::Entity {
+        id: 0x201,
+        kind: net::entity::TYPE_CREATURE,
+        p18: 1,
+        p19: 255,
+        pos: [4960.0, 57.66, 17040.0],
+        actor_pos: [4960.0, 57.66, 17040.0],
+        creature: Some(net::entity::Creature { name: "Thornwick".into(), level: 11, p256: 3, ..Default::default() }),
+        ..Default::default()
+    });
+    p.pointer = Some((480.0, 332.0));
+    let path = output.join("offline-pc-party-buffs-hover.png");
+    crate::viewer::shot_with(&mut lib, &src, None, Some(script), (960, 540), path.to_str().unwrap(), Some(p)).expect("offline HUD capture");
+    let rect = |piece: crate::hudlayout::Piece| crate::hudlayout::drawn_all().into_iter().find(|(p, _)| *p == piece).unwrap_or_else(|| panic!("{piece:?} drawn")).1;
+    let clear = |a: [f32; 4], b: [f32; 4]| a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1];
+    let (player, effects, target) = (rect(crate::hudlayout::Piece::Player), rect(crate::hudlayout::Piece::Effects), rect(crate::hudlayout::Piece::Target));
+    assert!(clear(player, effects), "buff rows clear the unit frame: player {player:?}, effects {effects:?}");
+    assert!(clear(effects, target), "buff rows clear the target box: effects {effects:?}, target {target:?}");
+    eprintln!("PC skin pieces: player {player:?}, effects {effects:?}, target {target:?}");
+    // the second shot: the pointer on Vaelstor's first party buff icon, its
+    // name and time in the tooltip under the strip (960x540, PC HUD scale 85)
+    let mut p = fixture_play();
+    p.dump.player.name = "Brakka".into();
+    p.dump.player.exp = 18_755_712;
+    let m = |id: u32, name: &str, hp: u8| crate::group::Member { id, name: name.into(), active: true, hp_known: 1, hp, ..Default::default() };
+    p.group.in_group = true;
+    p.group.members = vec![m(0x100, "Brakka", 255), m(0x300, "Vaelstor", 255), m(0x301, "Sorinthe", 220)];
+    let fx = |i: usize, left_ms: u32, name: &str| net::session::MemberEffect { icon: FIXTURE_SPELLS[i].2 as u32, left_ms, name: name.into() };
+    p.session.group_effects = vec![(0x300, vec![fx(2, 240_000, "Chant of Battle"), fx(3, 45_000, "Clashing Verses")])];
+    p.session.group_effects_at = p.session.now();
+    p.pointer = Some((32.8, 130.6));
+    let path = output.join("offline-pc-party-buffs-tooltip.png");
+    crate::viewer::shot_with(&mut lib, &src, None, Some(script), (960, 540), path.to_str().unwrap(), Some(p)).expect("offline party buff tooltip capture");
+}
+
+/// The ESC menu and the inventory in the PC interface: the menu with the
+/// pointer over Inventory, the inventory with the pointer over an item and
+/// its inspect pane, and the item's action menu opened by one click. Manual:
+/// `cargo test --release -p eqoa offline_pc_menus_png -- --ignored --nocapture`.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_pc_menus_png() {
+    let (mut lib, src, output) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let size = (1280, 960);
+    let script = crate::viewer::Script { ms: 2800, controls: Default::default() };
+    let icon_file = &lib.files[lib.file_named("ITEMICON.ESF").unwrap()].1;
+    let mut icons: Vec<i64> = Vec::new();
+    for id in [1282767813i64, 1473918600, 854628027, 436131716, 209763529, 1872350256, 219574349, 1155094829] {
+        if icon_file.surfaces.iter().any(|s| s.dict_id == id as i32 && s.width == 128 && s.height == 64) {
+            icons.push(id);
+        }
+    }
+    assert!(icons.len() >= 6, "the disc's item icons");
+    let build = || {
+        let mut p = fixture_play();
+        p.dump.player.name = "Brakka".into();
+        p.session.conn = None;
+        // no dummy nameplate floating over the menu in the shot
+        p.entities.slots[1] = None;
+        p.target = u32::MAX;
+        p.dump.inventory.items.clear();
+        let mut add = |name: &str, icon: i64, wear: i64, dmg: i64, p4c: i64, desc: &str, qty: i64| {
+            let n = p.dump.inventory.items.len();
+            p.dump.inventory.items.push(net::dump::NetItem {
+                quantity: qty,
+                cur_hp: 100,
+                equip_slot: -1,
+                quick_slot: -1,
+                inv_index: n as u32 + 1,
+                item: net::dump::Item {
+                    id: 900 + n as i64,
+                    name: name.into(),
+                    desc: desc.into(),
+                    icon,
+                    icon2: 0,
+                    wear_slot: wear,
+                    damage: dmg,
+                    attack_type: if dmg > 0 { 1 } else { 0 },
+                    durability: 5000,
+                    max_hp: 100,
+                    level_req: 10,
+                    max_stack: qty.max(1),
+                    class_mask: -1,
+                    race_mask: -1,
+                    p4c,
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+        };
+        add("Hunting Bow", icons[0], 14, 18, 0, "A sturdy bow of oiled yew, light enough to draw from the saddle.", 1);
+        add("Runed Staff", icons[1], 12, 42, 0, "Its runes glow faintly when the dead are near.", 1);
+        add(
+            "Warden's Signet",
+            icons[2],
+            8,
+            0,
+            0,
+            "A heavy signet worn by the wardens of the northern marches. Its silver band warms when the dead draw near, and its weight has turned aside many a careless blow. Those who wear it speak of hearing old oaths on the wind, and of finding their way home through fog that hides every road.",
+            1,
+        );
+        add("Silver Band", icons[3], 8, 0, 0, "A simple band, cool to the touch.", 1);
+        add("Healing Draught", icons[4], -1, 0, 2, "Tastes of mint and old copper.", 3);
+        add("Spare Arrows", icons[5], 14, 3, 0, "A bundle of fletched arrows.", 50);
+        p
+    };
+    let menu_row = render::ui::window_from_frame(size, [130.0, 70.0 + 32.0 * 2.0 + 14.0]);
+    let inv_row = render::ui::window_from_frame(size, [130.0, 68.0 + 38.0 * 2.0 + 18.0]);
+
+    // 1. the ESC menu, the pointer over Inventory
+    let mut p = build();
+    p.pointer = Some((menu_row[0] as f64, menu_row[1] as f64));
+    unsafe { std::env::set_var("EQOA_START_KEYS", "odd") };
+    crate::viewer::shot_with(&mut lib, &src, None, Some(script), size, output.join("menu-start.png").to_str().unwrap(), Some(p)).expect("start menu capture");
+
+    // 2. the inventory on Equipment, the pointer over the third item
+    let mut p = build();
+    p.pointer = Some((inv_row[0] as f64, inv_row[1] as f64));
+    p.items.hover(Some([130.0, 68.0 + 38.0 * 2.0 + 18.0]));
+    unsafe { std::env::set_var("EQOA_START_KEYS", "odder") };
+    crate::viewer::shot_with(&mut lib, &src, None, Some(script), size, output.join("menu-inventory.png").to_str().unwrap(), Some(p)).expect("inventory capture");
+
+    // 3. the same item's action menu opened by one click, its second row highlighted
+    let mut p = build();
+    p.pointer = Some((inv_row[0] as f64, inv_row[1] as f64));
+    p.items.hover(Some([130.0, 68.0 + 38.0 * 2.0 + 18.0]));
+    unsafe { std::env::set_var("EQOA_START_KEYS", "oddered") };
+    crate::viewer::shot_with(&mut lib, &src, None, Some(script), size, output.join("menu-inventory-actions.png").to_str().unwrap(), Some(p)).expect("inventory actions capture");
+
+    // 4. a sub-menu (Community): its title in the top bar, the pointer over its second row
+    let mut p = build();
+    let sub_row = render::ui::window_from_frame(size, [130.0, 70.0 + 32.0 + 14.0]);
+    p.pointer = Some((sub_row[0] as f64, sub_row[1] as f64));
+    unsafe { std::env::set_var("EQOA_START_KEYS", "oe") };
+    crate::viewer::shot_with(&mut lib, &src, None, Some(script), size, output.join("menu-submenu.png").to_str().unwrap(), Some(p)).expect("submenu capture");
+    unsafe { std::env::remove_var("EQOA_START_KEYS") };
+}
+
+/// The modern PC ability page (the spell book) and an expanded party buff
+/// strip: the page hovered on a spell (its stats and description in the
+/// right pane), its action menu open beside the row, its slot chooser on
+/// Bar 2, and a party card whose "+N" strip expands into two rows. Manual:
+/// `cargo test --release -p eqoa offline_pc_ability_page_png -- --ignored --nocapture`.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_pc_ability_page_png() {
+    let (mut lib, src, output) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let size = (1280, 960);
+    let script = crate::viewer::Script { ms: 2800, controls: Default::default() };
+    let build = || {
+        let mut p = fixture_play();
+        p.dump.player.name = "Brakka".into();
+        p.session.conn = None;
+        p.entities.slots[1] = None;
+        p.target = u32::MAX;
+        for (i, a) in p.abilities.values_mut().enumerate() {
+            a.desc = match i % 4 {
+                0 => "A quick strike that draws on the caster's power to smite a single foe within range. Its force rises with the caster's level.".into(),
+                1 => "A steady chant that heartens the party, raising its attack and resolve for a time. Its beat echoes long after the last verse.".into(),
+                2 => "Mends light wounds and quiets the mind. The caster's focus shapes how much is restored.".into(),
+                _ => "Calls a brief spark of flame to burst at the target's feet.".into(),
+            };
+        }
+        let cap = crate::binds::pc_shortcuts().then(|| if p.session.expansion & 2 == 0 { 5 } else { i32::from(crate::settings::pc_action_rows()) * 10 });
+        p.book.set_pc_slot_capacity(cap);
+        p.book.visible = true;
+        p.book.tab_count = 6;
+        p.mode = 5;
+        p
+    };
+    let row = |i: f32| [130.0, 68.0 + 38.0 * i + 18.0];
+    // 1. the ability page hovered on the second spell
+    let mut p = build();
+    let at = row(1.0);
+    p.book.hover(Some(at));
+    let px = render::ui::window_from_frame(size, at);
+    p.pointer = Some((px[0] as f64, px[1] as f64));
+    crate::viewer::shot_with(&mut lib, &src, None, Some(script), size, output.join("book-hover.png").to_str().unwrap(), Some(p)).expect("ability page capture");
+    // 2. its action menu open beside the row, the second action hovered
+    let mut p = build();
+    p.book.sel = 1;
+    p.book.popup.visible = true;
+    let pos = crate::skin::menus::popup_pos(1, 5);
+    let menu_at = [pos[0] as f32 + 40.0, pos[1] as f32 + 6.0 + 26.0 + 10.0];
+    p.book.hover(Some(menu_at));
+    let px = render::ui::window_from_frame(size, menu_at);
+    p.pointer = Some((px[0] as f64, px[1] as f64));
+    crate::viewer::shot_with(&mut lib, &src, None, Some(script), size, output.join("book-actions.png").to_str().unwrap(), Some(p)).expect("ability page action menu capture");
+    // 3. choosing a slot on Bar 2
+    let mut p = build();
+    p.book.sel = 1;
+    p.book.mode = 2;
+    p.book.slot = 12;
+    let r = crate::skin::book::slot_row_rect(2);
+    let slot_at = [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
+    p.book.hover(Some(slot_at));
+    let px = render::ui::window_from_frame(size, slot_at);
+    p.pointer = Some((px[0] as f64, px[1] as f64));
+    crate::viewer::shot_with(&mut lib, &src, None, Some(script), size, output.join("book-slots.png").to_str().unwrap(), Some(p)).expect("ability page slot chooser capture");
+    // 4. a party card whose buff strip is expanded into a second row
+    let mut p = fixture_play();
+    p.dump.player.name = "Brakka".into();
+    p.dump.player.exp = 18_755_712;
+    let m = |id: u32, name: &str, hp: u8| crate::group::Member { id, name: name.into(), active: true, hp_known: 1, hp, ..Default::default() };
+    p.group.in_group = true;
+    p.group.members = vec![m(0x100, "Brakka", 255), m(0x300, "Vaelstor", 255), m(0x301, "Sorinthe", 220), m(0x302, "Thornwick", 180)];
+    p.session.buffs_offer = true;
+    p.session.agree_buffs(true);
+    p.session.buffs = (1..=14u32)
+        .map(|i| {
+            let icon = FIXTURE_SPELLS[i as usize % FIXTURE_SPELLS.len()].2 as u32;
+            net::buffs::Line { whose: net::buffs::ON_PLAYER, removable: true, id: i, icon, left_ms: 60_000 * i, name: format!("Buff {i}"), stacks: 0 }
+        })
+        .collect();
+    p.session.buffs_at = p.session.now();
+    let fx = |i: usize, left_ms: u32, name: &str| net::session::MemberEffect { icon: FIXTURE_SPELLS[i].2 as u32, left_ms, name: name.into() };
+    p.session.group_effects = vec![
+        (0x300, (0..14).map(|i| fx(i % FIXTURE_SPELLS.len(), 60_000 * (i as u32 + 1), FIXTURE_SPELLS[i % FIXTURE_SPELLS.len()].0)).collect()),
+        (0x301, vec![fx(4, 900_000, "Minor Healing"), fx(6, 120_000, "Excite")]),
+    ];
+    p.session.group_effects_at = p.session.now();
+    crate::skin::expand_party_buffs(0x300);
+    crate::viewer::shot_with(&mut lib, &src, None, Some(script), size, output.join("party-expanded.png").to_str().unwrap(), Some(p)).expect("expanded party buffs capture");
+    crate::settings::testing::reset(false);
+}
+
 /// The focus's power bar over a target box, and the Mercenary menu's overview
 /// and Stats page (Heirloom petitions 4661 and 4694).
 #[test]
@@ -280,6 +556,9 @@ fn offline_chat_move_resize_pin_reopen_and_hit_test() {
     crate::settings::testing::reset(false);
     hudlayout::testing_reset();
     crate::settings::set_ui_mode(true).unwrap();
+    // (the player's own tabs: Tells in the first)
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.chat_channels = false));
+    crate::settings::save_client().unwrap();
     crate::settings::set_chat_detached(1, true).unwrap();
     hudlayout::set_unlocked(true);
     let mut pointer = fixture_play();
@@ -432,6 +711,7 @@ fn offline_chat_move_resize_pin_reopen_and_hit_test() {
     eprintln!("independent chat moves, width/height grips, pin and profile reload verified; main {resized_main:?}, pane {resized_pane:?}; screen {:?}", beyond.screen());
 }
 
+
 /// The Quest Journal with one quest off the tracker (Heirloom petition 3064:
 /// an untracked quest must stay listed, only greyed): a PNG to look at.
 #[test]
@@ -450,4 +730,95 @@ fn offline_quest_journal_png() {
     let script = crate::viewer::Script { ms: 1000, controls: Default::default() };
     let path = output.join("offline-quest-journal.png");
     crate::viewer::shot_with(&mut lib, &src, None, Some(script), (960, 540), path.to_str().unwrap(), Some(p)).expect("journal capture");
+}
+
+/// The player's cast bar above the PC ability bars (the offline fixture):
+/// a running cast (its name, the gauge and the seconds left), the bar
+/// stopped early by a death (Interrupted) and a landed one (Done).
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_cast_bar_png() {
+    let (mut lib, src, output) = offline_assets();
+    let script = crate::viewer::Script { ms: 1000, controls: Default::default() };
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let states = [
+        ("Clashing Verses", "cast-bar-casting.png", 0.43f32, 1140i64, castbar::Phase::Casting),
+        ("Clashing Verses", "cast-bar-interrupted.png", 0.43f32, 0i64, castbar::Phase::Interrupted),
+        ("Minor Healing", "cast-bar-done.png", 1.0f32, 0i64, castbar::Phase::Landed),
+    ];
+    for (name, file, frac, left, phase) in states {
+        let mut p = fixture_play();
+        p.cast_bar.hold(name, frac, left, phase);
+        let path = output.join(file);
+        crate::viewer::shot_with(&mut lib, &src, None, Some(script), (960, 540), path.to_str().unwrap(), Some(p)).expect("offline cast bar capture");
+    }
+}
+
+/// The PC interface's windows in the modern skin (`skin::window`), each opened
+/// from the ESC menu by its keys and shot on a wide window: the menu and its
+/// Community, the lists behind it, the options, the quest journal, a question
+/// and an NPC's words. Manual, as `offline_pc_menus_png`; `EQOA_ONLY=<name>`
+/// takes one.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_pc_windows_png() {
+    let (mut lib, src, output) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let size = (1600, 856);
+    let only = std::env::var("EQOA_ONLY").ok();
+    let build = || {
+        let mut p = fixture_play();
+        p.dump.player.name = "Brakka".into();
+        p.session.conn = None;
+        p.entities.slots[1] = None;
+        p.target = u32::MAX;
+        for (i, (name, class, race, level, online)) in [("Vaelstor", 4, 1, 60, true), ("Sorinthe", 9, 2, 54, true), ("Thornwick", 0, 3, 41, false), ("Grimbolt", 7, 0, 35, true), ("Rookstone", 11, 4, 22, false)].into_iter().enumerate() {
+            p.buddies.map.insert(i as i32 + 1, crate::social::Buddy { id: i as i32 + 1, name: name.into(), class, race, level, online, world: "Knights of Qeynos".into() });
+            p.ignore.list.push(crate::social::IgnoreRow { name: format!("Spammer{}", i + 1), id: i as u32 + 1 });
+        }
+        for n in ["Chant of Battle", "Nimble Strike", "Spirit of Wolf"] {
+            let i = p.effects.count.max(0) as usize;
+            p.effects.name[i] = crate::ui::wide(n);
+            p.effects.count += 1;
+        }
+        p.fake_quests("Slay ten gnolls near Highpass for Captain Rilin.|Bring the runed tablet to Elder Spiritist Kinnoth.|Deliver Aloj's letter to Freeport.");
+        p
+    };
+    let shots: [(&str, &str); 18] = [
+        ("start", "o"),
+        ("community", "oe"),
+        ("who", "oee"),
+        ("group", "oedde"),
+        ("buddy-menu", "oeddde"),
+        ("buddy", "oedddee"),
+        ("buddy-popup", "oedddeee"),
+        ("ignore", "oeddddddddee"),
+        ("quests", "oddddde"),
+        ("ability", "oddde"),
+        ("quit", "oue"),
+        ("options", "ouue"),
+        ("options-page", "ouuee"),
+        ("mail", "oeddddddee"),
+        ("recipes", "odeede"),
+        ("factions", "odeddde"),
+        ("inventory", "odde"),
+        ("dialog", ""),
+    ];
+    for (name, keys) in shots {
+        if only.as_deref().is_some_and(|o| o != name) {
+            continue;
+        }
+        let mut p = build();
+        match name {
+            "dialog" => p.open_dialog(&crate::ui::wide("Welcome, adventurer. The gnolls have taken the pass again, and I have no one left to send. Will you help us?"), false),
+            _ => {}
+        }
+        unsafe { std::env::set_var("EQOA_START_KEYS", keys) };
+        let script = crate::viewer::Script { ms: 3200, controls: Default::default() };
+        crate::viewer::shot_with(&mut lib, &src, None, Some(script), size, output.join(format!("win-{name}.png")).to_str().unwrap(), Some(p)).expect("window capture");
+    }
+    unsafe { std::env::remove_var("EQOA_START_KEYS") };
+    crate::settings::testing::reset(false);
 }

@@ -22,6 +22,14 @@ pub fn draw(vui: &Vui, r: &mut dyn Raster, fx: &Effects) {
     let mut pos = [143, 15];
     let off = [3, 6];
     let count = fx.count;
+    if count > 0 && r.skin(vi::ui::Skin::Slot(0), pos, [0, 0], 0.0) {
+        for i in 0..count {
+            let at = [pos[0] + 36 * i, pos[1]];
+            r.skin(vi::ui::Skin::Slot(0), at, [35, 35], 1.0);
+            vui.blit_id(r, fx.icon[i as usize], [at[0] + 2, at[1] + 2], 0, 1.0, 0);
+        }
+        return;
+    }
     if count > 0 {
         let e = vui.entry(159);
         vui.blit_ex(r, e.x00, pos, 0, 1.0, 0);

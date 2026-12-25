@@ -1514,6 +1514,8 @@ impl std::fmt::Debug for DeviceName {
 /// The client's own settings: the Options window's Extended page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClientOptions {
+    /// the Stone UI's own (hook)
+    pub stone: StoneOptions,
     pub vision: crate::accessibility::Vision,
     /// The selected interface, independent of the last device that sent input.
     pub pc_mode: bool,
@@ -1522,9 +1524,9 @@ pub struct ClientOptions {
     /// The pointer for this window's PC layout, independent of HUD scaling.
     pub pc_cursor: crate::pc_cursor::Choice,
     /// Routed chat tabs 1–3 displayed in independent PC windows.
-    pub chat_detached: [bool; crate::chat::TABS],
+    pub chat_detached: [bool; crate::chat::PANES],
     /// Detached panes inherit the main chat size until individually resized.
-    pub chat_pane_sizes: [Option<[u8; 2]>; crate::chat::TABS],
+    pub chat_pane_sizes: [Option<[u8; 2]>; crate::chat::PANES],
     /// Level of Detail: the game's levels (`VILODSprite::Raster`) while set;
     /// off, every LOD body draws its near level out to its off distance
     pub lod: bool,
@@ -2623,12 +2625,13 @@ pub fn step_name_distance(v: u8, d: i32) -> Option<u8> {
 impl Default for ClientOptions {
     fn default() -> Self {
         ClientOptions {
+            stone: Default::default(),
             vision: Default::default(),
             pc_mode: false,
             pc_action_rows: 4,
             pc_cursor: Default::default(),
-            chat_detached: [false; crate::chat::TABS],
-            chat_pane_sizes: [None; crate::chat::TABS],
+            chat_detached: [false; crate::chat::PANES],
+            chat_pane_sizes: [None; crate::chat::PANES],
             lod: true,
             brightness: BRIGHTNESS_AS_DRAWN,
             fog: crate::fog::GAME,
@@ -2837,10 +2840,11 @@ impl ClientOptions {
     pub fn to_text(self) -> String {
         let mut s = format!("lod={}\nbrightness={}\ncamera_distance={}\n", if self.lod { "on" } else { "off" }, self.brightness, self.camera_distance);
         self.vision.save(&mut s);
+        self.stone.save(&mut s);
         if self.pc_mode { s.push_str("ui_mode=pc\n"); }
         self.pc_cursor.write(&mut s);
         if self.pc_action_rows != 4 { s.push_str(&format!("pc_action_rows={}\n", self.pc_action_rows)); }
-        let detached = self.chat_detached.iter().enumerate().fold(0u8, |mask, (i, &on)| mask | (u8::from(on) << i));
+        let detached = self.chat_detached.iter().enumerate().fold(0u16, |mask, (i, &on)| mask | (u16::from(on) << i));
         if detached != 0 { s.push_str(&format!("chat_detached={detached}\n")); }
         for (i, size) in self.chat_pane_sizes.iter().enumerate() {
             if let Some([width, rows]) = size {
@@ -3465,6 +3469,7 @@ impl ClientOptions {
         for line in s.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             match (k.trim(), v.trim()) {
+                (k, v) if c.stone.read(k, v) => {}
                 (key, value) if key.starts_with("vision.") => c.vision.load(&key[7..], value),
                 ("ui_mode", "pc") => c.pc_mode = true,
                 ("mouse_cursor", v) => c.pc_cursor.load_style(v),
@@ -3477,12 +3482,12 @@ impl ClientOptions {
                     if let Some(index) = k["chat_pane_".len()..].parse::<usize>().ok().and_then(|t| t.checked_sub(1))
                         && let Some(pane) = c.chat_pane_sizes.get_mut(index)
                         && let Some((width, rows)) = v.split_once(',')
-                        && let (Some(w), Some(r)) = (ranged(width, 50, 125), ranged(rows, 3, 12)) {
+                        && let (Some(w), Some(r)) = (ranged(width, CHAT_WIDTH_MOST[0], CHAT_WIDTH_MOST[1]), ranged(rows, 3, CHAT_ROWS_MOST)) {
                         *pane = Some([w, r]);
                     }
                 }
                 ("chat_detached", v) => {
-                    if let Some(mask) = ranged(v, 0, (1 << crate::chat::TABS) - 1) {
+                    if let Some(mask) = v.parse::<u16>().ok().filter(|m| *m < 1 << crate::chat::PANES) {
                         c.chat_detached = std::array::from_fn(|i| mask & (1 << i) != 0);
                     }
                 }
@@ -3667,8 +3672,8 @@ impl ClientOptions {
                         "controller_hud_scale" => (&mut c.controller_hud_scale, HUD_SCALE_MIN..=HUD_SCALE_MAX),
                         "controller_nameplate_scale" => (&mut c.controller_nameplate_scale, NAMEPLATE_MIN..=200),
                         "nameplate_scale" => (&mut c.nameplate_scale, NAMEPLATE_MIN..=200),
-                        "chat_width" => (&mut c.chat_width, 50..=125),
-                        "chat_rows" => (&mut c.chat_rows, 3..=12),
+                        "chat_width" => (&mut c.chat_width, CHAT_WIDTH_MOST[0]..=CHAT_WIDTH_MOST[1]),
+                        "chat_rows" => (&mut c.chat_rows, 3..=CHAT_ROWS_MOST),
                         "hotkey_label_scale" => (&mut c.hotkey_label_scale, HOTKEY_LABEL_MIN..=100),
                         "chat_text_size" => (&mut c.chat_text_size, CHAT_TEXT_MIN..=CHAT_TEXT_MAX),
                         _ => (&mut c.chat_opacity, 0..=100),
@@ -4027,7 +4032,7 @@ fn read_client() -> ClientOptions {
 /// Capture Controller into client.opt, window 1's rows and the other windows'
 /// own as the file has them now (another window may have saved its own since
 /// this one read them).
-fn save_client() -> Result<(), String> {
+pub(crate) fn save_client() -> Result<(), String> {
     write_client(kept_client())
 }
 
@@ -4039,7 +4044,7 @@ impl ClientOptions {
     pub(crate) fn display_ui(self) -> Self {
         if self.pc_mode { return self; }
         Self { hud_scale: self.controller_hud_scale, nameplate_scale: self.controller_nameplate_scale, chat_width: 100, chat_rows: 5,
-            chat_opacity: 75, chat_fade_seconds: 0, chat_wake_on_message: false, chat_wake_any_tab: false, inline_chat: false, chat_detached: [false; crate::chat::TABS], ..self }
+            chat_opacity: 75, chat_fade_seconds: 0, chat_wake_on_message: false, chat_wake_any_tab: false, inline_chat: false, chat_detached: [false; crate::chat::PANES], ..self }
     }
 
     pub(crate) fn with_interface(self, ui: Self) -> Self {
@@ -4051,7 +4056,7 @@ impl ClientOptions {
             hud_scale: ui.hud_scale, nameplate_scale: ui.nameplate_scale,
             chat_always: ui.chat_always, chat_width: ui.chat_width, chat_rows: ui.chat_rows, chat_opacity: ui.chat_opacity, chat_fade_seconds: ui.chat_fade_seconds, chat_wake_on_message: ui.chat_wake_on_message, chat_wake_any_tab: ui.chat_wake_any_tab,
             inline_chat: ui.inline_chat, chat_tabs: ui.chat_tabs, chat_tab_names: ui.chat_tab_names, chat_detached: ui.chat_detached,
-            chat_pane_sizes: ui.chat_pane_sizes,
+            chat_pane_sizes: ui.chat_pane_sizes, stone: self.stone.with_interface(ui.stone),
             health_numbers: ui.health_numbers, ..self
         }
     }
@@ -4111,7 +4116,7 @@ pub fn set_ui_mode(pc: bool) -> Result<(), String> {
 }
 
 pub fn set_chat_detached(tab: usize, detached: bool) -> Result<(), String> {
-    let Some(i) = tab.checked_sub(1).filter(|&i| i < crate::chat::TABS) else { return Err("Unknown chat tab".into()) };
+    let Some(i) = tab.checked_sub(1).filter(|&i| i < crate::chat::PANES) else { return Err("Unknown chat tab".into()) };
     if !pc_mode() { return Err("Detach chat in PC mode".into()); }
     let mut live = kept_client();
     let mut saved = read_client();
@@ -4135,9 +4140,10 @@ pub fn chat_pane_size(tab: usize) -> (u8, u8) {
     (w, r)
 }
 
+
 /// Resizing a chat window saves just the dimensions of that window.
 pub fn keep_chat_pane_size(tab: usize, width: u8, rows: u8) {
-    if tab > crate::chat::TABS { return; }
+    if tab > crate::chat::PANES { return; }
     let resize = |mut c: ClientOptions| {
         if tab == 0 { (c.chat_width, c.chat_rows) = (width, rows); }
         else { c.chat_pane_sizes[tab - 1] = Some([width, rows]); }
@@ -4346,7 +4352,7 @@ pub mod qol {
         if off(LOCKED) && matches!(item, crate::options::INVENTORY_STYLE | crate::options::BAG_SORT | crate::options::COMPARE_GEAR) {
             return true;
         }
-        of_item(item).is_some_and(off) || automation::item_off(item)
+        of_item(item).is_some_and(off) || automation::item_off(item) || super::StoneOptions::item_off(item)
     }
 
     /// `c` as the server leaves it: each addition it turns off read as off.
@@ -4398,12 +4404,14 @@ pub mod qol {
             c.bar_counts = false;
         }
         automation::mask(&mut c);
+        c.stone.mask();
         c
     }
 
     /// `v`, a change made to `masked` settings, with each row the server
     /// turns off put back as `kept` has it: the player's own choice stays.
     pub fn unmasked(mut v: ClientOptions, kept: ClientOptions) -> ClientOptions {
+        v.stone.unmask(&kept.stone);
         if off(MAP) {
             // the rows turned here are this server's kind's own; locked, none
             // turns and each stays as kept
@@ -4862,9 +4870,9 @@ pub fn chat_text_size() -> u8 {
 }
 
 /// Chat Text Size over the game's: what the chat's text is scaled by
-/// (`ui::TextScale`), 1 at the game's.
+/// (`ui::TextScale`), 1 at the game's on the Controller interface.
 pub fn chat_text_scale() -> f32 {
-    f32::from(chat_text_size()) / f32::from(CHAT_TEXT_GAME)
+    f32::from(chat_text_size()) / f32::from(CHAT_TEXT_GAME) * if pc_mode() { PC_CHAT_TEXT } else { 1.0 }
 }
 
 pub fn hotkey_label_scale() -> f32 {
@@ -6890,7 +6898,7 @@ mod tests {
         assert_eq!(client().camera_distance, 14);
         set_ui_mode(true).unwrap();
         CLIENT.with(|c| c.set(None));
-        assert_eq!((client().chat_rows, client().chat_width, client().chat_detached), (8, 85, [false, true, false]));
+        assert_eq!((client().chat_rows, client().chat_width, client().chat_detached[..3].to_vec()), (8, 85, vec![false, true, false]));
         assert_eq!((chat_pane_size(0), chat_pane_size(1), chat_pane_size(2)), ((85, 8), (85, 8), (55, 4)));
         assert!(pc_mode());
         testing::reset(true);
@@ -9081,3 +9089,9 @@ mod tests {
         assert!(!ClientOptions::from_text("first_person_body=off\n").first_person_body);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/settings.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

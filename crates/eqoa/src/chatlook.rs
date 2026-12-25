@@ -1,0 +1,323 @@
+//! The chat box in the PC interface's skin: one card with its tabs in a header,
+//! each row marked in its channel's colour, a speaker's name in it and what was
+//! said in a softer one. What the box holds and how it scrolls is `chat`'s own;
+//! a child of it, for `WndChat`'s fields.
+
+use super::*;
+use crate::skin::shape::Shape;
+
+/// A tab a channel's lines go to besides Main (`Channel Tabs`), in order: its
+/// name and the kinds of line it shows.
+pub const CHANNEL_TABS: [(&str, &[Kind]); 7] = [
+    ("Say", &[Kind::Say]),
+    ("Party", &[Kind::Group, Kind::Raid]),
+    ("Guild", &[Kind::Guild]),
+    ("Tells", &[Kind::Tells]),
+    ("Shout", &[Kind::Shouts]),
+    ("Combat", &[Kind::Combat]),
+    ("System", &[Kind::System, Kind::Loot, Kind::Rolls, Kind::Experience]),
+];
+
+/// The tab `kind`'s lines go to with Channel Tabs on.
+pub fn channel_tab(kind: Kind) -> usize {
+    TABS + 1 + CHANNEL_TABS.iter().position(|(_, kinds)| kinds.contains(&kind)).unwrap_or(CHANNEL_TABS.len() - 1)
+}
+
+/// Main has `kind`'s lines too: all but what hits and misses.
+pub fn on_main(kind: Kind) -> bool {
+    kind != Kind::Combat
+}
+
+/// The channel (`Channel::mode`) a line typed in tab `t` goes to; none for a tab
+/// that is not talk's.
+pub fn tab_channel(t: usize) -> Option<u8> {
+    match CHANNEL_TABS.get(t.checked_sub(TABS + 1)?)?.0 {
+        "Say" => Some(0),
+        "Party" => Some(2),
+        "Shout" => Some(3),
+        "Guild" => Some(4),
+        _ => None,
+    }
+}
+
+/// The header's height, and the tabs' words' size against the rows'.
+const HEAD: f32 = 17.0;
+const TAB_TEXT: f32 = 0.88;
+/// Where the rows' words begin, in from the window's left.
+pub(super) const INSET: i32 = 21;
+/// How far in from its window the card's edges are.
+const EDGE_IN: f32 = 10.0;
+const LINE: [f32; 4] = [1.0, 1.0, 1.0, 0.075];
+const REST: [f32; 4] = [0.62, 0.66, 0.74, 1.0];
+
+/// A channel's colour as a speaker's name has it, and as what was said does:
+/// the server's own, taken off its full strength.
+pub(super) fn tones(c: [f32; 4]) -> ([f32; 4], [f32; 4]) {
+    let to = |k: f32, white: f32| [c[0] * k + white * (1.0 - k), c[1] * k + white * (1.0 - k), c[2] * k + white * (1.0 - k), c[3]];
+    if crate::skin::stone::on() {
+        return (to(0.80, 0.86), to(0.46, 0.90));
+    }
+    (to(0.74, 0.92), to(0.30, 0.93))
+}
+
+/// How much of a row (UTF-16 units) is who is speaking, "Ann shouts:", the
+/// speaker's name at `name`: up to the colon or the quote after it.
+pub(super) fn lead(text: &[u16], name: (u16, u16)) -> usize {
+    let end = (name.0 as usize + name.1 as usize).min(text.len());
+    let rest = &text[end..];
+    let colon = rest.iter().position(|&c| c == b':' as u16).map(|i| i + 1);
+    let quote = rest.windows(2).position(|w| w == [b',' as u16, b' ' as u16]).map(|i| i + 1);
+    end + match (colon, quote) {
+        (Some(a), Some(b)) => a.min(b),
+        (a, b) => a.or(b).unwrap_or(0),
+    }
+}
+
+impl WndChat {
+    /// How far in from the window's left the rows' words begin.
+    pub(super) fn inset(&self) -> i32 {
+        if self.modern { INSET } else { 25 }
+    }
+
+    /// The card, its rows' and its header's, where the last frame drew it.
+    pub(super) fn draw_card(&mut self, vui: &Vui, ui: &mut dyn crate::ui::Layout) {
+        let step = self.row_height as f32;
+        let rows = (self.size.rows + i32::from(self.typing)).max(1);
+        let tl = self.window.top_left();
+        let x = tl[0] as f32 + EDGE_IN;
+        let w = self.window.size[0] as f32 - 2.0 * EDGE_IN;
+        let top = self.window.row_center(vui, ui, 0)[1] as f32 - step / 2.0 - 4.0 - HEAD;
+        let bottom = self.window.row_center(vui, ui, rows - 1)[1] as f32 + step / 2.0 + 5.0;
+        let at = [x, top, w, bottom - top];
+        let a = self.opacity as f32 / 100.0;
+        self.card = Some([x, top, x + w, bottom]);
+        if crate::skin::stone::on() {
+            // the slab under its tabs, which stand on its edge
+            let slab = [x - 2.0, top + HEAD - 2.0, w + 4.0, bottom - top - HEAD + 4.0];
+            ui.shape(Shape::Soft, [slab[0] - 7.0, slab[1] - 4.0, slab[2] + 14.0, slab[3] + 13.0], 12.0, [0.0, 0.0, crate::skin::paint::SHADE, 0.34 * a]);
+            ui.shape(Shape::Round, slab, 5.0, [0.030, 0.036, 0.054, a]);
+            return;
+        }
+        ui.shape(Shape::Soft, [x - 7.0, top - 4.0, w + 14.0, bottom - top + 13.0], 12.0, [0.0, 0.0, crate::skin::paint::SHADE, 0.34 * a]);
+        ui.shape(Shape::Round, at, 6.0, [0.030, 0.036, 0.054, a]);
+        ui.shape(Shape::Down, [x + 6.0, top + 0.6, w - 12.0, HEAD], 0.0, [0.45, 0.60, 1.0, 0.07]);
+        ui.shape(Shape::Ring, at, 6.0, [0.36, 0.41, 0.52, 0.62 * a.max(0.4)]);
+        ui.shape(Shape::Round, [x + 1.0, top + HEAD, w - 2.0, 0.8], 0.4, LINE);
+    }
+
+    /// The card's header: the tabs, and at its right the button that takes the
+    /// tab shown out into a window of its own, or puts a window's back.
+    pub(super) fn draw_header(&mut self, ui: &mut dyn crate::ui::Layout) {
+        self.tabs.hits.clear();
+        self.control_hit = None;
+        let Some([x0, y0, x1, _]) = self.card else { return };
+        let on = |p: Option<[f32; 2]>, r: [f32; 4]| p.is_some_and(|p| p[0] >= r[0] && p[0] < r[2] && p[1] >= r[1] && p[1] < r[3]);
+        // (the scale is on the rows' own, `ui::TextScale`)
+        let text_h = ui.point_size() as f32 * TAB_TEXT;
+        let ty = y0 + (HEAD - text_h) / 2.0 - 0.2;
+        let own = self.pane_title.clone();
+        let button = own.is_some() || self.tabs.active > 0;
+        let right = x1 - if button { 18.0 } else { 4.0 };
+        let shown: Vec<usize> = match own {
+            Some(_) => vec![0],
+            None => self.tabs.shown().into_iter().filter(|&t| t == 0 || self.panes[t - 1].is_none()).collect(),
+        };
+        let words: Vec<Vec<u16>> = shown.iter().map(|&t| crate::ui::wide(&own.clone().unwrap_or_else(|| self.tabs.name(t)))).collect();
+        let stone = crate::skin::stone::on();
+        let widths: Vec<f32> = words.iter().map(|s| (if stone { ui.bold_width(s) } else { ui.string_width(s) }).max(0) as f32 * TAB_TEXT).collect();
+        let all: f32 = widths.iter().sum();
+        // as roomy as the box is wide, and smaller words in a narrow one
+        let room = right - x0 - 5.0;
+        let n = shown.len().max(1) as f32;
+        let pad = ((room - all) / n / 2.0).clamp(2.5, 7.0);
+        let k = ((room - n * 2.0 * pad) / all.max(1.0)).clamp(0.45, 1.0);
+        let mut x = x0 + 5.0;
+        for ((t, s), w) in shown.into_iter().zip(words).zip(widths) {
+            let w = w * k;
+            let rect = [x, y0 + 1.5, x + w + 2.0 * pad, y0 + HEAD];
+            let active = own.is_some() || t == self.tabs.active;
+            let lit = !active && on(self.pointer, rect);
+            if stone {
+                // a block standing on the slab, the one shown the taller and lighter
+                let up = if active { 0.0 } else { 2.0 };
+                let tint = if active { 0.98 } else if lit { 0.80 } else { 0.62 };
+                let a = (self.opacity as f32 / 100.0 * 1.2).clamp(0.55, 1.0);
+                ui.shape(Shape::Block(crate::skin::stone::Slab::Light), [rect[0] + 0.4, rect[1] + up, rect[2] - rect[0] - 0.8, HEAD - 2.8 - up], 0.0, [tint, tint * 0.985, tint * 0.95, a]);
+            } else if active || lit {
+                ui.shape(Shape::Round, [rect[0], rect[1], rect[2] - rect[0], HEAD - 3.0], 4.0, [0.62, 0.72, 1.0, if active { 0.13 } else { 0.07 }]);
+            }
+            if active && !stone {
+                ui.shape(Shape::Round, [rect[0] + pad, y0 + HEAD - 1.2, w, 1.7], 0.8, crate::skin::paint::GOLD);
+            }
+            let color = if active || lit { [0.97, 0.97, 0.95, 1.0] } else if self.tabs.unread[t] { [0.80, 0.86, 0.98, 1.0] } else { REST };
+            if stone {
+                let color = if active { crate::skin::paint::GOLD } else if self.tabs.told[t] { [1.0, 0.62, 0.94, 1.0] } else if lit || self.tabs.unread[t] { crate::skin::paint::WHITE } else { [0.80, 0.76, 0.66, 1.0] };
+                ui.draw_bold([x + pad, ty + text_h * (1.0 - k) / 2.0 + if active { 0.2 } else { 1.0 }], color, &s, TAB_TEXT * k);
+            } else {
+                ui.draw_string_scaled([x + pad, ty + text_h * (1.0 - k) / 2.0], color, &s, TAB_TEXT * k);
+            }
+            // lines not seen: a dot, red for someone's tell
+            if !stone && !active && (self.tabs.unread[t] || self.tabs.told[t]) {
+                let d = if self.tabs.told[t] { 4.6 } else { 3.0 };
+                let c = if self.tabs.told[t] { TELL_DOT } else { crate::skin::paint::GOLD };
+                let at = [rect[2] - pad * 0.5 - d / 2.0, y0 + 2.4, d, d];
+                ui.shape(Shape::Round, [at[0] - 0.8, at[1] - 0.8, d + 1.6, d + 1.6], d, [0.0, 0.0, 0.0, 0.7]);
+                ui.shape(Shape::Round, at, d / 2.0, c);
+            }
+            if self.pane_title.is_none() {
+                self.tabs.hits.push((rect.map(|v| v.round() as i32), t));
+            }
+            x = rect[2] + 0.5;
+        }
+        if button {
+            let r = [x1 - 17.0, y0 + 1.5, x1 - 3.0, y0 + HEAD - 1.0];
+            let lit = on(self.pointer, r);
+            let c = if lit { crate::skin::paint::GOLD } else { REST };
+            if lit {
+                ui.shape(Shape::Round, [r[0], r[1], r[2] - r[0], r[3] - r[1]], 4.0, [0.62, 0.72, 1.0, 0.13]);
+            }
+            let (cx, cy) = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+            // two windows: the one in front solid where it would go
+            ui.shape(Shape::Ring, [cx - 4.4, cy - 1.8, 6.4, 6.0], 1.4, c);
+            let front = if self.pane_title.is_some() { [cx - 3.0, cy - 0.4, 3.6, 3.2] } else { [cx - 0.6, cy - 4.4, 5.2, 4.8] };
+            ui.shape(Shape::Round, front, 1.2, c);
+            self.control_hit = Some(r.map(|v| v.round() as i32));
+            if lit {
+                let s = crate::ui::wide(if self.pane_title.is_some() { "Back to the tabs" } else { "Own window" });
+                let w = ui.string_width(&s) as f32 * TAB_TEXT;
+                let at = [x1 - w - 12.0, y0 - 18.0, w + 12.0, 15.0];
+                ui.shape(Shape::Round, at, 4.0, [0.030, 0.036, 0.054, 0.96]);
+                ui.shape(Shape::Ring, at, 4.0, [0.36, 0.41, 0.52, 0.8]);
+                ui.draw_string_scaled([at[0] + 6.0, at[1] + (15.0 - text_h) / 2.0], [0.97, 0.97, 0.95, 1.0], &s, TAB_TEXT);
+            }
+        }
+    }
+
+    /// The middle of the tab named `name`, and of the header's button, as drawn.
+    #[cfg(test)]
+    pub fn testing_tab(&self, name: &str) -> Option<[f32; 2]> {
+        self.tabs.hits.iter().find(|h| self.tabs.name(h.1) == name).map(|h| [(h.0[0] + h.0[2]) as f32 / 2.0, (h.0[1] + h.0[3]) as f32 / 2.0])
+    }
+
+    #[cfg(test)]
+    pub fn testing_control(&self) -> Option<[f32; 2]> {
+        self.control_hit.map(|r| [(r[0] + r[2]) as f32 / 2.0, (r[1] + r[3]) as f32 / 2.0])
+    }
+
+    /// A row's words at row middle `mid`: the channel's mark at the card's edge,
+    /// who speaks in its colour, what is said in a softer one, the item links in
+    /// theirs, each link's place noted (`link_hits`).
+    pub(super) fn draw_modern_row(&mut self, vui: &Vui, ui: &mut dyn crate::ui::Layout, text: &[u16], links: &[RowLink], name: Option<(u16, u16)>, color: [f32; 4], [top, bottom]: [i32; 2]) {
+        let (head, body) = tones(color);
+        let x0 = self.window.top_left()[0];
+        let left = x0 as f32 + EDGE_IN;
+        ui.shape(Shape::Round, [left + 4.0, top as f32 + 0.6, 2.0, (bottom - top) as f32 - 1.2], 1.0, [head[0], head[1], head[2], 0.72]);
+        let said = name.map_or(0, |n| lead(text, n)).min(text.len());
+        // where the row's words change colour
+        let mut cuts = vec![0, said, text.len()];
+        for l in links {
+            cuts.push((l.start as usize).min(text.len()));
+            cuts.push((l.start as usize + l.len as usize).min(text.len()));
+        }
+        cuts.sort_unstable();
+        cuts.dedup();
+        let y = (top + bottom - ui.point_size()) / 2;
+        for p in cuts.windows(2) {
+            let (a, b) = (p[0], p[1]);
+            let run = &text[a..b];
+            let x = x0 + self.inset() + self.window.text_width(vui, ui, &text[..a]);
+            let link = links.iter().find(|l| a >= l.start as usize && a < l.start as usize + l.len as usize);
+            let c = if link.is_some() { crate::itemlink::COLOR } else if a < said { head } else { body };
+            // a soft shadow, not the game's: the card is dark already (the Stone
+            // theme's words have their own)
+            if !crate::skin::stone::on() {
+                ui.draw_string_scaled([x as f32 + 0.7, y as f32 + 0.8], [0.0, 0.0, 0.0, 0.7], run, 1.0);
+            }
+            ui.draw_string([x, y], c, run);
+            if let Some(l) = link {
+                let w = self.window.text_width(vui, ui, run);
+                self.link_hits.push(LinkHit { rect: [x, top, x + w, bottom], id: l.id, inst: l.inst });
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn w(s: &[u16]) -> i32 {
+        s.len() as i32 * 8
+    }
+
+    fn split() -> WndChat {
+        let mut c = WndChat::new();
+        c.set_channels(true);
+        c
+    }
+
+    /// Channel Tabs: a line is in its channel's tab and in Main, a hit in Combat
+    /// alone; a line Main showed lights no tab, but a tell's dot stays till read.
+    #[test]
+    fn each_channel_has_a_tab_and_main_has_all_but_the_fight() {
+        let mut c = split();
+        let names: Vec<String> = c.tab_names().into_iter().map(|t| t.1).collect();
+        assert_eq!(names, ["Main", "Say", "Party", "Guild", "Tells", "Shout", "Combat", "System"]);
+        let white = [1.0; 4];
+        c.add_line("Bob: hello", white, 0, w, &[]);
+        c.add_line("You hit a rat for 5 damage.", white, 0, w, &[]);
+        c.add_line("Ann tells you, 'hey'", white, 0, w, &[]);
+        assert_eq!(c.text.count(), 2, "the say and the tell");
+        let lit: Vec<String> = c.tab_names().into_iter().filter(|t| t.2).map(|t| t.1).collect();
+        assert_eq!(lit, ["Combat"], "what Main showed is read");
+        assert!(c.tabs.told[channel_tab(Kind::Tells)], "a tell's red dot is there all the same");
+        assert!(c.show_tab(channel_tab(Kind::Combat)));
+        assert_eq!(c.text.count(), 1);
+        assert!(c.show_tab(channel_tab(Kind::Say)));
+        assert_eq!(c.text.count(), 1);
+        // with a tab shown, Main's line is news to it, and the tab's own is not
+        c.add_line("Bob: again", white, 0, w, &[]);
+        assert_eq!(c.text.count(), 2);
+        assert!(!c.tab_names()[1].2);
+        assert!(c.show_tab(0));
+        assert_eq!(c.text.count(), 3, "Main kept it too");
+    }
+
+    /// A tab taken out into its own window has its lines alone, and gives them
+    /// back; the player's own tabs, with Channel Tabs off, are as they were.
+    #[test]
+    fn a_channel_taken_out_has_its_lines_to_itself() {
+        let mut c = split();
+        let guild = channel_tab(Kind::Guild);
+        assert!(c.set_detached(guild, true));
+        c.add_line("Ann tells the guild: hi", [0.25, 1.0, 0.8, 1.0], 0, w, &[]);
+        assert_eq!((c.text.count(), c.pane(guild).unwrap().text.count()), (0, 1));
+        assert!(c.set_detached(guild, false));
+        assert!(c.show_tab(guild));
+        assert_eq!(c.text.count(), 1);
+        c.set_channels(false);
+        assert_eq!((c.tab(), c.tab_names().len()), (0, 1), "back on Main, no other tab");
+    }
+
+    #[test]
+    fn a_tab_talks_to_its_channel() {
+        let to = |k: Kind| tab_channel(channel_tab(k));
+        assert_eq!((to(Kind::Say), to(Kind::Group), to(Kind::Raid), to(Kind::Shouts), to(Kind::Guild)), (Some(0), Some(2), Some(2), Some(3), Some(4)));
+        assert_eq!((to(Kind::Tells), to(Kind::Combat), tab_channel(0), tab_channel(1)), (None, None, None, None));
+    }
+
+    #[test]
+    fn who_speaks_is_told_from_what_is_said() {
+        let of = |s: &str, n: (u16, u16)| {
+            let t = crate::ui::wide(s);
+            String::from_utf16_lossy(&t[..lead(&t, n)])
+        };
+        assert_eq!(of("Ann shouts: its 5:30", (0, 3)), "Ann shouts:");
+        assert_eq!(of("Ann tells you, 'a: b'", (0, 3)), "Ann tells you,");
+        assert_eq!(of("[GM] Ann: hi", (5, 3)), "[GM] Ann:");
+        assert_eq!(of("Ann", (0, 3)), "Ann");
+        // the colours are never out of range, and the name's is the stronger
+        let (a, b) = tones([0.25, 1.0, 0.25, 1.0]);
+        assert!(a.iter().chain(&b).all(|v| (0.0..=1.0).contains(v)) && a[0] < b[0]);
+    }
+}

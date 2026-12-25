@@ -219,6 +219,14 @@ impl Obj {
     /// `VIGUIObject::Draw`: the texture (tiled as the tile mode says), else
     /// the tileset frame, else the background colour, else the image.
     fn draw_base(&mut self, vui: &Vui, r: &mut dyn Layout) {
+        // a pad's button in the PC skin: its key's cap, off the atlas's own glyph
+        if r.skinned() && let Some(k) = glyph_key(self.texture) {
+            let (x, y) = ((self.x + self.image_off[0]) as i32, (self.y + self.image_off[1]) as i32);
+            let id = if k == 132 { 65 } else { 66 };
+            if matches!(k, 132 | 134) {
+                return vui.blit_ex(r, id, [x, y], 3, 1.0, 0);
+            }
+        }
         let mut tex = self.texture;
         if self.selected && self.focus_texture != 0 {
             tex = self.focus_texture;
@@ -297,7 +305,15 @@ impl Obj {
             if x < 0 {
                 x = -x - vui.string_width(r, &wbuf);
             }
-            if self.shadow {
+            if self.shadow && r.skinned() {
+                // on a dark pill, not the game's shadow, over the painting
+                let (sw, fh) = (vui.string_width(r, &wbuf), vui.font_height(r));
+                if sw > 0 {
+                    // (the Stone theme's words are dark-edged: a plain shade does)
+                    let shade = if crate::skin::stone::on() { [0.0, 0.0, 0.0, 0.46] } else { [0.030, 0.036, 0.054, 0.66] };
+                    r.shape(crate::skin::shape::Shape::Round, [x as f32 - 7.0, y as f32, sw as f32 + 14.0, fh as f32 - 1.0], 5.0, shade);
+                }
+            } else if self.shadow {
                 let sh = [0.0, 0.0, 0.0, 0.5];
                 r.draw_string([x + 1, y + 1], sh, &wbuf);
                 r.draw_string([x + 2, y + 2], sh, &wbuf);

@@ -767,7 +767,9 @@ impl Map {
             r.ui.anchor = Anchor::Right;
             r.ui.vertical = Vertical::Top;
             r.ui.shift = moved;
-            if crate::settings::minimap_scroll() {
+            // the PC interface's slim border in the modern skin
+            r.hud = crate::settings::pc_mode() && crate::skin::menus::ready(&r);
+            if !r.hud && crate::settings::minimap_scroll() {
                 draw_scroll(vui, &mut r, FRAME);
             } else {
                 vui.blit_frame(&mut r, [FRAME[0], FRAME[1]], [FRAME[2] - FRAME[0], FRAME[3] - FRAME[1]], &vi::ui::frame_sets()[0], 3, 1.0, true);

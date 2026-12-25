@@ -134,7 +134,7 @@ impl MasterLooter {
         corpse.items.get(self.item)
     }
 
-    fn members(&self) -> &[(u32, String)] {
+    pub fn members(&self) -> &[(u32, String)] {
         self.list.as_ref().map_or(&[], |l| &l.members)
     }
 

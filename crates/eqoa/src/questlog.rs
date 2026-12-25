@@ -139,6 +139,7 @@ impl QuestLog {
             None => Vec::new(),
         }
     }
+
     /// `Open`, with `OnMessage` 295's window: 550 wide, 14 rows, titled
     /// "Quest Journal" (573).
     pub fn open(&mut self, vui: &Vui, r: &dyn Raster) {
@@ -408,3 +409,7 @@ mod tests {
         assert_eq!(l.sel, 1);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/questlog.rs"]
+mod stone_ui;

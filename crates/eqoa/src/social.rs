@@ -1365,3 +1365,7 @@ mod tests {
         assert!(thumb(&last) > thumb(&first), "the thumb down the bar: {:?} {:?}", thumb(&first), thumb(&last));
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/social.rs"]
+mod stone_ui;

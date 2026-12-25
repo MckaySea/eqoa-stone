@@ -1,0 +1,306 @@
+//! The Stone UI: what it adds to `hudlayout.rs`, kept out of the official file.
+
+use super::*;
+
+/// The least and most a piece's size can be, in percent.
+pub(super) const SIZE_LEAST: u16 = 40;
+
+pub(super) const SIZE_MOST: u16 = 300;
+
+/// Each piece: the official ones, and after the chat's own windows a channel's.
+pub const PIECES: [Piece; THEIR_PIECES.len() + CHANNELS.len()] = {
+    let mut out = [Piece::Player; THEIR_PIECES.len() + CHANNELS.len()];
+    let (mut i, mut j) = (0, 0);
+    while i < THEIR_PIECES.len() {
+        out[j] = THEIR_PIECES[i];
+        j += 1;
+        if matches!(THEIR_PIECES[i], Piece::Chat3) {
+            let mut k = 0;
+            while k < CHANNELS.len() {
+                out[j] = CHANNELS[k];
+                j += 1;
+                k += 1;
+            }
+        }
+        i += 1;
+    }
+    out
+};
+
+const CHANNELS: [Piece; 7] = [Piece::Chat4, Piece::Chat5, Piece::Chat6, Piece::Chat7, Piece::Chat8, Piece::Chat9, Piece::Chat10];
+
+impl Piece {
+    /// The chat tab a channel's window shows.
+    pub(super) fn stone_tab(self) -> Option<usize> {
+        CHANNELS.iter().position(|&p| p == self).map(|i| i + 4)
+    }
+
+    /// A channel's window's name in `hud.opt`.
+    pub(super) fn stone_key(self) -> &'static str {
+        self.stone_tab().map_or("", |t| ["chat4", "chat5", "chat6", "chat7", "chat8", "chat9", "chat10"][t - 4])
+    }
+
+    /// The outline's name where it is not the official one.
+    pub(super) fn stone_label(self) -> Option<&'static str> {
+        if self == Piece::Settings {
+            return Some("Icon Bar");
+        }
+        self.stone_tab().map(|t| ["Say Chat", "Party Chat", "Guild Chat", "Tells", "Shouts", "Combat Log", "System Chat"][t - 4])
+    }
+}
+
+/// Something for each piece: an array that starts empty however many there are (the
+/// standard library's own does up to 32).
+#[derive(Clone, Copy)]
+pub(super) struct Each<T>([T; N]);
+
+impl<T: Default + Copy> Default for Each<T> {
+    fn default() -> Self {
+        Each([T::default(); N])
+    }
+}
+
+impl<T> From<[T; N]> for Each<T> {
+    fn from(a: [T; N]) -> Self {
+        Each(a)
+    }
+}
+
+impl<T> std::ops::Deref for Each<T> {
+    type Target = [T; N];
+    fn deref(&self) -> &[T; N] {
+        &self.0
+    }
+}
+
+impl<T> std::ops::DerefMut for Each<T> {
+    fn deref_mut(&mut self) -> &mut [T; N] {
+        &mut self.0
+    }
+}
+
+/// What the layout keeps for the Stone UI (`State::stone`).
+#[derive(Default)]
+pub(super) struct StoneState {
+    /// The pet's bar has been up since the group's cards were: their place under
+    /// it is kept while it is away, so they do not move in the middle of a fight.
+    pub(super) pet_seen: bool,
+    /// The piece under the mouse in play, since when, and its handles as drawn
+    /// (`draw_handles`).
+    pub(super) under: Option<(Piece, i64)>,
+    pub(super) pointer: Option<[f32; 2]>,
+    pub(super) handles: Option<Handles>,
+    /// A chat window being resized by its handle: the size it has meanwhile.
+    pub(super) live_size: Option<(usize, [u8; 2])>,
+}
+
+/// The unit frame's own drawing (`skin::unit::player`): its left, its bottom
+/// and the compass's left; the pet's card's height; the gap between cards.
+pub(super) const UNIT: [f32; 3] = [62.0, 78.0, 12.0];
+
+pub(super) const PET_CARD: f32 = 26.0;
+
+pub(super) const CARD_GAP: f32 = 4.0;
+
+/// Where the group's and the pet's cards are drawn (`hud::GROUP_AT`).
+pub(super) const CARDS_AT: [f32; 2] = [20.0, 93.0];
+
+/// The PC interface's column at the upper left, for what the player has not
+/// placed: the pet's bar under the player's own frame, the group's cards under
+/// that, each going with the frame where it is put and however large it is.
+pub(super) fn column(s: &State, piece: Piece, b: Beyond) -> [f32; 2] {
+    let k = crate::settings::client().hud_scale as f32 * 0.01;
+    let factor = |p: Piece| k * f32::from(s.layout.percent[p.index()]) / 100.0;
+    let (me, own) = (factor(Piece::Player), factor(piece));
+    let at = shift_in(s, Piece::Player, b);
+    // the frame's own corner is the screen's, as the cards' is
+    let under = at[1] + UNIT[1] * me + CARD_GAP * k;
+    let [x, y] = if piece == Piece::Pet {
+        [at[0] + UNIT[0] * me, under]
+    } else {
+        let pet = if s.stone.pet_seen && s.layout.get(Piece::Pet).is_none() { PET_CARD * factor(Piece::Pet) + CARD_GAP * k } else { 0.0 };
+        [at[0] + UNIT[2] * me, under + pet]
+    };
+    [x - CARDS_AT[0] * own, y - CARDS_AT[1] * own]
+}
+
+/// How far under where the game has it the group's piece begins, in its own
+/// drawing's pixels: what a raid's list has less room by (`raidlist::Fit`).
+pub fn group_drop(b: Beyond) -> i32 {
+    let k = scale(Piece::Group, b).factor;
+    (shift(Piece::Group, b)[1] / k.max(0.1)).ceil().clamp(0.0, 200.0) as i32
+}
+
+/// A piece's handles in play, as drawn: the one that moves it, the one at its
+/// corner that sizes it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Handles {
+    pub(super) piece: Piece,
+    pub(super) mover: [f32; 4],
+    pub(super) corner: ScaleGrip,
+    pub(super) row: f32,
+}
+
+/// How long the mouse is on a piece before its handles come (ms), and how long
+/// they take to.
+pub(super) const REST: i64 = 260;
+
+pub(super) const COME: f32 = 120.0;
+
+/// How far off a piece its handles still are, once up.
+pub(super) const HOLD: f32 = 13.0;
+
+pub(super) fn within(r: [f32; 4], p: [f32; 2], by: f32) -> bool {
+    p[0] >= r[0] - by && p[0] <= r[2] + by && p[1] >= r[1] - by && p[1] <= r[3] + by
+}
+
+/// The mouse at frame point `p` in play at `now` ms (`None`: gone, or a window's):
+/// the piece it rests on has its handles.
+pub fn hover(p: Option<[f32; 2]>, now: i64) {
+    with(|s| {
+        s.stone.pointer = p;
+        let Some(p) = p.filter(|_| !s.unlocked && crate::settings::client().hud_handles) else {
+            s.stone.under = None;
+            return;
+        };
+        // the one it has, on its handles whatever is under them (the pet's lie
+        // on the player's frame) and out to them; else the smallest there
+        if let Some((k, _)) = s.stone.under
+            && s.stone.handles.is_some_and(|h| h.piece == k && (within(h.mover, p, 3.0) || within(h.corner.rect, p, 3.0)))
+        {
+            return;
+        }
+        if let Some((k, _)) = s.stone.under
+            && s.stone.handles.is_some_and(|h| h.piece == k)
+            && s.drawn[k.index()].is_some_and(|r| within(r, p, HOLD))
+            && piece_at_in(s, p).is_none_or(|o| o == k)
+        {
+            return;
+        }
+        let fixed = |k: Piece| k.clicks_through() || matches!(k, Piece::MapTooltip | Piece::RaidPrompts | Piece::TargetInfo) || s.layout.pinned[k.index()];
+        let at = piece_at_in(s, p).filter(|&k| !fixed(k));
+        if s.stone.under.map(|u| u.0) != at {
+            s.stone.under = at.map(|k| (k, now));
+        }
+    });
+}
+
+/// A press at frame point `p` on a handle: its piece taken by it.
+pub fn press_handle(p: [f32; 2], b: Beyond) -> bool {
+    with(|s| {
+        let Some(h) = s.stone.handles else { return false };
+        let i = h.piece.index();
+        let Some(rect) = s.drawn[i] else { return false };
+        let shift = drawn_shift(s, h.piece, b);
+        let kind = if within(h.corner.rect, p, 2.0) {
+            match h.piece.chat_tab() {
+                Some(tab) => {
+                    let (w, rows) = s.layout.pane_size(tab);
+                    let k = crate::settings::client().display_ui().hud_scale as f32 / 100.0 * f32::from(s.layout.percent[i]) / 100.0;
+                    let unit = [crate::chat::ChatSize::BASE_WIDTH as f32 * k / 100.0, h.row];
+                    let place = Some(Place::of(h.piece, shift, rect, b));
+                    DragKind::Chat(ChatResize { initial: [w, rows], next: [w, rows], unit, place, way: h.corner.direction, live: true })
+                }
+                None => DragKind::Scale { rect, direction: h.corner.direction, percent: s.layout.percent[i], place: s.layout.get(h.piece) },
+            }
+        } else if within(h.mover, p, 2.0) {
+            DragKind::Move
+        } else {
+            return false;
+        };
+        s.drag = Some(Drag { piece: h.piece, from: p, shift, kind });
+        s.pressed = true;
+        true
+    })
+}
+
+/// The handles of the piece the mouse rests on, over the HUD (`frame_end` first):
+/// a line round it, a grip over it that moves it, one at its corner that sizes it.
+pub fn draw_handles(r: &mut crate::ui::UiRaster, now: i64) {
+    use crate::skin::{paint, shape::Shape};
+    let Some((font, white, _)) = paint::fonts(r) else { return };
+    let b = Beyond { side: r.ui.side(), top: r.ui.top() };
+    let (drag, pointer, up) = with(|s| (s.drag, s.stone.pointer, s.stone.under));
+    let shown = drag.map(|d| (d.piece, 1.0)).or_else(|| up.map(|(k, t)| (k, ((now - t - REST) as f32 / COME).min(1.0)))).filter(|u| u.1 > 0.0);
+    let Some(((piece, a), at)) = shown.and_then(|u| drawn(u.0).map(|r| (u, r))) else {
+        with(|s| s.stone.handles = None);
+        return;
+    };
+    let (anchor, vertical, shift) = (r.ui.anchor, r.ui.vertical, r.ui.shift);
+    (r.ui.anchor, r.ui.vertical, r.ui.shift) = (render::ui::Anchor::Middle, render::ui::Vertical::Middle, [0.0; 2]);
+    let from = r.ui.quads.len();
+    let screen = b.screen();
+    let mut grip = grips(piece, at, b)[0];
+    // the chat's own corner is its box's top, over its tabs
+    if grip.direction[1] < 0.0 { grip.rect[1] += 4.0; grip.rect[3] += 4.0; }
+    let mid = ((at[0] + at[2]) / 2.0).clamp(screen[0] + 16.0, screen[2] - 16.0);
+    let top = if at[1] - 11.0 >= screen[1] { at[1] - 10.0 } else { (at[3] + 2.0).min(screen[3] - 9.0) };
+    let mover = [mid - 15.0, top, mid + 15.0, top + 8.0];
+    let gold = |k: f32| [paint::GOLD[0], paint::GOLD[1], paint::GOLD[2], k * a];
+    let held = |r: [f32; 4]| pointer.is_some_and(|p| within(r, p, 2.0));
+    let (moving, sizing) = match drag {
+        Some(d) => (matches!(d.kind, DragKind::Move), !matches!(d.kind, DragKind::Move)),
+        None => (held(mover) && !held(grip.rect), held(grip.rect)),
+    };
+    let size = |r: [f32; 4]| [r[0], r[1], r[2] - r[0], r[3] - r[1]];
+    paint::shape(r, white, Shape::Ring, [at[0] - 1.5, at[1] - 1.5, at[2] - at[0] + 3.0, at[3] - at[1] + 3.0], 5.0, gold(if drag.is_some() { 0.85 } else { 0.38 }));
+    // the mover: a pill with its dots
+    paint::shape(r, white, Shape::Round, size(mover), 4.0, [0.04, 0.048, 0.07, 0.94 * a]);
+    paint::shape(r, white, Shape::Ring, size(mover), 4.0, gold(if moving { 1.0 } else { 0.55 }));
+    for k in 0..5 {
+        paint::shape(r, white, Shape::Round, [mid - 8.8 + 4.0 * k as f32, top + 3.1, 1.8, 1.8], 0.9, gold(if moving { 1.0 } else { 0.8 }));
+    }
+    // the corner: a round tab with an arrow each way
+    let [l, t, x1, y1] = grip.rect;
+    let (cx, cy) = ((l + x1) / 2.0, (t + y1) / 2.0);
+    let [dx, dy] = grip.direction;
+    paint::shape(r, white, Shape::Round, [l, t, x1 - l, y1 - t], 5.5, [0.04, 0.048, 0.07, 0.94 * a]);
+    paint::shape(r, white, Shape::Ring, [l, t, x1 - l, y1 - t], 5.5, gold(if sizing { 1.0 } else { 0.55 }));
+    let c = gold(if sizing { 1.0 } else { 0.85 });
+    for (k, n) in [(0.0, 3.0), (2.2, 2.0), (4.4, 1.0)] {
+        // three short lines across the corner, the longest inmost
+        for j in 0..(n as i32 * 2) {
+            let u = j as f32 / 2.0 - n / 2.0 + 0.25;
+            let (x, y) = (cx + dx * (k - 1.9) * 0.62 + dx * u * 1.5, cy + dy * (k - 1.9) * 0.62 - dy * u * 1.5);
+            paint::shape(r, white, Shape::Round, [x - 0.55, y - 0.55, 1.1, 1.1], 0.55, c);
+        }
+    }
+    // what it is, and its size while it changes
+    let words = match drag.map(|d| d.kind) {
+        Some(DragKind::Chat(z)) => format!("{}  {} rows", piece.label(), z.next[1]),
+        Some(DragKind::Scale { .. }) => format!("{}  {}%", piece.label(), piece_scale_percent(piece)),
+        _ if moving => format!("Move {}", piece.label()),
+        _ if sizing => format!("Resize {}", piece.label()),
+        _ => String::new(),
+    };
+    if !words.is_empty() {
+        let w = paint::width(&r.ui, font, 0.62, &words) + 12.0;
+        let x = (mid - w / 2.0).clamp(screen[0] + 2.0, (screen[2] - w - 2.0).max(screen[0] + 2.0));
+        let y = if top < at[1] { top - 16.0 } else { top + 11.0 };
+        let y = if y < screen[1] + 1.0 { at[1] + 4.0 } else { y.min(screen[3] - 15.0) };
+        paint::shape(r, white, Shape::Round, [x, y, w, 14.0], 4.0, [0.04, 0.048, 0.07, 0.95]);
+        paint::text(r, font, x + 6.0, y + 0.6, 0.62, paint::WHITE, &words);
+    }
+    for q in &mut r.ui.quads[from..] {
+        q.clip = Some(render::ui::WHOLE);
+    }
+    (r.ui.anchor, r.ui.vertical, r.ui.shift) = (anchor, vertical, shift);
+    let row = piece.chat_tab().map_or(0.0, |_| ((r.ui.fonts[font].height as f32 * crate::settings::chat_text_scale()).round() - 4.0).max(1.0) * scale(piece, b).factor);
+    with(|s| s.stone.handles = Some(Handles { piece, mover, corner: grip, row }));
+}
+
+/// The handles up: their piece, the mover's middle and the corner's, and which
+/// way the corner pulls.
+#[cfg(test)]
+pub(crate) fn testing_handles() -> Option<(Piece, [f32; 2], [f32; 2], [f32; 2])> {
+    let mid = |r: [f32; 4]| [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
+    with(|s| s.stone.handles.map(|h| (h.piece, mid(h.mover), mid(h.corner.rect), h.corner.direction)))
+}
+
+impl ChatResize {
+    /// Where the box goes at the size it is dragged to, its other corner still.
+    pub(super) fn kept(self) -> Option<Place> {
+        let [dx, dy] = self.delta();
+        self.place.map(|p| Place { dx: p.dx + dx * self.way[0].max(0.0), dy: p.dy + dy * self.way[1].max(0.0), ..p })
+    }
+}

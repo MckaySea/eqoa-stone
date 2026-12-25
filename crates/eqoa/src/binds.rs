@@ -221,12 +221,12 @@ pub const ROWS: &[Row] = &[
     row("jump", "Jump", &["space", "v"], Pad::None, "In play, on a server that has jumps (its own, not the game's); V too. Wherever it makes no jump (any other server, a window up) Space is {1018}'s key, as it was before it jumped. A controller's button can take it here: every button of the pad is the game's, so none has it till given. On the map Space is |x."),
     row("chat", "{424}", &["enter"], b(bit::R3), "In a window Enter is |x {212}; in a trade, its chat line (/, T and R too). Over the quick chat, the chat line. On the map: |x."),
     row("start_menu", "Start menu", &["escape"], b(bit::START), "In a window Escape is |t {217}. Escape also cancels a key being chosen here."),
-    row("camera_style", "Camera style", &["p"], b(bit::SELECT), "First person, and back."),
+    row("camera_style", "Camera style", &["p"], b(bit::SELECT), "First person, and back. Shift+P in the PC interface, where P is the Auction House."),
     row("back", "{217} (in a window)", &["backspace"], Pad::None, "In a window it is |t {217}. On the map it closes it."),
     row("command", "{927}: /", &["/"], Pad::None, "Opens the chat line with / begun."),
     row("reply", "{534}", &["r"], Pad::None, "Opens the chat line with /reply to the last tell."),
     row("tell", "{425}", &["t"], Pad::None, "Opens the chat line with /tell."),
-    row("target_self", "Target: {1405}", &["1"], Pad::None, ""),
+    row("target_self", "Target: {1405}", &["1"], Pad::None, "Y in the PC interface. With an enemy targeted and a teammate picked for your heals, your heals go to you again and the enemy stays your target."),
     row("target_2", "Target: group 2", &["2"], Pad::None, ""),
     row("target_3", "Target: group 3", &["3"], Pad::None, ""),
     row("target_4", "Target: group 4", &["4"], Pad::None, ""),
@@ -254,6 +254,17 @@ pub const ROWS: &[Row] = &[
     row("minimap", "Minimap", &["n"], Pad::None, "Shows or hides the minimap, as Extended's Map page does, and keeps it. On the map: a community marker suggested."),
     row("quest_helper", "Quest Helper", &["u"], Pad::None, "Shows or hides the Quest Helper (the quests' marks on the map and the minimap, and the quest tracker), as Extended's Quests page does, and keeps it."),
     row("stat_window", "Stat Window", &["f4"], Pad::None, "Shows or hides the Stat Window (health, power, HoT, PoT, AC, the stats and the resists), as Extended's Status Windows page and /stats do, and keeps it."),
+    row("win_slot1", "Window: Inventory", &[], Pad::KeysOnly, WINDOW_HELP),
+    row("win_slot2", "Window: Abilities", &[], Pad::KeysOnly, WINDOW_HELP),
+    row("win_slot3", "Window: Quests", &[], Pad::KeysOnly, WINDOW_HELP),
+    row("win_slot4", "Window: Buddy List", &[], Pad::KeysOnly, WINDOW_HELP),
+    row("win_slot5", "Window: Guild", &[], Pad::KeysOnly, WINDOW_HELP),
+    row("win_slot6", "Window: Who", &[], Pad::KeysOnly, WINDOW_HELP),
+    row("win_slot7", "Window: Group Search", &[], Pad::KeysOnly, WINDOW_HELP),
+    row("win_slot8", "Window: Character", &[], Pad::KeysOnly, WINDOW_HELP),
+    row("win_slot9", "Window: Auction House", &[], Pad::KeysOnly, WINDOW_HELP),
+    row("win_slot10", "Window: Class Mastery", &[], Pad::KeysOnly, WINDOW_HELP),
+    row("win_slot11", "Window: Factions", &[], Pad::KeysOnly, WINDOW_HELP),
     row("controls", "Controls", &["f1"], Pad::None, "This page, from play."),
 ];
 
@@ -283,6 +294,7 @@ pub fn bar_slot(row: usize) -> Option<(usize, usize)> {
         "items" => (crate::hudmenu::ITEMS_BAR, 4),
         "items2" => (crate::hudmenu::SECOND_ITEMS_BAR, crate::itemquickbar::SLOTS),
         "sets" => (crate::hudmenu::SETS_BAR, crate::gear::ENTRIES),
+        "win" => (crate::hudmenu::WINDOWS_BAR, crate::play::SHORTCUTS.len()),
         _ => {
             let bar = bar.strip_prefix("bar")?.parse::<usize>().ok()?;
             ((1..=crate::hudmenu::MAX_BARS as usize).contains(&bar).then_some(bar - 1)?, 5)
@@ -672,6 +684,17 @@ impl Binds {
             if let Some((bar, slot)) = bar_slot(row) {
                 if bar < 2 { return Some(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"][bar * 5 + slot]); }
             }
+            // the windows on their letters, and nothing on what those were: the
+            // keyboard's look round, which is the mouse's, and the chat's
+            // history, which is its wheel's (G stays the attack's, so the
+            // guild is on Ctrl+G alone)
+            if let Some(&(_, k)) = PC_WINDOWS.iter().find(|w| w.0 == ROWS[row].id) { return Some(k); }
+            if ROWS[row].keys.first().is_some_and(|k| PC_WINDOWS.iter().any(|w| w.1 == *k)) && matches!(ROWS[row].id, "look_up" | "look_down" | "look_left" | "look_right" | "history" | "map_group_waypoint") { return None; }
+            // the digits are the bars'; yourself, whom heals go back to with an
+            // ally picked (`allyplay`), on a letter of its own
+            if ROWS[row].id == "target_self" { return Some("y"); }
+            // first person, whose letter is the auction house's there
+            if ROWS[row].id == "camera_style" { return Some("shift+p"); }
             if ROWS[row].id.starts_with("target_") && ROWS[row].keys.first().is_some_and(|k| matches!(*k, "1" | "2" | "3" | "4" | "5" | "6")) { return None; }
         }
         ROWS[row].keys.first().copied()
@@ -2078,6 +2101,10 @@ mod tests {
     #[test]
     fn pc_number_defaults_preserve_overrides_and_typing() {
         use super::*;
+        let edge_y = |b: &Binds| {
+            let mut edge = KeyEdge { pc_mode: true, ..Default::default() };
+            edge.key("y", true, false, false, b)
+        };
         let mut b = Binds::default();
         for (i, key) in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].iter().enumerate() {
             assert_eq!(b.profile_alias(key, true), Alias::Slot(i / 5, i % 5));
@@ -2092,21 +2119,22 @@ mod tests {
         assert_eq!(edge.key("1", false, false, false, &b), Some(Sent::Slot(0, 0)), "release follows the press across profile changes");
         edge.clear();
         let row = row_named("bar1_slot1").unwrap();
-        b.bind_key_profile(row, "b", true);
-        assert_eq!(b.profile_alias("b", true), Alias::Slot(0, 0));
+        assert_eq!(edge_y(&b), Some(Sent::Key("1".into())), "yourself, on the PC's Y");
+        b.bind_key_profile(row, "f3", true);
+        assert_eq!(b.profile_alias("f3", true), Alias::Slot(0, 0));
         assert_eq!(b.profile_alias("1", true), Alias::Nothing);
         let loaded = Binds::from_text(&b.to_text());
-        assert_eq!(loaded.profile_alias("b", true), Alias::Slot(0, 0));
-        assert_eq!(loaded.profile_alias("b", false), Alias::Same, "PC edit does not alter controller mode");
+        assert_eq!(loaded.profile_alias("f3", true), Alias::Slot(0, 0));
+        assert_eq!(loaded.profile_alias("f3", false), Alias::Same, "PC edit does not alter controller mode");
         assert_eq!(loaded, b, "PC changes round trip without replaying controller swaps");
 
         let mut swapped = Binds::default();
-        let target = row_named("target_self").unwrap();
+        let target = row_named("target_2").unwrap();
         swapped.bind_key_profile(target, "1", true);
         assert_eq!(swapped.profile_key(row, true), Some(""));
         let restored = Binds::from_text(&swapped.to_text());
         assert_eq!(restored, swapped, "an explicitly emptied PC slot survives restart");
-        assert_eq!(restored.profile_alias("1", true), Alias::Same);
+        assert_eq!(restored.profile_alias("1", true), Alias::To("2"));
 
         let mut legacy = Binds::default();
         legacy.bind_key(row_named("attack").unwrap(), "1");
@@ -2389,10 +2417,35 @@ mod tests {
     /// `keys.opt` and read back; a slot moved onto another slot's key swaps;
     /// a row's own key put there leaves that row with none. The control: with
     /// nothing moved the key is itself.
+    /// A letter a window in the PC interface's play, whose old uses there are the
+    /// mouse's; what the player moved is as they put it, and the Controller
+    /// interface's keys are as they were.
+    #[test]
+    fn the_windows_are_on_their_letters_in_the_pc_interface() {
+        let mut b = Binds::default();
+        for (n, k) in [(0, "b"), (7, "c"), (1, "i"), (2, "j"), (3, "o"), (5, "l"), (6, "k"), (8, "p"), (9, "shift+c"), (10, "shift+f")] {
+            assert_eq!(b.profile_alias(k, true), Alias::Slot(crate::hudmenu::WINDOWS_BAR, n), "{k}");
+            assert_eq!(b.profile_key(row_named(&format!("win_slot{}", n + 1)).unwrap(), true), Some(k));
+            assert_ne!(b.profile_alias(k, false), Alias::Slot(crate::hudmenu::WINDOWS_BAR, n), "{k}: the Controller interface");
+        }
+        assert_eq!(b.profile_alias("g", true), Alias::Same, "the attack's");
+        assert_eq!(b.profile_key(row_named("win_slot5").unwrap(), true), None);
+        assert_eq!((b.profile_alias("shift+p", true), b.profile_alias("p", false)), (Alias::To("p"), Alias::Same), "first person");
+        assert_eq!(b.profile_key(row_named("look_up").unwrap(), true), None);
+        assert_eq!(b.profile_key(row_named("look_up").unwrap(), false), Some("i"));
+        // the bags moved to Y: B is nothing's, and the camera's rows can have it
+        b.bind_key_profile(row_named("win_slot1").unwrap(), "f3", true);
+        assert_eq!(b.profile_alias("f3", true), Alias::Slot(crate::hudmenu::WINDOWS_BAR, 0));
+        assert_eq!(b.profile_row_on("b", true), None);
+        b.bind_key_profile(row_named("look_up").unwrap(), "i", true);
+        assert_eq!(b.profile_alias("i", true), Alias::Same, "the camera's again");
+    }
+
     #[test]
     fn a_bars_slot_takes_a_key() {
         let slots: Vec<usize> = (0..ROWS.len()).filter(|&k| bar_slot(k).is_some()).collect();
-        assert_eq!(slots.len(), 53, "forty spell slots, eight items, four sets and bare hands");
+        assert_eq!(slots.len(), 64, "forty spell slots, eight items, four sets, bare hands and eleven windows");
+        assert_eq!(bar_slot(row_named("win_slot8").unwrap()), Some((crate::hudmenu::WINDOWS_BAR, 7)));
         assert_eq!(bar_slot(row_named("items_slot1").unwrap()), Some((crate::hudmenu::ITEMS_BAR, 0)));
         assert_eq!(bar_slot(row_named("items_slot4").unwrap()), Some((crate::hudmenu::ITEMS_BAR, 3)));
         assert_eq!(bar_slot(row_named("items2_slot1").unwrap()), Some((crate::hudmenu::SECOND_ITEMS_BAR, 0)));
@@ -3281,3 +3334,9 @@ mod tests {
         assert!(!sides_bound(&Binds::default()));
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/binds.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

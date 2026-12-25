@@ -288,6 +288,10 @@ struct BankItem {
     search: String,
     edit: EditBox,
     editing: bool,
+    /// the PC interface's page (`extras::shelf`) in place of the two lists,
+    /// and whether it has them (settled as the page opens)
+    page: crate::extras::shelf::Shelf,
+    pc: bool,
 }
 
 impl Default for BankItem {
@@ -315,6 +319,8 @@ impl Default for BankItem {
             search: String::new(),
             edit: EditBox::default(),
             editing: false,
+            page: Default::default(),
+            pc: false,
         }
     }
 }
@@ -365,6 +371,11 @@ pub struct Bank {
     item: BankItem,
     sell: crate::auction::SellWnd,
     pub visible: bool,
+    /// the tunar's form opened from the PC item page, and goes back to it
+    form_from_items: bool,
+    /// The PC item page came up with the bank, no menu before it: put away, the
+    /// bank is.
+    straight: bool,
 }
 
 /// What the bank pages read: the player's coin, the bank's tunar, the two
@@ -411,6 +422,11 @@ impl Bank {
     pub fn open(&mut self, vui: &Vui, r: &dyn Raster, auction: bool) {
         self.visible = true;
         self.show_menu(vui, r, auction);
+        // the PC page has all the menu does
+        self.straight = crate::settings::pc_mode() && crate::skin::menus::ready(r) && !crate::settings::inventory_bags();
+        if self.straight {
+            self.items_show(vui, r);
+        }
     }
 
     /// The menu has the auction's row (`m_auction`).
@@ -459,6 +475,8 @@ impl Bank {
         it.qty.visible = false;
         it.grids = Default::default();
         it.side = 0;
+        it.pc = crate::settings::pc_mode() && crate::skin::menus::ready(r) && !crate::settings::inventory_bags();
+        it.page.open(crate::extras::shelf::PACK);
         it.window.init(vui, r, [323, 188], 290, 15, 1);
         it.window.open(true);
         self.page = Page::Items;
@@ -605,6 +623,14 @@ impl Bank {
     /// 260 from a page to `VIWndBank`: the chat box live, the menu again.
     fn back(&mut self, vui: &Vui, r: &dyn Raster, out: &mut Vec<BankOut>) {
         out.push(BankOut::ChatMode(0));
+        if self.straight {
+            if self.page == Page::Items {
+                out.push(BankOut::Close);
+            } else {
+                self.items_show(vui, r);
+            }
+            return;
+        }
         let auction = self.menu.auction;
         self.show_menu(vui, r, auction);
     }
@@ -715,11 +741,11 @@ impl Bank {
             }
             Page::Deposit => match self.deposit.key(key, down, now, cues) {
                 // 260 from the deposit form: the money menu again
-                Some(DepositUp::Cancel) => self.money_reset(vui, r),
+                Some(DepositUp::Cancel) => self.form_done(vui, r),
                 Some(DepositUp::Bank(dir, n)) => {
                     if v.idle {
                         out.push(BankOut::MoveMoney(dir as u8, n));
-                        self.money_reset(vui, r);
+                        self.form_done(vui, r);
                     } else {
                         cues.push(9);
                     }
@@ -765,6 +791,10 @@ impl Bank {
         if !self.visible || self.page != Page::Items {
             return None;
         }
+        if self.item.pc {
+            use crate::extras::shelf::THEIRS;
+            return self.item.page.item_at(p).map(|(s, i)| ((s == THEIRS) as u8, i as i32));
+        }
         if crate::settings::inventory_bags() {
             let c = self.item.grid_hits.at(p).filter(|&c| c >= 0)?;
             let side = (c >= BANK_CELLS) as usize;
@@ -798,6 +828,9 @@ impl Bank {
     /// right); the deposit form, the quantity picker and the auction's own.
     /// The keys to press.
     pub fn point(&mut self, p: [f32; 2]) -> Vec<i32> {
+        if let Some(s) = self.shelf() {
+            return s.point(p);
+        }
         match self.page {
             Page::Menu => match self.menu.hits.at(p) {
                 Some(k) => {
@@ -877,6 +910,9 @@ impl Bank {
                 EditUp::None => {}
             }
             return;
+        }
+        if self.item.pc {
+            return self.page_key(vui, r, v, key, down, cues, out);
         }
         if crate::settings::inventory_bags() {
             self.grid_key(vui, r, v, key, down, now, cues, out);
@@ -1915,3 +1951,7 @@ mod tests {
         assert!(SORT_BUTTON[1] > FILTER_BUTTON[3] && SORT_BUTTON[3] < 322, "under the Filter, over the bar");
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/bank.rs"]
+mod stone_ui;

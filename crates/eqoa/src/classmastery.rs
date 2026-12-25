@@ -433,7 +433,7 @@ impl Part {
 
 /// Whether skills `a` and `b` (ids) are ranks of one chain: one is reached
 /// from the other through `parent` (the rank below's `x00`), either way.
-fn same_chain(skills: &[Skill], a: i32, b: i32) -> bool {
+pub(crate) fn same_chain(skills: &[Skill], a: i32, b: i32) -> bool {
     let below = |from: i32, to: i32| {
         let Some(mut k) = skills.iter().position(|s| s.id == from) else { return false };
         for _ in 0..skills.len() {
@@ -451,7 +451,7 @@ fn same_chain(skills: &[Skill], a: i32, b: i32) -> bool {
 /// `VIWndClassMastery::Chain`: one rank chain moved from `input` to the
 /// result, root first (the skill whose parent is not in the list, then
 /// each child in turn); None when there is no root.
-fn chain(skills: &[Skill], input: &mut Vec<usize>) -> Option<Vec<usize>> {
+pub(crate) fn chain(skills: &[Skill], input: &mut Vec<usize>) -> Option<Vec<usize>> {
     let root = input.iter().position(|&a| !input.iter().any(|&b| skills[a].parent == skills[b].x00))?;
     let mut out = vec![input.remove(root)];
     let mut id = skills[out[0]].x00;
@@ -472,7 +472,7 @@ pub const BUY_ALL: &str = "Buy all available ranks";
 /// to the first one owned, and as far as `points` (the points shown) pay
 /// for them all. Whether each one after the first is available is learnt
 /// only as the run reaches it (`Run`).
-fn buy_all_plan(skills: &[Skill], id: i32, points: i64) -> Vec<i32> {
+pub(crate) fn buy_all_plan(skills: &[Skill], id: i32, points: i64) -> Vec<i32> {
     let Some(mut k) = skills.iter().position(|s| s.id == id) else { return Vec::new() };
     let category = skills[k].category;
     let (mut out, mut paid) = (Vec::new(), 0i64);
@@ -566,7 +566,7 @@ struct Pages {
 }
 
 /// `ShowPage`'s statistic names (the inspector's, `T("...")`).
-const STAT_NAMES: [&str; 29] = ["STR", "STA", "AGI", "DEX", "WIS", "INT", "CHA", "STR MAX", "STA MAX", "AGI MAX", "DEX MAX", "WIS MAX", "INT MAX", "CHA MAX", "HP MAX", "PWR MAX", "HOT", "POT", "AC", "OFF MOD", "DEF MOD", "HP FACTOR", "FIRE RESIST", "LIGHTNING RESIST", "COLD RESIST", "ARCANE RESIST", "POISON RESIST", "DISEASE RESIST", "MOVEMENT RATE"];
+pub(crate) const STAT_NAMES: [&str; 29] = ["STR", "STA", "AGI", "DEX", "WIS", "INT", "CHA", "STR MAX", "STA MAX", "AGI MAX", "DEX MAX", "WIS MAX", "INT MAX", "CHA MAX", "HP MAX", "PWR MAX", "HOT", "POT", "AC", "OFF MOD", "DEF MOD", "HP FACTOR", "FIRE RESIST", "LIGHTNING RESIST", "COLD RESIST", "ARCANE RESIST", "POISON RESIST", "DISEASE RESIST", "MOVEMENT RATE"];
 
 impl Pages {
     /// `ShowPage(page)` of either window.
@@ -710,6 +710,7 @@ impl ClassMastery {
             },
         }
     }
+
     /// `Refresh`, then `OnMessage` 295 (the focus from outside): the window,
     /// the two lists, the first category.
     pub fn open(&mut self, vui: &Vui, r: &dyn Raster, part: &Part) {
@@ -1878,3 +1879,7 @@ mod tests {
         assert!(!c.buy_menu.visible && part.pending == 0, "nothing sent");
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/classmastery.rs"]
+mod stone_ui;

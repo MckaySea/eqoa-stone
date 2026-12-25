@@ -262,7 +262,8 @@ pub(crate) fn begin(r: &mut UiRaster) -> Layer {
         index
     });
     let previous_scrollbars = r.native_list_scrollbars;
-    if backdrop.is_some() && r.assets.font.is_some() { r.native_list_scrollbars = false; }
+    // the modern skin draws the lists' own bars (`skin::window`)
+    if backdrop.is_some() && r.assets.font.is_some() { r.native_list_scrollbars = r.modern; }
     Layer { start: r.ui.quads.len(), backdrop, previous_scrollbars }
 }
 
@@ -698,3 +699,7 @@ mod tests {
         assert!(saved[&5].pinned && saved[&1013].pinned);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/pcwindows.rs"]
+mod stone_ui;

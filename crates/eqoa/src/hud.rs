@@ -20,6 +20,14 @@ use vi::ui::TextScroll;
 pub struct HudState {
     /// Whether the player's entity exists (`FindEntity(m_selfId)`).
     pub has_self: bool,
+    /// The player's name, for the modern skin's unit frame (`skin`).
+    pub self_name: String,
+    /// The player's class, for its emblem there (`skin::stone`).
+    pub self_class: Option<i32>,
+    /// The player's health and its maximum from the stat channel (0x42), the
+    /// modern frame's actual numbers (`skin`); 0 until the server sends them.
+    pub self_health: i32,
+    pub self_max_hp: i32,
     /// The player's entity's +0x19, its health of 255.
     pub self_hp: i32,
     pub power: i32,
@@ -79,6 +87,8 @@ pub struct HudState {
     /// The minimap is up (`map::mini`, drawn by the map's own layer under
     /// the HUD): its place noted for a pointer, which opens the map there.
     pub minimap: bool,
+    /// The Icon Bar's (`iconbar`).
+    pub icons: crate::iconbar::State,
     /// The quest tracker's quests (`tracker`), none while it is not up: drawn
     /// under the minimap, a pointer on it opens the quest journal.
     pub tracker: Vec<net::session::TrackedQuest>,
@@ -92,6 +102,8 @@ pub struct HudState {
     /// `m_selfId` and `m_target`.
     pub self_id: Option<u32>,
     pub target: u32,
+    /// The second target, for what helps (`allyplay`): green on its card.
+    pub ally: Option<u32>,
     /// The camera's position (`m_camera.m_position`).
     pub camera: [f32; 3],
     /// The scene's clock, in ms.
@@ -154,6 +166,8 @@ pub struct MemberFx {
 pub struct PetState {
     pub name: String,
     pub is_target: bool,
+    /// It is the ally (`allyplay`).
+    pub is_ally: bool,
     pub creature: Option<(i32, bool, bool)>,
     pub effects: Vec<u32>,
     /// Power Bars: its power of 255 where the server sends it.
@@ -584,7 +598,13 @@ pub fn draw_effect_marks(ui: &mut UiRaster, marks: impl Iterator<Item=([f32;4],c
 
 /// Pieces of an effects' row drawn (the pet's, `buffwnd`'s), each at `alpha`.
 pub fn draw_fx_pieces(vui: &Vui, ui: &mut UiRaster, pieces: &[FxPiece], alpha: f32) {
+    let slots = ui.hud && crate::skin::menus::ready(ui);
     for &p in pieces {
+        if slots {
+            // the modern skin: each icon in a slot of its own, no tray
+            let FxArt::Icon(_) = p.art else { continue };
+            crate::skin::window::plate(ui, p.r, alpha);
+        }
         let (id, texels) = match p.art {
             FxArt::Entry(n, size) => {
                 let e = vui.entry(n);
@@ -670,9 +690,12 @@ pub struct Hud {
     /// The mouse's frame point while it may name a member's tiny icon (or the
     /// target box's, petition 3020) (`Hud::member_fx_hover`), and the icon it is
     /// over as last drawn: the piece it is in, its rectangle there, its name
-    /// and time left.
-    fx_point: Option<[f32; 2]>,
-    fx_named: Option<(Piece, [f32; 4], String, u32)>,
+    /// and time left. `pub(crate)` for the PC skin's party buff strip (`skin`).
+    pub(crate) fx_point: Option<[f32; 2]>,
+    pub(crate) fx_named: Option<(Piece, [f32; 4], String, u32)>,
+    /// The same for the modern skin, its icon's place on the screen: drawn by
+    /// `draw_fx_tip`, over what comes after the HUD.
+    fx_tip: Option<([f32; 4], String, u32)>,
 }
 
 /// What a pointer finds on the HUD's left side (`Hud::pick`): the player's
@@ -692,6 +715,8 @@ pub enum Pick {
     /// the quest tracker (`tracker`): the quest journal opened
     Quests,
     Settings,
+    /// one of the PC interface's Icon Bar in its place (`iconbar`)
+    Icon(crate::iconbar::Icon),
     /// the DPS meter (`dpsmeter`): its title's view or Reset, or its rows
     Meter(crate::dpsmeter::Hit),
 }
@@ -763,6 +788,7 @@ impl Hud {
             meter_panel: None,
             fx_point: None,
             fx_named: None,
+            fx_tip: None,
         }
     }
 
@@ -810,7 +836,7 @@ impl Hud {
 
     /// `what` drawn over frame rectangle `r`, noted where the layer places
     /// it (`Ui::placed`: to a wide window's side, up or down a tall one).
-    fn note(&mut self, ui: &UiRaster, r: [i32; 4], what: Pick) {
+    pub(crate) fn note(&mut self, ui: &UiRaster, r: [i32; 4], what: Pick) {
         let (a, b) = (ui.ui.placed([r[0] as f32, r[1] as f32]), ui.ui.placed([r[2] as f32, r[3] as f32]));
         self.hits.push([a[0], a[1], b[0], b[1]].map(|v| v.round() as i32), self.picks.len() as i32);
         self.picks.push(what);
@@ -838,37 +864,46 @@ impl Hud {
         self.picks.clear();
         // each piece where the player put it (`hudlayout`)
         let m = crate::hudlayout::begin(ui.ui, Piece::Player);
-        let mut p = [10, 15];
-        self.note(ui, [10, 15, 200, 80], Pick::Me);
-        vui.blit(ui, 6, p);
-        if s.has_self {
-            self.draw_compass(ui, s.heading);
-            self.draw_patch(ui, s);
+        // the modern PC skin replaces the player frame (`skin`)
+        if !crate::skin::player(self, ui, s) {
+            let mut p = [10, 15];
+            self.note(ui, [10, 15, 200, 80], Pick::Me);
+            vui.blit(ui, 6, p);
+            if s.has_self {
+                self.draw_compass(ui, s.heading);
+                self.draw_patch(ui, s);
+            }
+            p = [p[0] + 59, p[1] + 21];
+            draw_gauge(vui, ui, 7, 136, p, true, s.self_hp as f32 / 255.0);
+            if let Some(n) = self_number(s) {
+                draw_health_number(ui, &n);
+            }
+            p[1] += 10;
+            let v = if s.max_power == 0 { 0.0 } else { s.power as f32 / s.max_power as f32 };
+            draw_gauge(vui, ui, 9, 136, p, true, v);
+            p[1] += 10;
+            let (v, part) = exp_gauges(s.level, s.exp);
+            draw_gauge(vui, ui, 152, 151, [p[0], p[1] + 10], true, part);
+            draw_gauge(vui, ui, 8, 136, p, true, v);
         }
-        p = [p[0] + 59, p[1] + 21];
-        draw_gauge(vui, ui, 7, 136, p, true, s.self_hp as f32 / 255.0);
-        if let Some(n) = self_number(s) {
-            draw_health_number(ui, &n);
-        }
-        p[1] += 10;
-        let v = if s.max_power == 0 { 0.0 } else { s.power as f32 / s.max_power as f32 };
-        draw_gauge(vui, ui, 9, 136, p, true, v);
-        p[1] += 10;
-        let (v, part) = exp_gauges(s.level, s.exp);
-        draw_gauge(vui, ui, 152, 151, [p[0], p[1] + 10], true, part);
-        draw_gauge(vui, ui, 8, 136, p, true, v);
         crate::hudlayout::end(ui.ui, m);
         let pc = crate::settings::pc_mode();
         let m = crate::hudlayout::begin(ui.ui, Piece::Group);
         let stacked_pet_y = if s.raid.is_empty() {
             self.raid_panel = None;
             self.raid_first = 0;
-            self.draw_group(vui, ui, GROUP_AT, s);
+            // the modern PC skin replaces the group bars (`skin`)
+            if !crate::skin::group(self, ui, s, GROUP_AT) {
+                self.draw_group(vui, ui, GROUP_AT, s);
+            }
             GROUP_AT[1] + ((s.group_count - 1) * 48).max(0)
         } else {
             self.glow1_on = -1;
-            // Only the Controller layout reserves room under the raid for the pet.
-            let below = if pc { 0 } else {
+            // Only the Controller layout reserves room under the raid for the pet;
+            // the PC's is as much lower as what is over it (`hudlayout`).
+            let below = if pc {
+                crate::hudlayout::group_drop(crate::hudlayout::Beyond { side: ui.ui.side(), top: ui.ui.top() })
+            } else {
                 s.pet.as_ref().map_or(0, |p| crate::raidlist::PET_H + pet_effects_height(p.effects.len()))
             };
             let sections = crate::raidlist::sections(&s.raid, s.raid_new_group);
@@ -905,7 +940,10 @@ impl Hud {
         let b = crate::hudlayout::Beyond { side: ui.ui.side(), top: ui.ui.top() };
         crate::hudlayout::stack_pet(down, [PET_AT[0], PET_AT[1], PET_AT[0] + 174, PET_AT[1] + 46], [a[0], a[1], z[0], z[1]], b);
         let m = crate::hudlayout::begin(ui.ui, Piece::Pet);
-        self.draw_pet(vui, ui, PET_AT, s);
+        // the modern PC skin replaces the pet's bar (`skin`)
+        if !crate::skin::pet(self, ui, s, PET_AT) {
+            self.draw_pet(vui, ui, PET_AT, s);
+        }
         crate::hudlayout::end(ui.ui, m);
         ui.ui.vertical = Vertical::Bottom;
         let p = [-3, 331];
@@ -917,7 +955,10 @@ impl Hud {
             crate::hudlayout::end(ui.ui, m);
         }
         let m = crate::hudlayout::begin(ui.ui, Piece::Target);
-        self.draw_target(vui, ui, TARGET_AT, s);
+        // the modern PC skin replaces the target box (`skin`)
+        if !crate::skin::target(self, ui, s) {
+            self.draw_target(vui, ui, TARGET_AT, s);
+        }
         crate::hudlayout::end(ui.ui, m);
         // the minimap's place, out at a wide window's right and up a tall
         // one's top with the quick menus (`map::mini::FRAME`)
@@ -931,6 +972,11 @@ impl Hud {
             // drawn on the map's own layer: noted where it lies
             let (a, b) = (ui.ui.placed([f[0] as f32, f[1] as f32]), ui.ui.placed([f[2] as f32, f[3] as f32]));
             crate::hudlayout::note(Piece::Minimap, [a[0], a[1], b[0], b[1]], ui.ui.shift);
+            // the Stone theme's compass on its corner (`skin`)
+            // no part of what the piece covers: its rectangle is the map's, whose
+            // clicks and wheel it has
+            let m = crate::hudlayout::seal(ui.ui, m);
+            crate::skin::map_compass(self, ui, s);
             crate::hudlayout::end(ui.ui, m);
             // The tooltip has a variable size and an automatic starting
             // position. Measure its offset from the screen's top left.
@@ -993,18 +1039,33 @@ impl Hud {
             ui.ui.anchor = Anchor::Right;
             ui.ui.vertical = Vertical::Bottom;
             let mark = crate::hudlayout::begin(ui.ui, Piece::Settings);
-            let at = [536, 414];
-            vui.blit_bar(ui, &wide("Settings"), [1.0; 4], at, 25, 26, 94, 3, 1.0, 0, true);
-            self.note(ui, [at[0], at[1], at[0] + 94, at[1] + 25], Pick::Settings);
+            // the Icon Bar in the modern skin (`iconbar`), else the button
+            if crate::settings::pc_mode() && crate::skin::menus::ready(ui) && ui.assets.icons.is_some() {
+                for (at, icon) in crate::iconbar::draw(ui, &s.icons) {
+                    self.note(ui, at, Pick::Icon(icon));
+                }
+            } else {
+                let at = [536, 414];
+                vui.blit_bar(ui, &wide("Settings"), [1.0; 4], at, 25, 26, 94, 3, 1.0, 0, true);
+                self.note(ui, [at[0], at[1], at[0] + 94, at[1] + 25], Pick::Settings);
+            }
             crate::hudlayout::end(ui.ui, mark);
         }
         // the member's icon under the mouse named, over the rest of the HUD,
         // at the group's place (or the target box's) but not counted in it
+        self.fx_tip = None;
         if let Some((piece, cell, name, left)) = self.fx_named.take() {
             let (anchor, vertical) = (ui.ui.anchor, ui.ui.vertical);
             ui.ui.anchor = Anchor::Left;
             ui.ui.vertical = if piece == Piece::Target { Vertical::Bottom } else { Vertical::Top };
-            draw_effect_tooltip(ui, piece, |ui, screen| draw_member_fx_name(vui, ui, cell, &name, left, screen));
+            if pc && crate::skin::menus::ready(ui) {
+                draw_effect_tooltip(ui, piece, |ui, _| {
+                    let (a, b) = (ui.ui.placed([cell[0], cell[1]]), ui.ui.placed([cell[0] + cell[2], cell[1] + cell[3]]));
+                    self.fx_tip = Some(([a[0], a[1], b[0], b[1]], name, left));
+                });
+            } else {
+                draw_effect_tooltip(ui, piece, |ui, screen| draw_member_fx_name(vui, ui, cell, &name, left, screen));
+            }
             (ui.ui.anchor, ui.ui.vertical) = (anchor, vertical);
         }
     }
@@ -1984,3 +2045,7 @@ mod tests {
         }
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/hud.rs"]
+mod stone_ui;

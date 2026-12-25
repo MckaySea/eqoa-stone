@@ -126,6 +126,10 @@ impl Play {
     /// takes up the ability's weapon set for an auto cast too.
     fn auto_send(&mut self, id: i64, target: u32, kind: Kind) {
         let Some(slot) = self.abilities.get(&id).map(|a| a.slot) else { return };
+        // the cast bar's name for the 0x00B1 this asks for (`castbar`)
+        if let Some(name) = self.abilities.get(&id).map(|a| a.name.clone()) {
+            self.cast_bar.request(&name, web_time::Instant::now());
+        }
         eprintln!("autocast: {} {:?} slot {slot} at {target:#x}", kind.word(), self.abilities.get(&id).map_or("", |a| a.name.as_str()));
         // Attack With Abilities (petition 3015) as a press has it: an attack
         // ability at the hostile target starts the auto-attack once the
@@ -159,9 +163,8 @@ impl Play {
         self.autocast.group_heals = self.auto_group_heals();
         self.auto_limits();
         let ms = self.session.now() as i64;
-        let channel: Vec<String> = (0..self.effects.count.clamp(0, 8) as usize).map(|i| String::from_utf16_lossy(&self.effects.name[i])).collect();
         let set = self.session.buffs_on().then(|| self.session.buffs_left(self.session.now()));
-        let names = effect_names(channel, set.as_deref());
+        let names = effect_names(self.strip_names(), set.as_deref());
         let left = effect_left(set.as_deref());
         self.autocast.effects(&names, ms);
         self.hud_menus.auto = if crate::settings::auto_cast() { self.autocast.on_here().into_iter().collect() } else { Vec::new() };
@@ -1048,3 +1051,7 @@ mod tests {
         crate::settings::set_client(saved);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/autoplay.rs"]
+mod stone_ui;

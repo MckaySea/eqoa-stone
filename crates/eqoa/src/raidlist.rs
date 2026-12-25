@@ -45,6 +45,8 @@ pub struct Row {
     /// bar then takes the power bar's room too).
     pub power: Option<u8>,
     pub is_target: bool,
+    /// It is the ally (`allyplay`).
+    pub is_ally: bool,
     /// The client has its entity (`Play::sees_entity`).
     pub seen: bool,
     pub me: bool,
@@ -436,6 +438,8 @@ fn corners(r: [i32; 4]) -> [[f32; 2]; 4] {
 fn name_colour(r: &Row) -> [f32; 4] {
     if r.is_target {
         NAME_TARGET
+    } else if r.is_ally {
+        crate::skin::paint::FRIEND
     } else if r.hp == 0 {
         NAME_DEAD
     } else if r.me {

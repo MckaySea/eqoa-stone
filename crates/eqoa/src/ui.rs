@@ -46,6 +46,33 @@ pub trait Layout: Raster {
     /// in blend `mode`, cut only to the target: what the client lays beside
     /// a full-screen picture in a wider window (`pregame::wide`).
     fn beyond(&mut self, _id: u32, _mode: i32, _corners: [[f32; 2]; 4], _texels: [[f32; 2]; 4]) {}
+    /// A key's cap drawn over `rect` (x0, y0, x1, y1) with its label: a click
+    /// there presses `key`, as one on a button's glyph does (skin).
+    fn note_key(&mut self, _rect: [f32; 4], _key: i32) {}
+    /// One of the modern skin's shapes (`skin::shape`) over `rect` (x, y, width,
+    /// height), its corners `r` round. A raster with no shapes fills a rounded
+    /// one square and leaves the rest out.
+    fn shape(&mut self, shape: crate::skin::shape::Shape, rect: [f32; 4], _r: f32, color: [f32; 4]) {
+        if shape == crate::skin::shape::Shape::Round {
+            let [x0, y0, x1, y1] = [rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3]].map(|v| v.round() as i32);
+            self.fill_blended(color, [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+        }
+    }
+    /// A gauge as the Stone theme cuts it (`skin::stone::gauge`) over (x, y,
+    /// width, height).
+    fn gauge(&mut self, _rect: [f32; 4], _frac: f32, _color: [f32; 4]) {}
+    /// `draw_string_scaled` in the skin's heavier weight, for headings and names.
+    fn draw_bold(&mut self, at: [f32; 2], color: [f32; 4], s: &[u16], scale: f32) {
+        self.draw_string_scaled(at, color, s, scale);
+    }
+    /// A string's width in that weight.
+    fn bold_width(&self, s: &[u16]) -> i32 {
+        self.string_width(s)
+    }
+    /// Whether a full page's ground is drawn already (`skin::menus::scrim`).
+    fn grounded(&self) -> bool {
+        false
+    }
 }
 
 /// A raster that lays nothing at or below frame line `below` (the client's
@@ -101,6 +128,8 @@ impl Layout for Cut<'_> {
 }
 
 impl Raster for Cut<'_> {
+    fn skin(&mut self, piece: vi::ui::Skin, at: [i32; 2], size: [i32; 2], alpha: f32) -> bool { self.r.skin(piece, at, size, alpha) }
+    fn skinned(&self) -> bool { self.r.skinned() }
     fn native_list_scrollbars(&self) -> bool { self.r.native_list_scrollbars() }
     fn note_vscroll(&mut self, bar: vi::ui::VBar) { self.r.note_vscroll(bar) }
     fn blit(&mut self, id: u32, flags: u32, at: [i32; 2], a: [i32; 2], b: [i32; 2], mode: i32, alpha: f32) {
@@ -200,9 +229,23 @@ impl Layout for TextScale<'_> {
     fn beyond(&mut self, id: u32, mode: i32, corners: [[f32; 2]; 4], texels: [[f32; 2]; 4]) {
         self.r.beyond(id, mode, corners, texels);
     }
+    fn note_key(&mut self, rect: [f32; 4], key: i32) {
+        self.r.note_key(rect, key);
+    }
+    fn shape(&mut self, shape: crate::skin::shape::Shape, rect: [f32; 4], r: f32, color: [f32; 4]) {
+        self.r.shape(shape, rect, r, color);
+    }
+    fn draw_bold(&mut self, at: [f32; 2], color: [f32; 4], s: &[u16], scale: f32) {
+        self.r.draw_bold(at, color, s, scale * self.scale);
+    }
+    fn bold_width(&self, s: &[u16]) -> i32 {
+        Self::width_at(self.r.bold_width(s), self.scale)
+    }
 }
 
 impl Raster for TextScale<'_> {
+    fn skin(&mut self, piece: vi::ui::Skin, at: [i32; 2], size: [i32; 2], alpha: f32) -> bool { self.r.skin(piece, at, size, alpha) }
+    fn skinned(&self) -> bool { self.r.skinned() }
     fn native_list_scrollbars(&self) -> bool { self.r.native_list_scrollbars() }
     fn note_vscroll(&mut self, bar: vi::ui::VBar) { self.r.note_vscroll(bar) }
     fn blit(&mut self, id: u32, flags: u32, at: [i32; 2], a: [i32; 2], b: [i32; 2], mode: i32, alpha: f32) {
@@ -275,8 +318,20 @@ pub fn takes_surface(lib: &esf::Library, f: usize, id: i32) -> bool {
 pub struct UiAssets {
     surfaces: HashMap<u32, usize>,
     pub font: Option<usize>,
-    /// A white texel, for `FillRectangle`'s solid fill.
+    /// The skin's heavier weight of it (`skin::font::add_bold`).
+    pub bold: Option<usize>,
+    /// The Stone theme's gilded one, for a title in gold (`skin::stone`).
+    pub gilt: Option<usize>,
+    /// Each theme's faces once made, and the one `font` is (`dress`).
+    faces: [Option<crate::skin::font::Faces>; 2],
+    face: Option<bool>,
+    /// The Stone theme's pictures, off the first file with them.
+    art: Option<Box<crate::skin::stone::Art>>,
+    /// A white texel, for `FillRectangle`'s solid fill: the middle of the modern
+    /// skin's shapes (`skin::shape`), which draw from the same texture.
     pub white: Option<usize>,
+    /// The Icon Bar's pictures (`iconbar`).
+    pub icons: Option<usize>,
     /// The atlas's button glyphs, once SUPPORT's atlas is here: the raster
     /// notes where each is drawn (`pointer::Glyphs`).
     pub glyphs: Option<crate::pointer::GlyphTable>,
@@ -298,6 +353,7 @@ fn add_texture(ui: &mut Ui, device: &wgpu::Device, queue: &wgpu::Queue, c: &esf:
 impl UiAssets {
     /// Every surface of a UI file (off the disc of `era`) into the layer, by DictID.
     pub fn add_surfaces(&mut self, ui: &mut Ui, device: &wgpu::Device, queue: &wgpu::Queue, c: &esf::Container, era: esf::Era) {
+        self.take_art(ui, device, queue, c);
         for s in &c.surfaces {
             if self.surfaces.contains_key(&(s.dict_id as u32)) {
                 continue;
@@ -317,6 +373,7 @@ impl UiAssets {
         if lib.stands_for(f).is_none() {
             return self.add_surfaces(ui, device, queue, c, lib.era_of(f));
         }
+        self.take_art(ui, device, queue, c);
         for s in &c.surfaces {
             if self.surfaces.contains_key(&(s.dict_id as u32)) || !takes_surface(lib, f, s.dict_id) {
                 continue;
@@ -351,6 +408,7 @@ impl UiAssets {
     /// they were read, each put in its texture's place once read
     /// (`Ui::replace_picture`): called each frame the layer is drawn.
     pub fn poll(&mut self, ui: &mut Ui, device: &wgpu::Device, queue: &wgpu::Queue) {
+        self.dress(ui, device, queue);
         self.pending.retain(|(t, w)| match crate::texpack::ready_picture(device, queue, w) {
             None => true,
             Some(Some(picture)) => {
@@ -363,7 +421,17 @@ impl UiAssets {
 
     /// The white texel solid fills draw with.
     pub fn add_white(&mut self, ui: &mut Ui, device: &wgpu::Device, queue: &wgpu::Queue) {
-        self.white = Some(ui.add_texture(device, queue, 1, 1, &[255; 4]));
+        let n = crate::skin::shape::SIZE;
+        let plain;
+        let art = match &self.art {
+            Some(a) => &**a,
+            None => {
+                plain = crate::skin::stone::Art::plain();
+                &plain
+            }
+        };
+        self.white = Some(ui.add_shapes(device, queue, n, n, &crate::skin::shape::atlas(art)));
+        self.icons = crate::iconbar::sheet().map(|(w, h, px)| ui.add_shapes(device, queue, w, h, &px));
     }
 
     /// The layer texture of a surface DictID (`m_dict->Find`).
@@ -372,11 +440,27 @@ impl UiAssets {
     }
 
     pub fn raster<'a>(&'a self, ui: &'a mut Ui) -> UiRaster<'a> {
-        UiRaster { assets: self, ui, glyphs: Default::default(), native_list_scrollbars: true, bars: Vec::new() }
+        UiRaster { assets: self, ui, glyphs: Default::default(), native_list_scrollbars: true, bars: Vec::new(), modern: false, hud: false, keycaps: false, enter: false, heading: false, bare: false, grounded: false }
     }
 }
 
 pub struct UiRaster<'a> {
+    /// The window art drawn is the modern PC skin's (`skin::window`).
+    pub(crate) modern: bool,
+    /// The HUD's own pieces are the modern PC skin's (`skin::window::hud`),
+    /// its words the game's colours and shadows.
+    pub(crate) hud: bool,
+    /// ... and its button glyphs the keyboard's keys (no pad in use).
+    pub(crate) keycaps: bool,
+    /// Before the world, where a letter is a letter: ✕'s key is Enter alone.
+    pub(crate) enter: bool,
+    /// The next string is a window's title (`skin::window`): in the heavier weight.
+    pub(crate) heading: bool,
+    /// a window drawn in a pop-up's frame (`floats`): none of its own, nor its
+    /// title
+    pub(crate) bare: bool,
+    /// A page's ground is drawn already, out to the target's sides.
+    pub(crate) grounded: bool,
     pub(crate) native_list_scrollbars: bool,
     /// The scroll bars drawn this frame (`Raster::note_vscroll`), for the pointer.
     pub(crate) bars: Vec<vi::ui::VBar>,
@@ -386,10 +470,17 @@ pub struct UiRaster<'a> {
     pub glyphs: crate::pointer::Glyphs,
 }
 
+
 impl UiRaster<'_> {
     fn text(&mut self, at: [i32; 2], color: [f32; 4], s: &[u16]) {
+        let color = if self.modern { crate::skin::window::ink(color) } else { color };
         if let Some(f) = self.assets.font {
-            self.ui.text(f, at[0], at[1], color, s);
+            if self.modern {
+                let down = self.point_size() as f32 * (1.0 - WINDOW_TEXT) / 2.0;
+                self.ui.text_scaled(f, at[0] as f32, at[1] as f32 + down, WINDOW_TEXT, color, s);
+            } else {
+                self.ui.text(f, at[0], at[1], color, s);
+            }
             if color[3] > 0.0 {
                 let (w, h) = (self.string_width(s).max(0), self.point_size());
                 let (a, b) = (self.ui.placed([at[0] as f32, at[1] as f32]), self.ui.placed([(at[0] + w) as f32, (at[1] + h) as f32]));
@@ -448,6 +539,39 @@ impl Layout for UiRaster<'_> {
         self.ui.push_whole(Quad { tex, blend: mode as u8, pos: corners, uv, color: [1.0; 4], clip: None });
         self.glyphs.other();
     }
+    fn shape(&mut self, shape: crate::skin::shape::Shape, rect: [f32; 4], r: f32, color: [f32; 4]) {
+        let Some(tex) = self.assets.white else { return };
+        for (pos, uv, color) in crate::skin::shape::drawn(shape, rect, r, color) {
+            self.ui.push(Quad { tex, blend: 3, pos, uv, color, clip: None });
+        }
+        self.glyphs.other();
+    }
+    fn gauge(&mut self, rect: [f32; 4], frac: f32, color: [f32; 4]) {
+        let Some(tex) = self.assets.white else { return };
+        let mut out = Vec::new();
+        crate::skin::stone::gauge(&mut out, rect, frac, frac, color);
+        for (pos, uv, color) in out {
+            self.ui.push(Quad { tex, blend: 3, pos, uv, color, clip: None });
+        }
+        self.glyphs.other();
+    }
+    fn draw_bold(&mut self, at: [f32; 2], color: [f32; 4], s: &[u16], scale: f32) {
+        let (face, color) = self.assets.title(color);
+        if let Some(f) = face {
+            self.ui.text_scaled(f, at[0], at[1], scale, color, s);
+        }
+    }
+    fn bold_width(&self, s: &[u16]) -> i32 {
+        self.assets.bold.or(self.assets.font).map_or(0, |f| self.ui.fonts[f].string_width(s))
+    }
+    fn grounded(&self) -> bool {
+        self.grounded
+    }
+    fn note_key(&mut self, rect: [f32; 4], key: i32) {
+        let (p, q) = (self.ui.placed([rect[0], rect[1]]), self.ui.placed([rect[2], rect[3]]));
+        self.glyphs.glyph([p[0], p[1], q[0], q[1]], key);
+        self.glyphs.other();
+    }
 }
 
 /// Whether VU1's `VIRFan` draws a fan whose corners go round the frame as
@@ -477,6 +601,13 @@ fn drawn_size(size: [i32; 2]) -> bool {
 }
 
 impl Raster for UiRaster<'_> {
+    fn skin(&mut self, piece: vi::ui::Skin, at: [i32; 2], size: [i32; 2], alpha: f32) -> bool {
+        if self.modern {
+            return crate::skin::window::draw(self, piece, at, size, alpha);
+        }
+        self.hud && crate::skin::window::hud(self, piece, at, size, alpha)
+    }
+    fn skinned(&self) -> bool { self.modern }
     fn native_list_scrollbars(&self) -> bool { self.native_list_scrollbars }
     fn note_vscroll(&mut self, bar: vi::ui::VBar) { self.bars.push(bar); }
     fn blit(&mut self, id: u32, flags: u32, at: [i32; 2], a: [i32; 2], b: [i32; 2], mode: i32, alpha: f32) {
@@ -543,7 +674,11 @@ impl Raster for UiRaster<'_> {
     }
 
     fn draw_centered_string(&mut self, at: [i32; 2], color: [f32; 4], s: &[u16], mode: u32) {
-        let w = self.string_width(s);
+        let heading = std::mem::take(&mut self.heading);
+        if heading && self.bare {
+            return;
+        }
+        let w = if heading { self.bold_width(s) } else { self.string_width(s) };
         if w < 0 {
             return;
         }
@@ -554,10 +689,23 @@ impl Raster for UiRaster<'_> {
             0 | 3 => [at[0] - (w >> 1), at[1] - (h >> 1)],
             _ => return,
         };
+        if heading {
+            if crate::skin::stone::on() {
+                // a size down: its letters are wide, and its plate is the game's
+                let at = [at[0] as f32 + w as f32 * (1.0 - TITLE_TEXT) / 2.0, at[1] as f32 + h as f32 * (1.0 - TITLE_TEXT) / 2.0];
+                return self.draw_bold(at, crate::skin::paint::GOLD, s, TITLE_TEXT);
+            }
+            return self.draw_bold(at.map(|v| v as f32), color, s, 1.0);
+        }
         self.text(at, color, s);
     }
 
     fn string_width(&self, s: &[u16]) -> i32 {
+        let w = self.full_width(s);
+        if self.modern && w > 0 { (w as f32 * WINDOW_TEXT).ceil() as i32 } else { w }
+    }
+
+    fn full_width(&self, s: &[u16]) -> i32 {
         self.assets.font.map_or(0, |f| self.ui.fonts[f].string_width(s))
     }
 
@@ -885,3 +1033,9 @@ pub fn window_backdrop(_vui: &vi::ui::Vui, _r: &mut dyn vi::ui::Raster, _width: 
 /// 20261023-080729: "seeing green background bottom part of merchant
 /// screen"); the chat box keeps its own box.
 pub fn chat_strip(_vui: &vi::ui::Vui, _r: &mut dyn vi::ui::Raster, _at: [i32; 2], _size: [i32; 2]) {}
+
+// Stone UI (hook)
+#[path = "stone/ui.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

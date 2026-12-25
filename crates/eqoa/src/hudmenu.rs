@@ -770,6 +770,12 @@ pub struct HudMenus {
     /// The abilities' recast timers as the server sent them (0x00CD), drawn
     /// on their icons with Spell Cooldowns on (petition 2946, `Cooldowns`).
     pub cooldowns: Cooldowns,
+    /// What an ability cannot do now (`extras/play.rs`): the target out of its
+    /// reach, too little power for it.
+    pub cues: BTreeMap<i64, (bool, bool)>,
+    /// The abilities locked out last frame, and those just come ready: when.
+    was_locked: Vec<i64>,
+    ready: BTreeMap<i64, i64>,
     /// The macro gems on the bars (`place_macros`): their names by slot.
     macro_names: BTreeMap<i64, Vec<u16>>,
 }
@@ -947,6 +953,9 @@ impl Default for HudMenus {
             named: false,
             hover: None,
             cooldowns: Cooldowns::default(),
+            cues: BTreeMap::new(),
+            was_locked: Vec::new(),
+            ready: BTreeMap::new(),
             macro_names: BTreeMap::new(),
         }
     }
@@ -1152,6 +1161,7 @@ impl HudMenus {
     fn draw_stacked_inner(&mut self, vui: &Vui, r: &mut dyn Raster, chat_top: i32, left: i32, bars: Bars, layout: Layout, pc_rows: Option<usize>) {
         let pc = pc_rows.is_some();
         self.stacked_hits.clear();
+        self.came_ready();
         let frame = vui.entry(29);
         let s = stacked_px;
         let (cw, ch) = (s(CELL[0]), s(CELL[1]));
@@ -1192,7 +1202,10 @@ impl HudMenus {
                     (column_x[column] + if pc { n * cw } else { (n as f32 * CELL[0] as f32 * STACKED_SCALE).round() as i32 }, y)
                 };
                 let at = [x, y];
-                r.stretch_blit(vui.entry_id(&frame), 0, at, [cw, ch], frame.uv0, frame.uv1, 3, if unavailable { opacity * 0.35 } else { opacity });
+                let faint = if unavailable { opacity * 0.35 } else { opacity };
+                if !r.skin(vi::ui::Skin::Slot(0), at, [cw, ch], faint) {
+                    r.stretch_blit(vui.entry_id(&frame), 0, at, [cw, ch], frame.uv0, frame.uv1, 3, faint);
+                }
                 let e = if unavailable { Entry::default() } else { def.entries.get(n as usize).copied().unwrap_or_default() };
                 let icon = draw_stacked_icon(vui, r, e, at, pc);
                 draw_count(r, &e, [x, y, x + cw, y + ch], 1.0);
@@ -1207,15 +1220,27 @@ impl HudMenus {
                 }
                 // Spell Cooldowns (petition 2946): over the cell's inside on
                 // a computer's bars (the gem's art fills it), else the icon
+                if pc && e.msg == 0x8060000 && let Some(&(far, poor)) = self.cues.get(&e.id) {
+                    r.skin(vi::ui::Skin::Slot(if far && !poor { 3 } else { 4 }), at, [cw, ch], 1.0);
+                }
                 if e.msg == 0x8060000 && e.icon2 != -1 && let Some(left) = self.cooldowns.left(e.id) {
                     let rect = if pc { [x + 2, y + 2, cw - 4, ch - 4] } else { [icon[0], icon[1], s(22), s(22)] };
                     draw_cooldown(vui, r, rect, left);
                 }
+                // come ready: a flash that goes out
+                if pc && let Some(&at_ms) = self.ready.get(&e.id).filter(|_| e.msg == 0x8060000) {
+                    let gone = (self.cooldowns.now - at_ms) as f32 / READY_MS as f32;
+                    if (0.0..1.0).contains(&gone) {
+                        r.skin(vi::ui::Skin::Slot(5), at, [cw, ch], 1.0 - gone);
+                    }
+                }
                 if menu < MENUS && menu == up && n == self.menus[menu].sel {
                     let rect = if pc { [x + 1, y + 1, x + cw - 2, y + ch - 2] } else { [icon[0] - 2, icon[1] - 2, icon[0] + s(22) + 1, icon[1] + s(22) + 1] };
-                    outline(r, rect, [1.0, 0.85, 0.3, 1.0]);
+                    if !(pc && r.skin(vi::ui::Skin::Slot(1), at, [cw, ch], 1.0)) {
+                        outline(r, rect, [1.0, 0.85, 0.3, 1.0]);
+                    }
                 }
-                if pc && self.hover == Some((menu, n)) {
+                if pc && self.hover == Some((menu, n)) && !r.skin(vi::ui::Skin::Slot(2), at, [cw, ch], 1.0) {
                     outline(r, [x, y, x + cw - 1, y + ch - 1], [1.0, 1.0, 1.0, 1.0]);
                 }
                 if pc && (n < 5 || menu >= MENUS) {
@@ -1225,6 +1250,9 @@ impl HudMenus {
                         let key = crate::binds::row_named(&row).and_then(|i| crate::settings::with_binds(|b| b.profile_key(i, true).filter(|k| !k.is_empty()).map(str::to_string)));
                         if let Some((at, scale, label)) = key.and_then(|key| shortcut_label(r, [x, y, x + cw, y + ch], &key, crate::settings::hotkey_label_scale())) {
                             let shadow = shortcut_shadow(scale);
+                            // on a chip of its own: the gem's glints ran into it
+                            let (lw, lh) = (r.string_width(&label) as f32 * scale, r.point_size() as f32 * scale);
+                            r.skin(vi::ui::Skin::Slot(6), [(at[0] - 2.0).round() as i32, (at[1] + lh * 0.14).round() as i32], [(lw + 4.5).round() as i32, (lh * 0.80).round() as i32], 1.0);
                             r.draw_string_scaled([at[0] + shadow, at[1] + shadow], [0.0, 0.0, 0.0, 1.0], &label, scale);
                             r.draw_string_scaled(at, [1.0; 4], &label, scale);
                         }
@@ -1321,6 +1349,7 @@ impl HudMenus {
         let mut x = (c[0] + c[2]) / 2;
         if let Some([lo, hi]) = screen { x = x.min(hi - half).max(lo + half); }
         let y = c[1] - r.point_size() / 2 - 4;
+        tip(r, half, x, y);
         vui.draw_centered_string_ex(r, &text, x, y, [1.0, 1.0, 1.0, 1.0], 0, true);
     }
 
@@ -1384,7 +1413,9 @@ impl HudMenus {
         let icons = if self.live { SLOT_ICONS_LIVE } else { SLOT_ICONS };
         let up = self.up();
         for &(menu, n, c) in &cells {
-            r.stretch_blit(vui.entry_id(&frame), 0, [c[0], c[1]], [c[2] - c[0], c[3] - c[1]], frame.uv0, frame.uv1, 3, opacity);
+            if !r.skin(vi::ui::Skin::Slot(0), [c[0], c[1]], [c[2] - c[0], c[3] - c[1]], opacity) {
+                r.stretch_blit(vui.entry_id(&frame), 0, [c[0], c[1]], [c[2] - c[0], c[3] - c[1]], frame.uv0, frame.uv1, 3, opacity);
+            }
             let e = self.defs[menu].entries.get(n as usize).copied().unwrap_or_default();
             let icon = [c[0] + s(7), c[1] + s(2)];
             if matches!(menu, ITEMS | SECOND_ITEMS) {
@@ -1406,7 +1437,7 @@ impl HudMenus {
                 }
             }
             draw_count(r, &e, c, 1.0);
-            if menu == up && n == self.menus[menu].sel {
+            if menu == up && n == self.menus[menu].sel && !r.skin(vi::ui::Skin::Slot(1), [c[0], c[1]], [c[2] - c[0], c[3] - c[1]], 1.0) {
                 outline(r, [icon[0] - 2, icon[1] - 2, icon[0] + s(22) + 1, icon[1] + s(22) + 1], [1.0, 0.85, 0.3, 1.0]);
             }
         }
@@ -1448,6 +1479,7 @@ impl HudMenus {
         let mut x = (c[0] + c[2]) / 2;
         if let Some([lo, hi]) = screen { x = x.min(hi - half).max(lo + half); }
         let y = c[1] - r.point_size() / 2 - 4;
+        tip(r, half, x, y);
         vui.draw_centered_string_ex(r, &text, x, y, [1.0; 4], 0, true);
     }
 
@@ -1479,6 +1511,7 @@ impl HudMenus {
             x = x.min(hi - half).max(lo + half);
         }
         let y = c[1] - r.point_size() / 2 - 4;
+        tip(r, half, x, y);
         vui.draw_centered_string_ex(r, &text, x, y, [1.0; 4], 0, true);
     }
 
@@ -2720,3 +2753,9 @@ mod tests {
         assert_eq!(h.sel, 0, "no sets on this server: the first bar up");
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/hudmenu.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

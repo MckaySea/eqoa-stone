@@ -1516,3 +1516,7 @@ mod tests {
         assert_eq!((s.child, cues), (SellChild::Form, vec![9]));
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/auction.rs"]
+mod stone_ui;

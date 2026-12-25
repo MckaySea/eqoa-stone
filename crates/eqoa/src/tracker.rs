@@ -184,12 +184,16 @@ pub fn draw(ui: &mut UiRaster, quests: &[TrackedQuest], bottom: i32) -> Option<[
     ui.ui.vertical = Vertical::Top;
     let h = ui.ui.fonts[font].height as f32 * SCALE;
     let step = h + 1.0;
-    let rows = ((bottom.min(COLUMN[3]) - COLUMN[1]).max(0) as f32 / step).floor() as usize;
+    let edge = if crate::skin::stone::on() { 2 * SHEET[1] as i32 } else { 0 };
+    let rows = ((bottom.min(COLUMN[3]) - COLUMN[1] - edge).max(0) as f32 / step).floor() as usize;
     let most = (COLUMN[2] - COLUMN[0]) as f32;
     let shown = {
         let f = &ui.ui.fonts[font];
         lines(quests, rows, most, |s| f.string_width(&vi::ui::wide(s)) as f32 * SCALE)
     };
+    if crate::skin::stone::on() {
+        return draw_sheet(ui, font, &shown, step);
+    }
     let mut y = COLUMN[1] as f32;
     let mut right = COLUMN[0] as f32;
     for l in &shown {
@@ -275,3 +279,9 @@ mod tests {
         assert_eq!(text(&[quest("Unbelievablylongword here", &[])], 10.0), ["Unbelie..."]);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/tracker.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

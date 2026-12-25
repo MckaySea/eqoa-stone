@@ -1,0 +1,2366 @@
+//! The PC interface's additions (`extras`, `chatlook`, `hudlayout`'s handles),
+//! drawn over the world at the size of a desktop's screen, for the eye. Manual,
+//! as `offline_hud_test`'s fixtures; `EQOA_ONLY=<name>` takes one.
+
+use super::*;
+use crate::extras::{marks, toast::Kind};
+
+const SIZE: (u32, u32) = (2560, 1369);
+
+fn thing(name: &str, value: i64, wear: i64, quantity: i64, level: i64, icon: i64) -> net::dump::NetItem {
+    net::dump::NetItem { quantity, equip_slot: -1, quick_slot: -1, cur_hp: 90, item: net::dump::Item { id: name.len() as i64 * 31 + value, name: name.into(), value, wear_slot: wear, level_req: level, max_stack: 20, max_hp: 100, icon, icon2: icon, class_mask: -1, race_mask: -1, desc: "A keepsake of a long road.".into(), ..Default::default() }, ..Default::default() }
+}
+
+fn pack() -> Vec<net::dump::NetItem> {
+    // icons the disc's own abilities have, so that each has a picture
+    let icon = |i: usize| FIXTURE_SPELLS[i % FIXTURE_SPELLS.len()].2;
+    [("Runed Bastard Sword", 5200, 12, 1, 30), ("Cracked Gnoll Fang", 12, 0, 14, 0), ("Traveler's Cloak", 340, 9, 1, 12), ("Rusty Dagger", 8, 12, 1, 1), ("Bone Chips", 2, 0, 20, 0),
+        ("Bracer of the Tides", 2750, 7, 1, 28), ("Healing Potion", 60, 0, 6, 5), ("Tattered Map", 15, 0, 1, 0), ("Oak Short Bow", 890, 14, 1, 20), ("Snake Scales", 4, 0, 18, 0), ("Silver Ring", 410, 5, 1, 10), ("Loaf of Bread", 1, 0, 12, 0)]
+        .into_iter().enumerate().map(|(i, (n, v, w, q, l))| net::dump::NetItem { inv_index: i as u32 + 1, ..thing(n, v, w, q, l, icon(i)) }).collect()
+}
+
+fn build() -> Play {
+    let mut p = fixture_play();
+    p.dump.player.name = "Tarin".into();
+    p.session.conn = None;
+    p.loading.wait = None;
+    p.entities.slots[1].as_mut().unwrap().creature.as_mut().unwrap().name = "Gnoll Scout".into();
+    let actor = |id, name: &str, hp| net::entity::Entity { id, kind: net::entity::TYPE_CREATURE, p19: hp, creature: Some(net::entity::Creature { name: name.into(), p256: 2, ..Default::default() }), ..Default::default() };
+    p.entities.slots[2] = Some(actor(0x300, "Vaelstor", 240));
+    p.entities.slots[3] = Some(actor(0x301, "Sorinthe", 150));
+    p.entities.slots[4] = Some(actor(0x400, "Feral Spirit", 200));
+    p.pet_id = 0x400;
+    p.pet_name = "Feral Spirit".into();
+    let m = |id: u32, name: &str, hp: u8| crate::group::Member { id, name: name.into(), active: true, hp_known: 1, hp, ..Default::default() };
+    p.group.in_group = true;
+    p.group.members = vec![m(0x100, "Tarin", 191), m(0x300, "Vaelstor", 240), m(0x301, "Sorinthe", 150)];
+    p.chat_pending.clear();
+    for (s, c) in [
+        ("Halvor shouts: Yes", [0.25, 1.0, 0.25, 1.0]),
+        ("Mirelda shouts: its very good for what it is for sure, and I would run it again tomorrow", [0.25, 1.0, 0.25, 1.0]),
+        ("Vaelstor: ready when you are", [1.0; 4]),
+        ("Sorinthe tells the group: pulling two, heal me at half", [0.502, 0.502, 1.0, 1.0]),
+        ("Edrulian tells the guild: anyone for Permafrost tonight?", [0.25, 1.0, 0.8, 1.0]),
+        ("You hit Gnoll Scout for 24 damage.", [1.0; 4]),
+        ("You receive 14 tunar.", [1.0; 4]),
+        ("Isolde tells you, 'got room for one more?'", [1.0, 0.498, 1.0, 1.0]),
+        ("Thornwick shouts: LFG 35 cleric", [0.25, 1.0, 0.25, 1.0]),
+    ] {
+        p.add_chat(s.into(), c);
+    }
+    let goal = |t: &str, have, need| net::session::QuestGoal { text: t.into(), have, need };
+    p.session.quest_progress = vec![
+        net::session::TrackedQuest { name: "Froglok Scalps".into(), goals: vec![goal("Froglok Scalp", 1, 4)], ability: false },
+        net::session::TrackedQuest { name: "Specialization".into(), goals: vec![goal("Bag of seeds", 3, 3), goal("Speak with Kellina", 0, 0)], ability: true },
+    ];
+    p.dump.inventory.items = pack();
+    p.dump.player.p34 = 4210;
+    p
+}
+
+fn take(lib: &mut esf::Library, src: &crate::viewer::Source, out: &std::path::Path, name: &str, ms: u32, p: Play) {
+    if std::env::var("EQOA_ONLY").is_ok_and(|o| !name.contains(&o)) {
+        return;
+    }
+    let script = crate::viewer::Script { ms: ms as _, controls: Default::default() };
+    crate::viewer::shot_with(lib, src, None, Some(script), SIZE, out.join(format!("ui-{name}.png")).to_str().unwrap(), Some(p)).expect("capture");
+}
+
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_modern_ui_png() {
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let icons = item_icons(&lib);
+    let mut shot = |name: &str, ms: u32, p: Play| take(&mut lib, &src, &out, name, ms, p);
+    // the HUD as it is played: the unit frames' column, the chat's tabs
+    shot("hud", 1500, build());
+    // the Icon Bar with the mouse on one, a window of another up
+    let mut p = build();
+    up(&mut p, &Win::Bags);
+    p.extras.pointer = Some([680.0, 429.0]);
+    shot("icons", 1500, p);
+    // the flat theme, its own faces and shapes
+    let stone = crate::settings::client();
+    crate::settings::set_client(stone.clone().stone_with(|s| s.theme = crate::skin::stone::Theme::Slate));
+    shot("slate", 1500, build());
+    crate::settings::set_client(stone);
+    // the handles: the pointer on the minimap's place and on the chat
+    for (name, at) in [("handles-chat", [-40.0, 400.0]), ("handles-pet", [30.0, 78.0])] {
+        let mut p = build();
+        p.extras.pointer = Some(at);
+        shot(name, 1500, p);
+    }
+    // what the player has on the target, timed: a few with the mouse on one, then as
+    // many as there can be with the Target of Target under them
+    let harms = |p: &mut Play, n: usize| {
+        let fx = [("Clashing Verses", 3, 92_000), ("Root", 5, 26_000), ("Unstable Mixture", 0, 5_400), ("Fire Bolt", 7, 640_000), ("Nimble Strike", 1, 48_000), ("Chant of Battle", 2, net::buffs::NO_END)];
+        let on = (0..n).map(|k| {
+            let (name, icon, left_ms) = fx[k % fx.len()];
+            net::session::NpcDebuff { icon: FIXTURE_SPELLS[icon].2 as u32, whose: u8::from(k == 3), left_ms, name: name.into() }
+        });
+        p.session.npc_debuffs = vec![(p.target, on.collect())];
+        p.session.npc_debuffs_at = p.session.now();
+        p.session.buffs_offer = true;
+        p.session.buffs = [("Minor Healing", 4, 95_000), ("Excite", 6, 1_700_000), ("Chant of Battle", 2, 41_000)].map(|(name, icon, left_ms)| net::buffs::Line { whose: net::buffs::ON_PLAYER, removable: true, id: icon as u32 + 1, icon: FIXTURE_SPELLS[icon].2 as u32, left_ms, name: name.into(), stacks: 0 }).to_vec();
+        p.session.buffs_at = p.session.now();
+    };
+    let kept = crate::settings::client();
+    for (name, theme, n) in [("harms", kept.theme, 5), ("harms-ally", kept.theme, 3), ("harms-most", kept.theme, 12), ("harms-slate", crate::skin::stone::Theme::Slate, 5)] {
+        crate::settings::set_client(crate::settings::ClientOptions { target_of_target_bar: n == 12, ..kept.clone() }.stone_with(|s| s.theme = theme));
+        let mut p = build();
+        harms(&mut p, n);
+        p.pointer = (name != "harms-most").then_some((1640.0, 195.0));
+        if name == "harms-ally" {
+            assert!(p.pick_ally(0x301));
+        }
+        if n == 12 {
+            let (at, world) = (p.target, p.player.world as u8);
+            p.entities.slots[1].as_mut().unwrap().creature.as_mut().unwrap().target = 0x100;
+            let mut king = vec![11, 1, 0, 0, 0];
+            king.extend_from_slice(&at.to_le_bytes());
+            king.extend_from_slice(&[world, 9]);
+            p.cutscene.message(&king, 0);
+        }
+        shot(name, 1500, p);
+    }
+    crate::settings::set_client(kept);
+    // a teammate picked for the heals, the enemy the target
+    let mut p = build();
+    assert!(p.pick_ally(0x301));
+    p.add_chat("Sorinthe: thanks".into(), [1.0; 4]);
+    shot("ally", 1500, p);
+    let mut p = build();
+    p.stats.stat[7] = 160;
+    p.notice_item(&thing("Runed Bastard Sword", 1, 12, 1, 30, FIXTURE_SPELLS[1].2), "Looted");
+    p.notice_item(&thing("Bone Chips", 1, 0, 4, 0, FIXTURE_SPELLS[4].2), "Looted");
+    p.notice(Kind::Level, "Level up", "You are now level 36");
+    p.notice(Kind::Mail, "Mail", "You have new mail");
+    p.notice(Kind::Quest, "New quest", "Froglok Scalps");
+    shot("notices", 900, p);
+    let mut p = build();
+    p.open_player_menu("Vaelstor", Some(0x300), [120.0, 150.0]);
+    shot("player", 1500, p);
+    marks::testing(&[("bone chips", marks::Mark::Junk), ("rusty dagger", marks::Mark::Junk), ("runed bastard sword", marks::Mark::Locked)]);
+    let mut p = build();
+    p.npcw.shop = crate::merchant::Shop { id: Some(0x500), sell_rate: 100, buy_rate: 40, wares: net::dump::ItemList { p04: 0, items: pack().into_iter().rev().take(9).collect() }, greeting: crate::ui::wide("Merchant Tolvan\nFine goods for the road."), pending: false };
+    p.npcw.merchant_open = true;
+    p.mode = 10;
+    p.extras.pick_at = Some(([520.0, 189.0], false));
+    shot("merchant", 1500, p);
+    let mut p = build();
+    p.npcw.shop = crate::merchant::Shop { id: Some(0x500), sell_rate: 100, buy_rate: 40, wares: net::dump::ItemList { p04: 0, items: pack().into_iter().rev().take(9).collect() }, greeting: Vec::new(), pending: false };
+    p.npcw.merchant_open = true;
+    p.mode = 10;
+    p.extras.pick_at = Some(([520.0, 123.0], true));
+    shot("merchant-howmany", 1500, p);
+    let mut p = build();
+    p.dump.bank.items.items = pack().into_iter().skip(4).collect();
+    p.dump.player.p38 = 88_120;
+    p.bank_opcode(0x124D, &[]);
+    shot("bank", 1500, p);
+    for (name, which, words) in [
+        ("find-place", crate::extras::finder::Which::Places, "qeynos"),
+        ("find-near", crate::extras::finder::Which::Nearby, ""),
+    ] {
+        let mut p = build();
+        p.extras.finds = Some((which, words));
+        shot(name, 1500, p);
+    }
+    for (name, wins, at) in FLOATS {
+        let mut p = build();
+        dress(&mut p, &icons);
+        for w in wins {
+            up(&mut p, w);
+        }
+        p.extras.float_at = at;
+        if name.contains("least") {
+            for (i, w) in wins.iter().enumerate() {
+                let at = [[0.0, 0.0], [1.0, 0.0], [1.0, 0.9], [0.1, 0.95]][i];
+                let size = Some(w.least());
+                p.floats.place(*w);
+                p.floats.places.insert(*w, crate::floats::Place { at, percent: 100, size });
+            }
+        }
+        let theme = if name.starts_with("float-slate") { crate::skin::stone::Theme::Slate } else { crate::skin::stone::Theme::Stone };
+        crate::settings::set_client(crate::settings::client().stone_with(|s| s.theme = theme));
+        match name {
+            "float-menu" => {
+                p.floats.menu = Some(crate::floats::Menu { item: 5, at: [490.0, 215.0], rows: vec![("Put On", crate::floats::Do::Use), ("Quick Slot 3", crate::floats::Do::Quick(2)), ("Link in Chat", crate::floats::Do::Link), ("Mark as Junk", crate::floats::Do::Junk), ("Lock", crate::floats::Do::Lock), ("Destroy", crate::floats::Do::Destroy)] });
+            }
+            "float-auction-slots" => p.floats.house.open = Some(0),
+            "float-auction-bids" => {
+                p.floats.house.go(crate::floats::auction::BIDS);
+                p.floats.house.want = None;
+                p.floats.house.found[2] = p.floats.house.found[0].clone();
+                p.floats.house.found[2].lots.retain(|l| matches!(l.it.lot_id, 900 | 898));
+                p.floats.house.choose(898);
+            }
+            "float-auction-sell" => {
+                p.floats.house.go(crate::floats::auction::SELL);
+                let it = p.dump.bank.items.items.iter().find(|i| i.quantity > 1).unwrap().clone();
+                p.floats.house.put(&it);
+            }
+            "float-pick" => p.floats.picker = Some(crate::floats::Picker { ability: 3, at: [300.0, 200.0] }),
+            "float-settings" | "float-slate-settings" => p.floats.settings.choose(3),
+            "float-settings-sound" => p.floats.settings.choose(1),
+            "float-settings-keys" => p.floats.settings.choose(crate::options::groups().len() - 2),
+            "float-settings-find" => p.floats.settings.field.text = "health".into(),
+            "float-loot-full" => {
+                let cap = crate::inventory::pack_cap();
+                while p.dump.inventory.items.len() < cap {
+                    let n = p.dump.inventory.items.len();
+                    p.dump.inventory.items.push(net::dump::NetItem { inv_index: 2000 + n as u32, ..thing(&format!("Odd Stone {n}"), 1, -1, 1, 0, icons[n % icons.len()]) });
+                }
+                p.npcw.corpse.as_mut().unwrap().items[2].item.lore = 1;
+                let twin = p.npcw.corpse.as_ref().unwrap().items[2].item.id;
+                p.dump.inventory.items[30].item.id = twin;
+            }
+            "float-loot-master" => {
+                let names = ["Tarin", "Vaelstor", "Sorinthe", "Mirelda", "Halvor", "Thornwick", "Edrulian", "Darkness", "Isolde", "Kestrila", "Fenwyck", "Annabel"];
+                p.npcw.loot.ml.set(Some(net::raid::MasterLoot { seconds: 90, members: names.iter().enumerate().map(|(i, n)| (0x700 + i as u32, n.to_string())).collect() }));
+                p.floats.loot.picked = Some(803);
+            }
+            "float-char-full" => {
+                for (n, i) in p.dump.inventory.items.iter_mut().enumerate() {
+                    i.item.stats = [(0, 15), (1, 12), (2, 4), (4, 9), (8, 60), (10, 25), (14, 138), (24, 8), (12, 2), (25, 10)].map(|(id, value)| net::dump::ItemStat { id, value: if n % 2 == 0 { value } else { value * 2 - 11 } }).to_vec();
+                    (i.item.no_trade, i.item.durability) = (1, 50);
+                    i.item.desc = "Taken from the vault beneath the frozen keep, it hums softly when its bearer is near the northern lights.".into();
+                }
+            }
+            "float-char-mods" | "float-slate-mods" => modified(&mut p),
+            "float-char" | "float-slate-char" => {
+                let it = p.dump.inventory.items.iter_mut().find(|i| i.item.name == "Studded Tunic").unwrap();
+                it.item.stats = [(0, 15), (1, 12), (2, 4), (8, 60), (10, 25), (14, 138), (24, 8), (12, 2)].map(|(id, value)| net::dump::ItemStat { id, value }).to_vec();
+                (it.item.no_trade, it.item.durability) = (1, 50);
+            }
+            "float-drops-open" => {
+                let key = p.floats.drops.lines.iter().find_map(|l| if let crate::floats::drops::Line::Many { key, .. } = l { Some(key.clone()) } else { None });
+                p.floats.drops.toggle(&key.unwrap_or_else(|| "Forest, uncommon: one of 24 items3".into()));
+                p.floats.drops.top = 5;
+            }
+            "float-drops-class" => p.floats.drops.sift.toggle(crate::floats::sift::Pick::Class),
+            "float-drops-slot" => {
+                let s = &mut p.floats.drops.sift;
+                s.choose(crate::floats::sift::Pick::Class, 13);
+                (s.levels, s.picked[1]) = ([Some(10), Some(25)], 0);
+                s.toggle(crate::floats::sift::Pick::Slot);
+            }
+            "float-drops-chance" => p.floats.drops.sift.toggle(crate::floats::sift::Pick::Band),
+            "float-drops-set" => {
+                let s = &mut p.floats.drops.sift;
+                s.choose(crate::floats::sift::Pick::Class, 13);
+                s.levels = [Some(10), Some(25)];
+                s.type_level(1);
+                s.num.text = "25".into();
+            }
+            "float-drops-none" => {
+                let s = &mut p.floats.drops.sift;
+                s.choose(crate::floats::sift::Pick::Race, 5);
+                s.levels = [Some(55), None];
+            }
+            "float-drops-least" => {
+                p.floats.drops.sift.choose(crate::floats::sift::Pick::Class, 3);
+                p.floats.drops.sift.toggle(crate::floats::sift::Pick::Slot);
+            }
+            "float-find" | "float-slate-find" => p.floats.find.field.text = "gnoll".into(),
+            "float-find-item" => p.find_item("Icebear Fetish"),
+            "float-find-quest" => (p.floats.find.field.text, p.floats.find.tab) = ("venathorn".into(), 6),
+            "float-find-spells" => (p.floats.find.field.text, p.floats.find.tab) = ("wizard fire".into(), 4),
+            "float-escape-find" => {
+                p.floats.escape.field.text = "invite".into();
+            }
+            "float-merchant-many" => {
+                p.floats.count = Some(crate::floats::count::Count::new("Healing Potion", icons[2], "Buy", crate::floats::count::What::Buy(5), 6, 20, Some(66)));
+            }
+            "float-merchant" => marks::testing(&[("bone chips", marks::Mark::Junk), ("rusty dagger", marks::Mark::Junk)]),
+            "float-trade" => p.npcw.trade.they_accepted = true,
+            "float-ask" => {
+                let answers = [("Destroy One", 1), ("Destroy All 20", 20), ("Keep It", 0)];
+                p.floats.ask = Some(crate::floats::Ask { words: "Destroy Bone Chips? This cannot be undone.".into(), answers: answers.into_iter().map(|(w, n)| (w.to_string(), crate::floats::Answer::Destroy(5, n))).collect() });
+            }
+            _ => {}
+        }
+        shot(name, 2600, p);
+    }
+    for (name, keys) in [("inventory", "odde"), ("palette", "")] {
+        unsafe { std::env::set_var("EQOA_START_KEYS", keys) };
+        let mut p = build();
+        if name == "palette" {
+            p.extras.typed = Some("m".into());
+        }
+        shot(name, 3200, p);
+    }
+    unsafe { std::env::remove_var("EQOA_START_KEYS") };
+    crate::settings::testing::reset(false);
+}
+
+use crate::floats::Win;
+
+/// The pop-up windows' shots: which are up, and where the pointer is.
+const FLOATS: [(&str, &[Win], Option<[f32; 2]>); 56] = [
+    ("float-bags", &[Win::Character, Win::Bags], Some([610.0, 205.0])),
+    ("float-char", &[Win::Character], Some([85.9, 181.4])),
+    ("float-char-full", &[Win::Character, Win::Bags], Some([610.0, 205.0])),
+    ("float-slate-char", &[Win::Character], Some([85.9, 181.4])),
+    ("float-char-mods", &[Win::Character], Some([237.0, 338.0])),
+    ("float-slate-mods", &[Win::Character], Some([237.0, 349.0])),
+    ("float-abilities", &[Win::Quests, Win::Abilities], Some([190.0, 190.0])),
+    ("float-lists", &[Win::Guild, Win::Friends], None),
+    ("float-who", &[Win::Ignore, Win::Who], Some([330.0, 210.0])),
+    ("float-group", &[Win::Group], Some([170.0, 200.0])),
+    ("float-factions", &[Win::Factions], Some([330.0, 220.0])),
+    ("float-guild", &[Win::Quests, Win::Guild], Some([300.0, 240.0])),
+    ("float-menu", &[Win::Guild, Win::Bags], Some([500.0, 215.0])),
+    ("float-ask", &[Win::Character, Win::Bags], None),
+    ("float-pick", &[Win::Abilities], Some([426.0, 233.0])),
+    ("float-mastery", &[Win::Mastery], Some([150.0, 212.0])),
+    ("float-auction", &[Win::Auction], Some([420.0, 190.0])),
+    ("float-auction-slots", &[Win::Auction], Some([210.0, 260.0])),
+    ("float-auction-bids", &[Win::Auction], Some([300.0, 420.0])),
+    ("float-auction-sell", &[Win::Auction], Some([500.0, 230.0])),
+    ("float-least-3", &[Win::Auction], None),
+    // each as small as it goes
+    ("float-least-1", &[Win::Mastery, Win::Quests, Win::Guild, Win::Friends], None),
+    ("float-least-2", &[Win::Group, Win::Factions, Win::Abilities, Win::Bags], None),
+    ("float-slate", &[Win::Quests, Win::Group], None),
+    ("float-escape", &[Win::Menu], Some([420.0, 190.0])),
+    ("float-escape-find", &[Win::Menu], None),
+    ("float-merchant", &[Win::Merchant], Some([200.0, 200.0])),
+    ("float-merchant-many", &[Win::Merchant], Some([300.0, 190.0])),
+    ("float-bank", &[Win::Bank], Some([610.0, 205.0])),
+    ("float-trade", &[Win::Trade], Some([180.0, 190.0])),
+    ("float-slate-shop", &[Win::Merchant], None),
+    ("float-least-4", &[Win::Menu, Win::Merchant], None),
+    ("float-settings", &[Win::Options], Some([400.0, 232.0])),
+    ("float-settings-sound", &[Win::Options], Some([470.0, 160.0])),
+    ("float-settings-keys", &[Win::Options], Some([450.0, 200.0])),
+    ("float-settings-find", &[Win::Options], None),
+    ("float-training", &[Win::Training], Some([150.0, 170.0])),
+    ("float-least-5", &[Win::Options, Win::Training], None),
+    ("float-slate-settings", &[Win::Options], None),
+    ("float-loot", &[Win::Loot], Some([330.0, 206.0])),
+    ("float-loot-full", &[Win::Loot], Some([330.0, 180.0])),
+    ("float-loot-master", &[Win::Loot], Some([495.0, 214.0])),
+    ("float-slate-loot", &[Win::Loot], None),
+    ("float-drops", &[Win::Drops], Some([430.0, 190.0])),
+    ("float-drops-open", &[Win::Drops], Some([430.0, 246.0])),
+    ("float-drops-class", &[Win::Drops], Some([404.0, 236.0])),
+    ("float-drops-slot", &[Win::Drops], Some([470.0, 262.0])),
+    ("float-drops-chance", &[Win::Drops], None),
+    ("float-drops-set", &[Win::Drops], None),
+    ("float-drops-none", &[Win::Drops], None),
+    ("float-drops-least", &[Win::Drops], None),
+    ("float-find", &[Win::Find], Some([200.0, 200.0])),
+    ("float-find-item", &[Win::Find], None),
+    ("float-find-quest", &[Win::Find], None),
+    ("float-find-spells", &[Win::Find], None),
+    ("float-slate-find", &[Win::Find, Win::Drops], None),
+];
+
+/// The disc's own pictures of things (114 by 44 of 128 by 64).
+fn item_icons(lib: &esf::Library) -> Vec<i64> {
+    let f = &lib.files[lib.file_named("ITEMICON.ESF").unwrap()].1;
+    f.surfaces.iter().filter(|s| s.width == 128 && s.height == 64).map(|s| i64::from(s.dict_id)).collect()
+}
+
+/// The fixture's things with real pictures, some of them worn, and the player in
+/// them.
+fn dress(p: &mut Play, icons: &[i64]) {
+    let worn = [("Iron Helm", 1, 0), ("Ring of the Tides", 8, 9), ("Traveler's Cloak", 9, 11), ("Studded Tunic", 5, 5), ("Studded Leggings", 10, 12), ("Studded Boots", 11, 13), ("Leather Gloves", 19, 1), ("Bracers of Might", 7, 8), ("Oak Short Bow", 16, 18), ("Runed Bastard Sword", 12, 14), ("Round Shield", 13, 17)];
+    for (k, (name, wear, slot)) in worn.into_iter().enumerate() {
+        let mut it = thing(name, 100 + k as i64, wear, 1, 10, 0);
+        it.equip_slot = slot;
+        it.inv_index = 100 + k as u32;
+        it.item.stats = vec![net::dump::ItemStat { id: 0, value: 4 }, net::dump::ItemStat { id: 1, value: 2 }];
+        p.dump.inventory.items.push(it);
+    }
+    for (k, it) in p.dump.inventory.items.iter_mut().enumerate() {
+        let icon = icons[(k * 37 + 11) % icons.len()];
+        (it.item.icon, it.item.icon2) = (icon, icon);
+    }
+    p.quests.titles = p.session.quest_progress.iter().map(|q| crate::ui::wide(&q.name)).collect();
+    for (k, v) in [75, 82, 60, 71, 45, 40, 38].into_iter().enumerate() {
+        (p.stats.stat[k], p.stats.base[k]) = (v + 6 * (k as i32 % 3 - 1), v);
+    }
+    p.stats.stat[14] = 412;
+    for (k, n) in ["Vaelstor", "Sorinthe", "Darkness", "Mirelda", "Thornwick", "Halvor", "Edrulian"].into_iter().enumerate() {
+        let (id, level, class, online) = (k as i32 + 1, 60 - 7 * k as i32, (k as i32 * 3) % 15, k % 3 != 2);
+        p.buddies.map.insert(id, crate::social::Buddy { id, name: n.into(), class, race: k as i32 % 9, level, online, world: "Knights of Qeynos".into() });
+        p.guild.members.insert(id, crate::guild::Member { id, name: n.into(), class, race: k as i32 % 9, level, rank: (k as i32 + 1) % 4, online });
+        p.who.list.push(crate::wholist::WhoRow { race: k as u8 % 9, class: class as u8, level: level as u8, name: n.into(), x1c: 0x900 + k as u32 });
+    }
+    p.guild.in_guild = true;
+    p.guild.motd = "Permafrost tonight at nine, bring cold gear.".into();
+    p.ignore.list.push(crate::social::IgnoreRow { name: "Goldseller".into(), id: 5 });
+    p.floats.people.entry(Win::Friends).or_default().chosen = Some("Vaelstor".into());
+    p.floats.people.entry(Win::Who).or_default().chosen = Some("Mirelda".into());
+    for a in p.abilities.values_mut().filter(|a| a.id > 26) {
+        (a.valid, a.slot) = (0, -1);
+    }
+}
+
+/// Masteries and a buff that change the offence and the defence, and what a server
+/// says they come to.
+fn modified(p: &mut Play) {
+    (p.cm.m.stats[19], p.cm.m.stats[20]) = (4, -2);
+    p.session.buffs_offer = true;
+    p.session.buffs = [("Hero's Mantle", 1), ("Center", 4)].map(|(name, icon)| net::buffs::Line { whose: net::buffs::ON_PLAYER, removable: true, id: icon as u32 + 1, icon: FIXTURE_SPELLS[icon].2 as u32, left_ms: net::buffs::NO_END, name: name.into(), stacks: 0 }).to_vec();
+    p.session.buffs_at = p.session.now();
+    p.session.stat_figures = net::statfig::Figures { melee: Some([118, 306]), ranged: None, defence: Some([42, 171]) };
+}
+
+/// Some masteries: one owned, some to be had, one opened.
+fn masteries(p: &mut Play) {
+    use crate::classmastery::{Node, Skill};
+    p.floats.mastery.open();
+    let sk = |id: i32, parent: i32, name: &str, cost: i32, on: bool, known: bool| Skill { x00: id, on, known: known as i32, id, parent, category: 0, cost, name: crate::ui::wide(name) };
+    p.cm.skills = vec![
+        sk(1, 0, "Endurance I", 1, true, true),
+        sk(2, 1, "Endurance II", 2, false, true),
+        sk(3, 2, "Endurance III", 3, false, true),
+        sk(4, 0, "Beauty I", 1, true, true),
+        sk(5, 0, "Fleet of Foot", 4, false, true),
+        sk(6, 0, "Iron Will", 2, false, true),
+        sk(7, 0, "Natural Healing", 9, false, true),
+        sk(8, 0, "Quick Study", 1, true, true),
+        sk(9, 0, "Hidden", 6, false, false),
+        sk(10, 0, "Hidden", 6, false, false),
+    ];
+    (p.cm.m.x0c, p.cm.m.x10, p.cm.m.x08) = (7, 12, 40);
+    p.cm.base = [75, 82, 60, 71, 45, 40, 38];
+    let mut n = Node { x08: 2, x05: 1, x11: 20, x18: 10, title: crate::ui::wide("Endurance II"), ..Default::default() };
+    n.text = crate::ui::wide("Long marches have hardened you. Your stamina and your health are greater than others of your kind.");
+    n.mins[1] = 80;
+    n.reqs = vec![(1, 10), (14, 50), (16, 2)];
+    n.entries = vec![(crate::ui::wide("Second Wind"), 1)];
+    n.lines = vec![crate::ui::wide("Endurance I")];
+    p.cm.node = Some(n);
+    p.floats.mastery.choose(2);
+    // asked about, and answered
+    let _ = p.floats.mastery.settle(&p.cm, false);
+}
+
+/// `w` among the pop-ups, as its key brings it up.
+fn up(p: &mut Play, w: &Win) {
+    p.floats.raise(*w);
+    match w {
+        Win::Group => {
+            p.floats.groups.open(false, (17, 31));
+            (p.floats.groups.picked, p.floats.groups.asked) = ([1 << 9 | 1 << 7, 0], true);
+            p.session.group_reg = Some(net::session::GroupReg { registered: true, invites_open: false, members_invite: false });
+            for (k, n) in ["Mirelda", "Thornwick", "Isolde", "Kestrila", "Fenwyck"].into_iter().enumerate() {
+                let k = k as i32;
+                p.live.part.found.push(crate::groupsearch::Found { name: n.into(), race: k * 2 % 10, class: [9, 7][k as usize % 2], level: 18 + 3 * k as u8, id: 0x900 + k as u32, ..Default::default() });
+            }
+            p.floats.people.entry(Win::Group).or_default().chosen = Some("Isolde".into());
+        }
+        Win::Factions => {
+            let s = &mut p.floats.standings;
+            s.begin();
+            let all = [("Freeport Militia", -1240), ("Knights of Qeynos", 812), ("Guards of Qeynos", 455), ("Dark Bargainers", -410), ("Highpass Guards", 60), ("Merchants of Qeynos", 220), ("Clan Runnyeye", -760), ("Deathfist Orcs", -2000), ("Arcane Scientists", -180), ("Steel Warriors", 0), ("Residents of Rivervale", 1650), ("Coalition of Tradefolk", -35), ("Priests of Life", 330), ("Wolves of the North", 140), ("Mayor Gubbin", 95), ("Kelethin Merchants", 12), ("Emerald Warriors", -5), ("Circle of Unseen Hands", -640)];
+            s.take(0, 1, &all.map(|(n, v)| (crate::ui::wide(n), v)));
+            s.chosen = Some("Highpass Guards".into());
+            p.faction_follow.set("Knights of Qeynos");
+        }
+        Win::Mastery => masteries(p),
+        Win::Auction => auctions(p),
+        // as the server brings each up: beside the bags
+        Win::Merchant => {
+            p.floats.close(Win::Merchant);
+            p.npcw.shop = tolvan();
+            p.mode = 10;
+        }
+        Win::Bank => {
+            p.floats.close(Win::Bank);
+            p.dump.bank.items.items = pack().into_iter().skip(3).map(|mut it| { it.inv_index += 500; it }).collect();
+            p.dump.player.p38 = 88_120;
+            p.dump.bank.p78cc = true;
+            p.mode = 11;
+        }
+        Win::Loot => {
+            p.floats.close(Win::Loot);
+            p.npcw.corpse = Some(remains());
+            p.floats.loot = Default::default();
+            p.floats.loot.asked = 0x200;
+            p.floats.pointer = Some([330.0, 180.0]);
+            p.floats.raise(Win::Loot);
+            p.adopt_loot();
+            // the target's name, the target's place
+            p.floats.loot.who = None;
+        }
+        Win::Find => {
+            p.floats.close(Win::Find);
+            p.open_find();
+        }
+        Win::Drops => {
+            p.mobwnd.open(0x300, "Gnoll Scout");
+            p.mobwnd.record(net::mobdetails::Answer { id: 0x300, status: net::mobdetails::Status::Shown, details: Some(gnoll()) });
+            p.open_drops(0x300);
+        }
+        Win::Options => {
+            p.options_wnd.begin_pop(&p.options);
+            p.floats.settings.begun = true;
+        }
+        Win::Training => {
+            for (k, v) in [75, 62, 48, 51, 40, 38, 33].into_iter().enumerate() {
+                p.stats.base[k] = v;
+                p.stats.stat[k] = v + [12, 6, 0, 3, 0, 0, 0][k];
+            }
+            (p.dump.player.p40, p.dump.player.p44) = (12, 120);
+            p.floats.training.add = [3, 2, 0, 0, 0, 0, 0];
+        }
+        Win::Trade => {
+            p.floats.close(Win::Trade);
+            p.npcw.trade_state.with = 0x300;
+            p.npcw.trade_state.partner = 0x300;
+            p.npcw.trade_state.asked = true;
+            p.npcw.trade_state.setup(&p.dump.inventory, p.dump.player.p34 as i32);
+            p.npcw.trade_state.add_slot(1, 1);
+            p.npcw.trade_state.add_slot(2, 9);
+            p.npcw.trade_state.set_money(250, 4210);
+            for (k, it) in pack().into_iter().skip(5).take(3).enumerate() {
+                p.npcw.trade_state.add_item(net::dump::NetItem { inv_index: 700 + k as u32, ..it });
+            }
+            p.npcw.trade_state.their_money = 1200;
+            p.mode = 15;
+        }
+        _ => {}
+    }
+}
+
+/// What a server says a gnoll drops.
+fn gnoll() -> net::mobdetails::Details {
+    use net::mobdetails::{Details, Row, Source};
+    let row = |source, chance, pattern, text: &str| Row { source, chance, pattern, text: text.into() };
+    Details {
+        name: "Gnoll Scout".into(),
+        level: 14,
+        class: "Ranger".into(),
+        con: 3,
+        hp: 412,
+        max_hp: 610,
+        lines: vec!["Hits for 18 to 41, sees from 12.".into()],
+        rows: vec![
+            row(Source::Own, 10000, 1, "Rusty Dagger"),
+            row(Source::Table, 5100, 2, "Cracked Gnoll Fang"),
+            row(Source::Table, 3000, 3, "Bone Chips"),
+            row(Source::Category, 1450, 0, "Forest, uncommon: one of 24 items"),
+            row(Source::Table, 900, 4, "Deer Horn"),
+            row(Source::Table, 420, 5, "Green Globe of Living"),
+            row(Source::Table, 85, 6, "Deathfist Tunic"),
+            row(Source::Category, 40, 0, "rare: one of 120 items"),
+            row(Source::Quest, 5000, 7, "Slashed Belt (your quest)"),
+        ],
+        left_out: false,
+    }
+}
+
+/// What a gnoll had on it.
+fn remains() -> net::dump::ItemList {
+    let p = pack();
+    let take = |i: usize, q: i64| net::dump::NetItem { inv_index: 800 + i as u32, quantity: q, ..p[i].clone() };
+    let mut items = vec![take(4, 3), take(1, 2), take(5, 1), take(3, 1), take(8, 1)];
+    items[2].item.no_trade = 1;
+    items[2].item.wear_slot = -1;
+    (items[0].item.wear_slot, items[1].item.wear_slot) = (-1, -1);
+    net::dump::ItemList { p04: 0, items }
+}
+
+/// A merchant with a few things to sell.
+fn tolvan() -> crate::merchant::Shop {
+    crate::merchant::Shop { id: Some(0x500), sell_rate: 40, buy_rate: 110, wares: net::dump::ItemList { p04: 0, items: pack().into_iter().rev().collect() }, greeting: crate::ui::wide("Well met, %p. Fine goods for the road, and a fair price for whatever you have found on it."), pending: false }
+}
+
+/// The auction house with a page of a search in it, two of them bid on, and a banker
+/// beside the player.
+fn auctions(p: &mut Play) {
+    let now = p.session.now() as i64;
+    // prices of each item, as the server has them
+    crate::live::set_features(crate::live::Features(Some(0xFF)));
+    p.dump.bank.p78cc = true;
+    p.dump.player.p38 = 88_120;
+    let things: Vec<_> = p.dump.inventory.items.iter().filter(|i| i.equip_slot == -1).cloned().map(|mut i| { i.item.rent = 1; i }).collect();
+    p.dump.bank.items.items = things.clone();
+    p.dump.bank.bids = vec![net::dump::Bid { auction_id: 900, x08: 150, x10: 150, x0c: 1, ..Default::default() }, net::dump::Bid { auction_id: 898, x08: 900, x0c: 1, ..Default::default() }];
+    p.entities.slots[4].as_mut().unwrap().pos = p.floats.here;
+    p.bank.banker = Some(0x400);
+    p.floats.house = Default::default();
+    p.open_house(crate::floats::auction::BROWSE);
+    p.floats.house.want = None;
+    p.floats.house.waiting = Some((crate::floats::auction::Want::Search, now));
+    let sellers = ["Vaelstor", "Mirelda", "Darkness", "Fenwyck", "Halvor"];
+    let a = &mut p.bank.auction;
+    a.results = things.iter().enumerate().map(|(i, t)| {
+        let v = t.item.value.max(1) * 3;
+        net::dump::AuctionItem { lot_id: 900 - i as i64, quantity: t.quantity, cur_hp: 90, p2f4: v, p2f8: v * [2, 3, 5][i % 3], p2fc: 1000 + [44, 131, 760, 2990, 4100, 1505, 305][i % 7], seller: sellers[i % 5].into(), item: t.item.clone(), ..Default::default() }
+    }).collect();
+    let n = a.results.len();
+    a.cols = [vec![0; n], (0..n).map(|i| if i % 3 == 0 { a.results[i].p2f4 + 12 } else { -1 }).collect(), (0..n).map(|i| a.results[i].p2f4 + if i % 3 == 0 { 13 } else { 0 }).collect()];
+    (a.minutes, a.arrived, a.p7860) = (1000, now, 0);
+    p.house_told(&[129]);
+    (p.floats.house.found[0].more, p.floats.house.want) = (false, None);
+    p.floats.house.choose(897);
+}
+
+/// A window's key leaves the camera alone: one opened from play is not a menu closed,
+/// with the camera of the last time that was up; and the auction house by hand.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_auction_house_by_hand() {
+    use crate::extras::field::Typed;
+    use crate::floats::auction::{self as house, Do, Line};
+    use crate::floats::Act;
+    let mut d = Desk::new();
+    let sent = |d: &mut Desk| std::mem::take(d.p.session.record.get_or_insert_with(Vec::new)).into_iter().map(|m| format!("{m:?}")).collect::<Vec<_>>();
+    // the login's own connection, for what is sent to be seen
+    d.p.session.conn = fixture_play().session.conn;
+    // the group search is the live client's
+    crate::live::set_features(crate::live::Features(Some(0xFF)));
+    for letter in ['K', 'L', 'P'] {
+        // framed by the Escape menu and let go of, then the camera moved since
+        (d.p.race_framed, d.p.cam_preset) = (true, crate::camstyle::save(&d.w.cam));
+        d.p.race_frame_due.push(false);
+        d.p.start_menu_camera(&mut d.w.cam, &mut d.w.scene);
+        d.w.cam.set_orbit_distance(F::new(5.5));
+        d.p.dump.bank.p78cc = true;
+        let was = d.w.cam.cur.dist.0;
+        assert!(d.p.open_window(SHORTCUTS.iter().position(|s| s.0 == letter).unwrap()), "{letter}");
+        assert_eq!(d.p.mode, 0, "{letter}: play is not left for it");
+        d.p.start_menu_camera(&mut d.w.cam, &mut d.w.scene);
+        assert_eq!(d.w.cam.cur.dist.0, was, "{letter}: the camera where it was");
+        d.frames(2);
+        d.p.floats.close_all();
+        d.frames(2);
+    }
+    auctions(&mut d.p);
+    sent(&mut d);
+    d.frames(2);
+    #[track_caller]
+    fn find(d: &Desk, want: &dyn Fn(Do) -> bool) -> [f32; 2] {
+        let h = d.p.floats.hits.iter().rev().find(|h| matches!(h.act, Act::House(a) if want(a)));
+        mid(h.unwrap_or_else(|| panic!("not on the window, which says {:?}", d.p.floats.house.said)).rect)
+    }
+    // two classes and a slot picked, a name typed and Enter: one search
+    for c in [9, 7] {
+        let at = find(&d, &|a| a == Do::Pick(0, c));
+        d.click(at, false);
+    }
+    let at = find(&d, &|a| a == Do::Open(0));
+    d.click(at, false);
+    let at = find(&d, &|a| a == Do::Choose(0, 12));
+    d.click(at, false);
+    assert_eq!((d.p.floats.house.slot, d.p.floats.house.open), (12, None));
+    let at = find(&d, &|a| a == Do::Open(0));
+    d.click(at, false);
+    let at = find(&d, &|a| matches!(a, Do::Lot(_)));
+    d.click(at, false);
+    assert!(d.p.floats.house.open.is_none() && d.p.floats.house.lot().unwrap().it.lot_id == 897, "a click off it only puts it away");
+    let at = mid(d.p.floats.hits.iter().find(|h| h.act == Act::Field).unwrap().rect);
+    d.click(at, false);
+    assert!(d.p.extras_typing());
+    d.typed("bow");
+    d.key(Typed::Enter);
+    d.frames(2);
+    let m = sent(&mut d);
+    let h = &d.p.floats.house;
+    assert_eq!((d.p.floats.typing(), m.len()), (false, 1), "{m:?} {:?} {:?} {:?} {} {}", h.want, h.waiting, h.typing, h.name, d.p.bank.state);
+    let q = d.p.bank.auction.query.clone();
+    assert_eq!((q.p9c, q.pb4, q.text.as_str()), (1 << 9 | 1 << 7, 12, "bow"));
+    d.p.house_told(&[128]);
+    d.p.bank.state = 0;
+    // one chosen, a bid typed, asked, and sent once
+    let at = find(&d, &|a| a == Do::Lot(897));
+    d.click(at, false);
+    let at = find(&d, &|a| a == Do::Line(Line::Bid));
+    d.click(at, false);
+    d.typed("1100");
+    d.key(Typed::Enter);
+    let bid = d.p.floats.house.offer().unwrap();
+    let at = find(&d, &|a| a == Do::Bid);
+    d.click(at, false);
+    assert!(d.p.floats.ask.is_some() && sent(&mut d).is_empty(), "asked first");
+    let yes = d.p.floats.hits.iter().find(|h| h.act == Act::Answer(0)).unwrap().rect;
+    d.click(mid(yes), false);
+    assert_eq!((sent(&mut d).len(), d.p.bank.state), (1, 4), "{bid:?}");
+    d.p.server_line("You are the high bidder.".into(), crate::auction::CYAN);
+    d.p.bank_opcode(0x00D7, &[]);
+    d.frames(2);
+    assert_eq!(d.p.floats.house.said.as_ref().map(|s| s.0.as_str()), Some("You are the high bidder."));
+    // more than the bank holds is not asked at all
+    d.p.dump.player.p38 = 1;
+    let at = find(&d, &|a| a == Do::Buy);
+    d.click(at, false);
+    assert!(d.p.floats.ask.is_none() && d.p.floats.house.said.is_some());
+    d.p.dump.player.p38 = 90_000;
+    d.frames(1);
+    // Tab goes through the pages; one of the bank's put up beside the banker
+    for t in [1, 2, 3] {
+        assert!(d.p.floats_key("tab"));
+        d.p.house_told(&[128]);
+        d.p.bank.state = 0;
+        d.frames(2);
+        assert_eq!(d.p.floats.house.tab, t);
+    }
+    sent(&mut d);
+    let at = find(&d, &|a| matches!(a, Do::Item(_)));
+    d.click(at, false);
+    let at = find(&d, &|a| a == Do::Hours(48));
+    d.click(at, false);
+    let at = find(&d, &|a| a == Do::PutUp);
+    d.click(at, false);
+    let yes = d.p.floats.hits.iter().find(|h| h.act == Act::Answer(0)).unwrap().rect;
+    d.click(mid(yes), false);
+    assert_eq!((sent(&mut d).len(), d.p.bank.state, d.p.floats.house.hours), (1, 3, 48));
+    d.p.bank_opcode(0x00D7, &[]);
+    d.p.bank.banker = None;
+    d.frames(2);
+    assert!(!d.p.floats.hits.iter().any(|h| h.act == Act::House(Do::PutUp)), "no banker, no sale");
+    assert_eq!(d.p.floats.house.tab, house::SELL);
+    // Escape, then its key again
+    assert!(d.key(Typed::Escape) && !d.p.floats.is_open(Win::Auction));
+    let n = SHORTCUTS.iter().position(|s| s.0 == 'P').unwrap();
+    assert!(d.p.open_window(n) && d.p.floats.is_open(Win::Auction));
+    assert!(d.p.open_window(n) && !d.p.floats.is_open(Win::Auction));
+    d.p.dump.bank.p78cc = false;
+    crate::live::set_features(crate::live::Features(None));
+    d.p.open_window(n);
+    assert!(!d.p.floats.is_open(Win::Auction), "a server without one");
+    crate::live::set_features(crate::live::Features(None));
+    crate::settings::testing::reset(false);
+}
+
+/// The Icon Bar, the game's menu, a merchant, the bank, a trade, training and the
+/// settings by hand: what each click does, what goes to the server, and play never
+/// left for any of them.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn icons_menu_shops_and_settings_by_hand() {
+    use crate::extras::field::Typed;
+    use crate::floats::{Act, count, escape, settings, shop, swap, training};
+    use crate::iconbar::Icon;
+    let mut d = Desk::new();
+    dress(&mut d.p, &[1, 2, 3]);
+    d.p.session.conn = fixture_play().session.conn;
+    d.p.dump.bank.p78cc = true;
+    d.frames(3);
+    let sent = |d: &mut Desk| std::mem::take(d.p.session.record.get_or_insert_with(Vec::new)).into_iter().map(|m| m.1).collect::<Vec<Vec<u8>>>();
+    // only what these windows send
+    let asked = |d: &mut Desk| -> Vec<Vec<u8>> { sent(d).into_iter().filter(|m| m.len() > 1 && matches!(u16::from_le_bytes([m[0], m[1]]), 0x004A | 0x004B | 0x1254 | 0x1255 | 0x0056 | 0x001D | 0x000B)).collect() };
+    #[track_caller]
+    fn find(d: &Desk, w: Option<Win>, want: &dyn Fn(Act) -> bool) -> [f32; 2] {
+        mid(d.p.floats.hits.iter().rev().find(|h| h.win == w && want(h.act)).unwrap_or_else(|| panic!("nothing like it in {w:?}: {:?}", d.p.floats.hits.iter().filter(|h| h.win == w).map(|h| h.act).collect::<Vec<_>>())).rect)
+    }
+    let icon = |d: &Desk, i: Icon| mid(d.p.hud.as_ref().unwrap().2.icon_at(i).unwrap());
+    // ---- the icons: each its window up, and away again; what each is, over it
+    for (i, w) in [(Icon::Bags, Win::Bags), (Icon::Character, Win::Character), (Icon::Abilities, Win::Abilities), (Icon::Quests, Win::Quests), (Icon::Friends, Win::Friends), (Icon::Guild, Win::Guild), (Icon::Auction, Win::Auction), (Icon::Settings, Win::Options), (Icon::Menu, Win::Menu)] {
+        for up in [true, false] {
+            let at = icon(&d, i);
+            d.click(at, false);
+            assert_eq!((d.p.floats.is_open(w), d.p.mode), (up, 0), "{i:?}");
+        }
+        assert_eq!(d.p.floats.icon_tip.map(|t| t.0), Some(i), "said under the mouse");
+    }
+    let at = icon(&d, Icon::Map);
+    d.click(at, false);
+    assert!(d.p.map.open);
+    d.p.map.open = false;
+    d.frames(2);
+    // ---- the menu: Escape brings it, a category laid open, one of its entries done
+    assert!(!d.key(Typed::Escape), "nothing up: the menu's");
+    d.p.open_start_menu(true);
+    d.frames(2);
+    assert_eq!((d.p.mode, d.p.floats.open.clone()), (0, vec![Win::Menu]));
+    let pet = d.p.floats.escape.rows.iter().position(|r| matches!(r, escape::Row::Category(n, _) if n == "Pet")).unwrap();
+    let at = find(&d, Some(Win::Menu), &|a| a == Act::Escape(escape::Do::Category(pet)));
+    d.click(at, false);
+    assert_eq!(d.p.floats.escape.at, pet);
+    // every entry the old menu led to is somewhere in it
+    let laid: Vec<(u32, i32)> = d.p.floats.escape.rows.iter().flat_map(|r| match r {
+        escape::Row::Now(e) => vec![(e.msg, e.id)],
+        escape::Row::Category(_, s) => s.iter().flat_map(|s| s.entries.iter().map(|e| (e.msg, e.id))).collect(),
+    }).chain([(escape::OPTIONS, 0), (escape::QUIT, 0)]).collect();
+    let s = d.p.start.as_ref().unwrap();
+    let (mut stack, mut n) = (vec![s.menu.main.menu], 0);
+    while let Some(m) = stack.pop() {
+        for e in &s.menus.list[m].entries {
+            match (e.msg, e.sub) {
+                (0, Some(sub)) => stack.push(sub),
+                (0, None) => {}
+                (msg, _) => {
+                    n += 1;
+                    assert!(laid.iter().any(|l| l.0 == msg && (l.1 == e.id || matches!(msg, escape::OPTIONS | escape::QUIT))), "{msg:#x} {}", e.id);
+                }
+            }
+        }
+    }
+    assert!(n > 45, "{n}");
+    let at = mid(d.p.floats.hits.iter().find(|h| h.act == Act::Field).unwrap().rect);
+    d.click(at, false);
+    d.typed("who");
+    d.frames(2);
+    let at = find(&d, Some(Win::Menu), &|a| matches!(a, Act::Escape(escape::Do::Send(0x0B03_0004, _))));
+    d.click(at, false);
+    assert!(d.p.floats.is_open(Win::Who) && !d.p.floats.is_open(Win::Menu) && d.p.mode == 0);
+    d.key(Typed::Escape);
+    // a page the menu opens comes back to it
+    d.p.start_actions(vec![(0x0B0B_0002, 0)]);
+    d.frames(2);
+    assert_ne!(d.p.mode, 0, "the mail");
+    d.p.open_start_menu(false);
+    d.frames(2);
+    assert!(d.p.mode == 0 && d.p.floats.is_open(Win::Menu));
+    d.key(Typed::Escape);
+    assert!(d.p.floats.open.is_empty());
+    // ---- a merchant, beside the bags it brings
+    marks::testing(&[("bone chips", marks::Mark::Junk), ("oak short bow", marks::Mark::Locked)]);
+    up(&mut d.p, &Win::Merchant);
+    d.p.npcw.merchant_open = true;
+    d.frames(3);
+    assert_eq!(d.p.mode, 0);
+    assert!(d.p.floats.is_open(Win::Merchant) && d.p.floats.is_open(Win::Bags) && d.p.look_free());
+    let rect = |d: &Desk, w: Win| d.p.floats.shown.iter().find(|s| s.win == w).unwrap().rect;
+    assert!(rect(&d, Win::Merchant)[2] <= rect(&d, Win::Bags)[0], "side by side");
+    asked(&mut d);
+    // a right click buys one; not another until that is answered
+    let at = find(&d, Some(Win::Merchant), &|a| a == Act::Ware(0));
+    d.click(at, true);
+    d.click(at, true);
+    let msg = |op: u16, f: &dyn Fn(&mut net::stream::Writer)| {
+        let mut w = net::stream::Writer::op(op);
+        f(&mut w);
+        w.data
+    };
+    let bought = |i: i64, n: i64| msg(0x004A, &|w| { w.signed(i).signed(n).u32(0x500); });
+    assert_eq!(asked(&mut d), vec![bought(0, 1)]);
+    assert!(d.p.npcw_opcode(0x00D7, &[]));
+    // a click asks how many: typed, and Enter
+    d.click(at, false);
+    assert!(d.p.floats.count.is_some() && d.p.extras_typing());
+    d.typed("12");
+    assert!(d.key(Typed::Enter));
+    assert_eq!(asked(&mut d), vec![bought(0, 12)]);
+    d.p.npcw.shop.pending = false;
+    // more than can be paid for is not asked of them
+    let dear = d.p.npcw.shop.wares.items.iter().position(|i| i.item.name == "Runed Bastard Sword").unwrap();
+    d.p.buy(dear, false);
+    assert!(asked(&mut d).is_empty() && !d.p.npcw.shop.pending);
+    // sold with a right click: at once what is only loot, all of the stack
+    let slot = |d: &Desk, name: &str| d.p.dump.inventory.items.iter().position(|i| i.item.name == name).unwrap();
+    let sold = |id: u32, n: i64| msg(0x004B, &|w| { w.u32(id).signed(n).u32(0x500); });
+    let (i, id) = (slot(&d, "Bone Chips"), d.p.dump.inventory.items[slot(&d, "Bone Chips")].inv_index);
+    let at = find(&d, Some(Win::Bags), &|a| a == Act::Item(i));
+    d.click(at, true);
+    assert_eq!(asked(&mut d), vec![sold(id, 20)]);
+    d.p.npcw.shop.pending = false;
+    // locked, it is kept
+    let i = slot(&d, "Oak Short Bow");
+    let at = find(&d, Some(Win::Bags), &|a| a == Act::Item(i));
+    d.click(at, true);
+    assert!(asked(&mut d).is_empty());
+    // gear is asked about first; dragged onto the merchant is the same
+    let (i, id) = (slot(&d, "Traveler's Cloak"), d.p.dump.inventory.items[slot(&d, "Traveler's Cloak")].inv_index);
+    let at = find(&d, Some(Win::Bags), &|a| a == Act::Item(i));
+    let to = mid(rect(&d, Win::Merchant));
+    d.drag(at, to);
+    if d.p.floats.ask.is_some() {
+        assert!(asked(&mut d).is_empty());
+        let yes = find(&d, None, &|a| a == Act::Answer(0));
+        d.click(yes, false);
+    }
+    assert_eq!(asked(&mut d), vec![sold(id, 1)]);
+    d.p.npcw.shop.pending = false;
+    d.frames(1);
+    // Sell Junk, asked, then one after another
+    let at = find(&d, Some(Win::Merchant), &|a| a == Act::Shop(shop::Do::Junk));
+    d.click(at, false);
+    let yes = find(&d, None, &|a| a == Act::Answer(0));
+    d.click(yes, false);
+    d.frames(2);
+    assert_eq!(asked(&mut d).len(), 1);
+    d.p.npcw.shop.pending = false;
+    d.frames(3);
+    // Escape puts it away, and the bags it brought
+    d.key(Typed::Escape);
+    assert!(d.p.floats.open.is_empty() && d.p.npcw.shop.id.is_none());
+    // far from where the server last put them, as a player who has walked is
+    d.walk(400.0);
+    assert!(d.p.floats.far(d.p.player.pos) > 300.0);
+    // it stays while they stand there, and goes by itself as they walk off
+    d.p.target = 0x400;
+    d.beside(0x400);
+    up(&mut d.p, &Win::Merchant);
+    d.p.npcw.shop.id = Some(0x400);
+    d.frames(30);
+    assert!(d.p.floats.is_open(Win::Merchant) && d.p.floats.shop.who == Some(0x400));
+    d.walk(6.0);
+    assert!(d.p.floats.is_open(Win::Merchant));
+    d.walk(60.0);
+    assert!(!d.p.floats.is_open(Win::Merchant) && !d.p.floats.is_open(Win::Bags));
+    // ---- the bank, by the banker it was opened by though another is targeted since
+    d.beside(0x400);
+    assert!(d.p.bank_opcode(0x124D, &[]));
+    d.p.dump.bank.items.items = vec![net::dump::NetItem { inv_index: 900, ..thing("Snake Scales", 4, 0, 18, 0, 1) }];
+    (d.p.dump.player.p34, d.p.dump.player.p38) = (4210, 88_120);
+    d.frames(30);
+    assert!(d.p.mode == 0 && d.p.floats.vault.who == Some(0x400) && d.p.floats.is_open(Win::Bank) && d.p.floats.is_open(Win::Bags));
+    d.p.target = 0x300;
+    asked(&mut d);
+    let moved = |from: u8, id: u32, n: i64| msg(0x1254, &|w| { w.u32(0x400).u8(from).u32(id).signed(n); });
+    let (i, id) = (slot(&d, "Healing Potion"), d.p.dump.inventory.items[slot(&d, "Healing Potion")].inv_index);
+    let at = find(&d, Some(Win::Bags), &|a| a == Act::Item(i));
+    d.click(at, true);
+    assert_eq!(asked(&mut d), vec![moved(0, id, 6)]);
+    d.p.bank.state = 0;
+    let at = find(&d, Some(Win::Bank), &|a| a == Act::Vault(0));
+    d.click(at, false);
+    d.typed("5");
+    let yes = find(&d, None, &|a| a == Act::Count(count::Do::Yes));
+    d.click(yes, false);
+    assert_eq!(asked(&mut d), vec![moved(1, 900, 5)]);
+    d.p.bank.state = 0;
+    let to = mid(rect(&d, Win::Bags));
+    d.drag(at, to);
+    assert_eq!(asked(&mut d), vec![moved(1, 900, 18)]);
+    d.p.bank.state = 0;
+    d.frames(1);
+    for (act, dir, n, word) in [(shop::Do::Deposit, 0u8, 1000, "1000"), (shop::Do::Withdraw, 1, 88_120, "")] {
+        let at = find(&d, Some(Win::Bank), &|a| a == Act::Shop(act));
+        d.click(at, false);
+        d.typed(word);
+        d.key(Typed::Enter);
+        assert_eq!(asked(&mut d), vec![msg(0x1255, &|w| { w.u32(0x400).u8(dir).signed(n); })]);
+        d.p.bank.state = 0;
+        d.frames(1);
+    }
+    let at = find(&d, Some(Win::Bank), &|a| a == Act::Shop(shop::Do::Page(1)));
+    d.click(at, false);
+    assert_eq!(asked(&mut d).len(), 1, "the next page said");
+    d.key(Typed::Escape);
+    assert!(d.p.floats.open.is_empty());
+    // ---- a trade: asked, agreed to, filled, accepted, called off
+    let mut ask = 0x99u32.to_le_bytes().to_vec();
+    ask.extend(0x300u32.to_le_bytes());
+    assert!(d.p.npcw_opcode(0x0057, &ask));
+    d.frames(2);
+    assert!(d.p.mode == 0 && d.p.floats.ask.is_some());
+    let yes = find(&d, None, &|a| a == Act::Answer(0));
+    d.click(yes, false);
+    assert!(d.p.floats.is_open(Win::Trade) && d.p.floats.is_open(Win::Bags));
+    let sub = |s: u8| { let mut v = vec![0x56, 0, s]; v.extend(0x99u32.to_le_bytes()); v };
+    assert_eq!(asked(&mut d), vec![sub(2)]);
+    let (i, id) = (slot(&d, "Silver Ring"), d.p.dump.inventory.items[slot(&d, "Silver Ring")].inv_index);
+    let at = find(&d, Some(Win::Bags), &|a| a == Act::Item(i));
+    d.click(at, true);
+    let put = asked(&mut d);
+    assert_eq!((put.len(), &put[0][..7]), (1, &sub(3)[..]));
+    // the server says it is in, and the other side is ready
+    d.p.npcw.trade_state.add_slot(id, 1);
+    d.p.trade_message(crate::trade::TradeMsg::TheyAccepted);
+    d.frames(2);
+    assert!(d.p.npcw.trade.they_accepted);
+    let at = find(&d, Some(Win::Trade), &|a| a == Act::Swap(swap::Do::Tunar));
+    d.click(at, false);
+    d.typed("75");
+    d.key(Typed::Enter);
+    assert_eq!(asked(&mut d)[0][..7], sub(5)[..]);
+    let at = find(&d, Some(Win::Trade), &|a| a == Act::Swap(swap::Do::Accept(true)));
+    d.click(at, false);
+    assert_eq!(asked(&mut d), vec![sub(6)]);
+    let at = find(&d, Some(Win::Trade), &|a| a == Act::Swap(swap::Do::Accept(false)));
+    d.click(at, false);
+    assert_eq!(asked(&mut d), vec![sub(7)]);
+    let at = find(&d, Some(Win::Trade), &|a| a == Act::Swap(swap::Do::Mine(0)));
+    d.click(at, false);
+    assert_eq!(asked(&mut d)[0][..7], sub(4)[..]);
+    d.key(Typed::Escape);
+    assert_eq!(asked(&mut d), vec![sub(1)]);
+    assert!(d.p.floats.open.is_empty() && d.p.npcw.trade_state.with == u32::MAX);
+    // one waved away with Escape is refused
+    assert!(d.p.npcw_opcode(0x0057, &ask));
+    d.frames(2);
+    d.key(Typed::Escape);
+    assert_eq!(asked(&mut d), vec![sub(1)]);
+    assert!(d.p.floats.ask.is_none());
+    // one the player asked for, taken up by the other
+    d.p.trade_message(crate::trade::TradeMsg::Accepted(0x99));
+    d.frames(2);
+    assert!(d.p.mode == 0 && d.p.floats.is_open(Win::Trade));
+    d.p.trade_message(crate::trade::TradeMsg::Done);
+    d.frames(2);
+    assert!(d.p.floats.open.is_empty());
+    asked(&mut d);
+    // ---- training
+    d.p.start_actions(vec![(0x0302_0000, 0)]);
+    d.frames(2);
+    assert!(d.p.mode == 0 && d.p.floats.is_open(Win::Training));
+    up(&mut d.p, &Win::Training);
+    d.p.floats.training.begin();
+    d.frames(1);
+    let at = find(&d, Some(Win::Training), &|a| a == Act::Train(training::Do::Add(2, 1)));
+    d.click(at, false);
+    d.click(at, true);
+    assert_eq!(d.p.floats.training.add, [0, 0, 6, 0, 0, 0, 0], "one, and five with the right button");
+    let at = find(&d, Some(Win::Training), &|a| a == Act::Train(training::Do::Train));
+    d.click(at, false);
+    d.click(at, false);
+    assert_eq!(asked(&mut d), vec![crate::trainer::train_stats(&[0, 0, 6, 0, 0, 0, 0], 12).unwrap()], "sent once");
+    (d.p.dump.player.p40, d.p.trainer_refresh) = (6, true);
+    d.frames(2);
+    assert_eq!((d.p.floats.training.spent(), d.p.floats.training.sent), (0, None));
+    d.key(Typed::Escape);
+    // ---- the settings
+    let opts = |n: &str| crate::options::groups().iter().position(|g| g.0 == n).unwrap();
+    d.p.open_options();
+    d.frames(2);
+    assert!(d.p.mode == 0 && d.p.floats.is_open(Win::Options) && d.p.look_free());
+    let at = find(&d, Some(Win::Options), &|a| a == Act::Set(settings::Do::Group(opts("HUD"))));
+    d.click(at, false);
+    let scale = crate::settings::client().hud_scale;
+    let bar = d.p.floats.hits.iter().find_map(|h| match h.act {
+        Act::Set(settings::Do::Slide(_, [a, b])) => Some((a, b, (h.rect[1] + h.rect[3]) / 2.0)),
+        _ => None,
+    }).expect("HUD Size");
+    d.drag([bar.0 + 2.0, bar.2], [bar.0 + (bar.1 - bar.0) * 0.6, bar.2]);
+    assert_ne!(crate::settings::client().hud_scale, scale);
+    // unsaved, it asks; Go Back leaves it up, Undo puts all of it back
+    d.key(Typed::Escape);
+    assert!(d.p.floats.ask.is_some() && d.p.floats.is_open(Win::Options));
+    d.key(Typed::Escape);
+    assert!(d.p.floats.ask.is_none() && d.p.floats.is_open(Win::Options));
+    d.key(Typed::Escape);
+    let at = find(&d, None, &|a| a == Act::Answer(1));
+    d.click(at, false);
+    assert_eq!((crate::settings::client().hud_scale, d.p.floats.is_open(Win::Options)), (scale, false));
+    // saved, it is kept
+    d.p.open_options();
+    d.frames(2);
+    let at = find(&d, Some(Win::Options), &|a| a == Act::Set(settings::Do::Group(opts("Game"))));
+    d.click(at, false);
+    let at = find(&d, Some(Win::Options), &|a| a == Act::Set(settings::Do::Step(9, 1)));
+    d.click(at, false);
+    let at = find(&d, Some(Win::Options), &|a| a == Act::Set(settings::Do::Save));
+    d.click(at, false);
+    assert_eq!(d.p.options.no_loot, 1);
+    // a key given to a control, taken off again
+    let at = find(&d, Some(Win::Options), &|a| a == Act::Set(settings::Do::Group(opts("Controls"))));
+    d.click(at, false);
+    let bar = crate::binds::row_named("win_slot11").unwrap();
+    let at = mid(d.p.floats.hits.iter().find(|h| h.act == Act::Field).unwrap().rect);
+    d.click(at, false);
+    d.typed("factions");
+    d.key(Typed::Enter);
+    let at = find(&d, Some(Win::Options), &|a| a == Act::Set(settings::Do::Bind(bar, 0)));
+    d.click(at, false);
+    assert!(d.p.capturing().is_some());
+    d.p.capture_key("f7");
+    d.frames(2);
+    let key = |r: usize| crate::settings::with_binds(|b| b.profile_key(r, true).map(str::to_string));
+    assert_eq!((d.p.capturing(), key(bar).as_deref()), (None, Some("f7")));
+    assert_eq!(Icon::Factions.key().as_deref(), Some("F7"), "said on its icon");
+    d.click(at, true);
+    assert!(key(bar).is_none_or(|k| k.is_empty()));
+    let at = find(&d, Some(Win::Options), &|a| a == Act::Set(settings::Do::Undo));
+    d.click(at, false);
+    assert_eq!(key(bar).as_deref(), Some("shift+f"));
+    // the macros' own page, and back
+    let at = find(&d, Some(Win::Options), &|a| a == Act::Set(settings::Do::Group(opts("Macros"))));
+    d.click(at, false);
+    let at = find(&d, Some(Win::Options), &|a| a == Act::Set(settings::Do::Macros));
+    d.click(at, false);
+    assert_eq!(d.p.mode, 34);
+    d.p.panel_key(132, true);
+    d.frames(3);
+    assert!(d.p.mode == 0 && d.p.floats.is_open(Win::Options));
+    // F1's: straight to the controls
+    d.key(Typed::Escape);
+    d.p.open_controls();
+    d.frames(2);
+    assert!(d.p.floats.settings.controls() && d.p.floats.is_open(Win::Options));
+    d.key(Typed::Escape);
+    // Move HUD: out of the way of it
+    d.p.open_options();
+    d.frames(2);
+    let at = find(&d, Some(Win::Options), &|a| a == Act::Set(settings::Do::Group(opts("HUD"))));
+    d.click(at, false);
+    let at = find(&d, Some(Win::Options), &|a| a == Act::Set(settings::Do::Step(76, 1)));
+    d.click(at, false);
+    assert!(crate::hudlayout::unlocked() && d.p.floats.open.is_empty());
+    crate::hudlayout::set_unlocked(false);
+    marks::testing(&[]);
+    crate::settings::testing::reset(false);
+}
+
+/// The whole of it by hand: a play on the disc's own files, drawn a frame at a
+/// time, pressed and typed at as the window does.
+struct Desk {
+    p: Play,
+    r: render::Renderer,
+    w: crate::walker::Walker,
+    now: i64,
+}
+
+impl Desk {
+    fn new() -> Desk {
+        let (mut lib, source, _) = offline_assets();
+        crate::settings::testing::reset(false);
+        crate::hudlayout::testing_reset();
+        crate::settings::set_ui_mode(true).unwrap();
+        crate::hudlayout::testing_reset();
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
+        let (device, queue) = pollster::block_on(adapter.request_device(&render::packed::device_descriptor(&adapter))).unwrap();
+        let mut r = render::Renderer::new(&device, &queue, render::TARGET_FORMAT);
+        let mut p = build();
+        p.session.quest_progress.clear();
+        p.take_modules(None);
+        p.attach_ui(&mut r, &device, &queue, render::TARGET_FORMAT, &lib);
+        let scene = source.scene(&lib);
+        let (w, _, _) = source.walker(&mut lib, &scene).expect("offline world walker");
+        let mut d = Desk { p, r, w, now: 1000 };
+        d.frames(4);
+        d
+    }
+    /// The player walks to `by` from where they are: the walk's own place, as a player's
+    /// is (`Play::player`'s stays where the server last put them).
+    fn walk(&mut self, by: f32) {
+        let p = self.w.cam.walk.phys.position;
+        self.w.place([p.x.0 + by, p.y.0, p.z.0], 0.0);
+        self.frames(2);
+    }
+    /// Someone put beside the player.
+    fn beside(&mut self, id: u32) {
+        let here = self.p.floats.here;
+        self.p.entities.slots.iter_mut().flatten().find(|e| e.id == id).unwrap().pos = here;
+    }
+    fn frames(&mut self, n: usize) {
+        for _ in 0..n {
+            self.now += 40;
+            self.p.hud(self.r.ui.as_mut().expect("disc UI"), &self.w, self.now, glam::Mat4::IDENTITY, SIZE, true);
+        }
+    }
+    fn wait(&mut self, ms: u64) {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        self.frames(2);
+    }
+    fn point(&mut self, f: [f32; 2]) -> [f32; 2] {
+        let at = render::ui::window_from_frame(SIZE, f);
+        self.p.chat_moved((at[0] as f64, at[1] as f64), SIZE);
+        self.p.spell_hover(Some(at), SIZE);
+        self.frames(1);
+        at
+    }
+    /// A click as the window makes one: the press, the let go, the click it was.
+    fn click(&mut self, f: [f32; 2], right: bool) {
+        let at = self.point(f);
+        let c = (at[0] as f64, at[1] as f64);
+        if !right {
+            if self.p.hud_press(at, SIZE) {
+                self.p.hud_release();
+                self.frames(3);
+                return;
+            }
+            if self.p.chat_press(c, SIZE, true) {
+                let _ = self.p.chat_release();
+                self.frames(3);
+                return;
+            }
+        }
+        let click = if right { crate::mouse::Click::Right(c.0, c.1) } else { crate::mouse::Click::Target(c.0, c.1) };
+        self.p.point(click, SIZE, false);
+        self.frames(3);
+    }
+    fn drag(&mut self, from: [f32; 2], to: [f32; 2]) {
+        let a = self.point(from);
+        assert!(self.p.hud_press(a, SIZE), "a press at {from:?} is taken");
+        for k in 1..=6 {
+            let t = k as f32 / 6.0;
+            let at = render::ui::window_from_frame(SIZE, [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]);
+            self.p.hud_drag(at, SIZE);
+            self.p.spell_hover(Some(at), SIZE);
+            self.frames(1);
+        }
+        assert!(self.p.hud_release());
+        self.frames(3);
+    }
+    fn typed(&mut self, s: &str) {
+        for c in s.chars() {
+            assert!(self.p.extras_key(&crate::extras::field::Typed::Text(c.to_string()), false), "{c} is the field's");
+            self.frames(1);
+        }
+    }
+    fn key(&mut self, k: crate::extras::field::Typed) -> bool {
+        let took = self.p.extras_key(&k, false);
+        self.frames(3);
+        took
+    }
+}
+
+fn mid(r: [f32; 4]) -> [f32; 2] {
+    [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0]
+}
+
+/// A party card clicked with an enemy targeted is whom the heals go to, green on
+/// its card and named under the target; the player's own frame and the ally's card
+/// clicked let them go, and with nobody targeted the card targets as ever.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn a_teammate_clicked_in_a_fight_is_healed_not_targeted() {
+    use crate::hudlayout::{self as hud, Piece};
+    let mut d = Desk::new();
+    let foe = d.p.target;
+    assert!(d.p.hostile(foe), "the fixture's enemy");
+    let party = hud::drawn(Piece::Group).expect("the party's cards");
+    let first = [party[0] + 40.0, party[1] + 8.0];
+    let own = hud::drawn(Piece::Player).expect("the player's frame");
+    let me = [own[2] - 40.0, (own[1] + own[3]) / 2.0];
+    for how in ["again", "myself", "card"] {
+        d.click(first, false);
+        assert_eq!((d.p.target, d.p.ally_id()), (foe, Some(0x300)), "{how}");
+        let card = d.p.ally_card().expect("their card under the target");
+        d.click(match how { "again" => first, "myself" => me, _ => mid(card) }, false);
+        assert_eq!((d.p.target, d.p.ally_id()), (foe, None), "{how}");
+        assert!(d.p.ally_card().is_none());
+    }
+    d.p.clear_target();
+    d.click(first, false);
+    assert_eq!((d.p.target, d.p.ally_id()), (0x300, None), "nobody targeted: as ever");
+    crate::settings::testing::reset(false);
+}
+
+/// The offence and the defence on the character: the masteries' the server sent, a
+/// buff's by its words, gone as it goes; pointed at, where each is from and what the
+/// server says it comes to.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_combat_mods_by_hand() {
+    use crate::floats::{Act, Win};
+    let mut d = Desk::new();
+    d.p.session.buffs_offer = true;
+    d.p.session.agree_buffs(true);
+    d.frames(2);
+    d.p.floats.raise(Win::Character);
+    d.frames(2);
+    let tip = |d: &mut Desk, n: usize| -> String {
+        let at = d.p.floats.hits.iter().find(|h| h.act == Act::Mod(n)).expect("its row").rect;
+        d.point(mid(at));
+        d.frames(1);
+        let t = d.p.floats.tip.clone().expect("said");
+        format!("{}|{}", t.title, t.lines.iter().map(|l| l.0.as_str()).collect::<Vec<_>>().join("|"))
+    };
+    let t = tip(&mut d, 0);
+    assert!(t.starts_with("Offense Mod|None yet") && !t.contains("You hit for"), "{t}");
+    modified(&mut d.p);
+    d.frames(2);
+    assert_eq!([d.p.combat_mods().of(0), d.p.combat_mods().of(1)], [6, -2]);
+    let t = tip(&mut d, 0);
+    for s in ["+4 from class masteries", "+2 from Hero's Mantle", "were 6 levels lower", "You hit for: 118-306"] {
+        assert!(t.contains(s), "{s}: {t}");
+    }
+    let t = tip(&mut d, 1);
+    for s in ["Defense Mod", "-2 from class masteries", "were 2 levels higher", "They hit for: 42-171"] {
+        assert!(t.contains(s), "{s}: {t}");
+    }
+    assert!(!t.contains("Mantle"));
+    d.p.session.buffs.clear();
+    assert_eq!(d.p.combat_mods().of(0), 4, "the buff over with");
+    // a spell the player has says it in the server's own words, before the guide's
+    let id = *d.p.abilities.keys().next().unwrap();
+    let a = d.p.abilities.get_mut(&id).unwrap();
+    a.desc = "Self, Increase Offensive Mod by 3, 30min".into();
+    let line = net::buffs::Line { whose: net::buffs::ON_PLAYER, name: a.name.clone(), left_ms: 60_000, ..Default::default() };
+    d.p.session.buffs = vec![net::buffs::Line { whose: net::buffs::ON_PET, name: "Hero's Mantle".into(), ..line.clone() }, line];
+    d.p.session.buffs_at = d.p.session.now();
+    assert_eq!(d.p.combat_mods().of(0), 7, "and the pet's is not the player's");
+    crate::settings::testing::reset(false);
+}
+
+/// What the player has on the target is under its frame as long as it lasts, the
+/// ally's card under that; with the frame at the screen's foot it is over it, and the
+/// frame stays where it was put.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_targets_harms_by_hand() {
+    use crate::hudlayout::{self as hud, Piece};
+    let mut d = Desk::new();
+    let foe = d.p.target;
+    let on = |d: &mut Desk, n: usize, left_ms: u32| {
+        let one = |k: usize| net::session::NpcDebuff { icon: FIXTURE_SPELLS[k % 8].2 as u32, whose: (k % 3) as u8, left_ms, name: format!("Harm {k}") };
+        d.p.session.npc_debuffs = vec![(foe, (0..n).map(one).collect()), (0x999, vec![one(7)])];
+        d.p.session.npc_debuffs_at = d.p.session.now();
+        d.frames(3);
+        hud::drawn(Piece::Target).expect("the target's frame")
+    };
+    let bare = on(&mut d, 0, 0);
+    let one = on(&mut d, 3, 60_000);
+    assert!((0..3).all(|i| (one[i] - bare[i]).abs() < 1.0) && one[3] > bare[3] + 12.0, "a row under it: {bare:?} -> {one:?}");
+    let names: Vec<String> = d.p.target_effects(Some(foe)).into_iter().map(|e| e.name).collect();
+    assert_eq!(names, ["Harm 0", "Harm 1 (your pet)", "Harm 2 (your mercenary)"], "the target's alone, and whose");
+    let two = on(&mut d, 12, 60_000);
+    assert!(two[3] > one[3] + 12.0 && (two[2] - bare[2]).abs() < 1.5, "two rows, no wider: {two:?}");
+    assert!(d.p.pick_ally(0x301));
+    d.frames(2);
+    assert!(d.p.ally_card().is_some_and(|c| c[1] >= two[3]), "the ally's card under them");
+    d.p.pick_ally(0x301);
+    // each goes as its time does
+    on(&mut d, 3, 300);
+    d.wait(420);
+    d.frames(2);
+    assert_eq!(hud::drawn(Piece::Target).unwrap(), bare, "over with, and gone");
+    // the frame put at the screen's foot
+    d.point([bare[0] + 6.0, bare[3] - 6.0]);
+    d.wait(420);
+    let (_, mover, _, _) = hud::testing_handles().expect("the target's handles");
+    d.drag(mover, [mover[0], 600.0]);
+    d.point([320.0, 200.0]);
+    let low = on(&mut d, 0, 0);
+    assert!(low[3] > 430.0, "at the foot: {low:?}");
+    let over = on(&mut d, 12, 60_000);
+    assert!((over[3] - low[3]).abs() < 1.0 && over[1] < low[1] - 24.0, "over it, the frame still: {low:?} -> {over:?}");
+    assert_eq!(on(&mut d, 0, 0), low);
+    hud::reset();
+    crate::settings::testing::reset(false);
+    hud::testing_reset();
+}
+
+/// Every piece of the HUD under the mouse has its handles, and each moves and
+/// sizes it: what is drawn goes with the hand, and is there again once kept.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn every_piece_moves_and_sizes_by_its_handles() {
+    use crate::hudlayout::{self as hud, Piece};
+    let mut d = Desk::new();
+    for piece in [Piece::Pet, Piece::Group, Piece::Player, Piece::Minimap, Piece::Target, Piece::SpellBars, Piece::EquipmentBar, Piece::UtilityBars, Piece::Settings, Piece::Chat] {
+        hud::testing_reset();
+        d.frames(3);
+        // onto the piece, somewhere it is the smallest under the mouse
+        let r = hud::drawn(piece).unwrap_or_else(|| panic!("{piece:?} is drawn"));
+        d.point([r[0] + 6.0, r[3] - 6.0]);
+        d.frames(1);
+        assert!(hud::testing_handles().is_none(), "{piece:?}: not at once");
+        d.wait(420);
+        let (k, mover, _, _) = hud::testing_handles().unwrap_or_else(|| panic!("{piece:?} has handles"));
+        assert_eq!(k, piece);
+        // moved, toward the screen's middle
+        // (the bars, in the middle already, to the right: the chat is at their left)
+        let to = [mover[0] + if mover[0] < 330.0 { 60.0 } else { -60.0 }, mover[1] + if mover[1] < 224.0 { 40.0 } else { -40.0 }];
+        d.drag(mover, to);
+        let moved = hud::drawn(piece).unwrap();
+        for a in 0..2 {
+            assert!((moved[a] - r[a] - (to[a] - mover[a])).abs() < 1.6, "{piece:?} went with the hand: {r:?} -> {moved:?}");
+        }
+        // sized by its corner, the corner across from it still
+        d.point([moved[0] + 6.0, moved[3] - 6.0]);
+        d.wait(420);
+        let (k, _, corner, way) = hud::testing_handles().unwrap_or_else(|| panic!("{piece:?} has handles again"));
+        assert_eq!(k, piece);
+        let by = [30.0 * way[0], 30.0 * way[1]];
+        d.drag(corner, [corner[0] + by[0], corner[1] + by[1]]);
+        let sized = hud::drawn(piece).unwrap();
+        let (w0, w1) = (moved[2] - moved[0], sized[2] - sized[0]);
+        let (h0, h1) = (moved[3] - moved[1], sized[3] - sized[1]);
+        assert!(w1 > w0 + 4.0 && h1 > h0 + 1.0, "{piece:?} grew: {moved:?} -> {sized:?}");
+        for a in 0..2 {
+            let fixed = if way[a] > 0.0 { a } else { a + 2 };
+            assert!((sized[fixed] - moved[fixed]).abs() < 3.0, "{piece:?} holds its other corner: {moved:?} -> {sized:?} pulled {way:?}");
+        }
+        // kept: the same after it is read again
+        d.frames(2);
+        let before = hud::layout().to_text();
+        hud::testing_reset();
+        d.frames(4);
+        assert_eq!(hud::layout().to_text(), before);
+        let again = hud::drawn(piece).unwrap();
+        assert!((0..4).all(|i| (again[i] - sized[i]).abs() < 1.6), "{piece:?} is where it was left: {sized:?}, {again:?}");
+        eprintln!("{piece:?}: moved and sized");
+        hud::reset();
+        crate::settings::keep_chat_pane_size(0, 65, 7);
+        d.point([320.0, 200.0]);
+    }
+    // off: none comes
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.hud_handles = false));
+    d.point(mid(hud::drawn(Piece::Minimap).unwrap()));
+    d.wait(420);
+    assert!(hud::testing_handles().is_none());
+    crate::settings::testing::reset(false);
+    hud::testing_reset();
+}
+
+/// Find a Place puts the map's waypoint and moves nobody; Nearby targets; Ctrl+F
+/// is a window's own search first; neither comes up over a merchant.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn find_a_place_and_nearby_by_hand() {
+    use crate::extras::field::Typed;
+    use crate::extras::finder::{self, Which};
+    let mut d = Desk::new();
+    // (with the pop-ups Ctrl+F is Find's window: `find_and_drops_by_hand`)
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.popups = false));
+    let stood = d.w.cam.walk.phys.smooth_location().to_array();
+    crate::settings::save_waypoints(&[]);
+    assert!(d.p.finder_key('f'));
+    assert_eq!(finder::up(), Some(Which::Places));
+    d.frames(2);
+    d.typed("freeport");
+    assert!(d.key(Typed::Enter));
+    assert_eq!(finder::up(), None);
+    let (world, at) = crate::settings::waypoints()[0];
+    assert!(world == 0 && (at[0] - 25269.8).abs() < 1.0 && (at[1] - 15715.1).abs() < 1.0, "Freeport's waypoint: {at:?}");
+    assert_eq!(d.p.extras.toasts.shown(), [("Freeport".to_string(), 1)]);
+    d.frames(20);
+    assert_eq!(d.w.cam.walk.phys.smooth_location().to_array(), stood, "the player is where they were");
+    // the same key closes it, Quick Search takes its place, a click off it closes
+    assert!(d.p.finder_key('t') && finder::up() == Some(Which::Nearby));
+    assert!(d.p.finder_key('t') && finder::up().is_none());
+    assert!(d.p.finder_key('f') && d.p.finder_key('t') && finder::up() == Some(Which::Nearby));
+    assert!(d.p.toggle_palette() && finder::up().is_none());
+    assert!(d.p.toggle_palette());
+    assert!(d.p.finder_key('t'));
+    d.frames(2);
+    d.click([20.0, 300.0], false);
+    assert_eq!((finder::up(), d.p.mode), (None, 0));
+    // a name, Enter: targeted; by the mouse as well
+    d.p.target = u32::MAX;
+    assert!(d.p.finder_key('t'));
+    d.typed("kele");
+    d.key(Typed::Enter);
+    assert_eq!((d.p.target, finder::up()), (0x300, None));
+    d.p.target = u32::MAX;
+    assert!(d.p.finder_key('t'));
+    d.typed("relia");
+    d.wait(10);
+    d.click([320.0, 131.0], false);
+    assert_eq!((d.p.target, finder::up()), (0x301, None), "the first line clicked");
+    // over the map: Find a Place alone
+    d.p.map.open = true;
+    assert!(!d.p.finder_key('t'));
+    assert!(d.p.finder_key('f'));
+    d.p.step_finder();
+    assert_eq!(finder::up(), Some(Which::Places));
+    d.typed("halas");
+    d.key(Typed::Enter);
+    assert!((crate::settings::waypoints()[0].1[0] - 12966.8).abs() < 1.0);
+    d.p.map.open = false;
+    // in the inventory Ctrl+F is its search, and Ctrl+T nothing
+    // the full pages (`popups_by_hand` has the pop-ups)
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.popups = false));
+    assert!(d.p.open_window(0));
+    d.frames(4);
+    assert!(d.p.finder_key('f') && finder::up().is_none() && d.p.items.field.active);
+    assert!(!d.p.finder_key('t'));
+    d.p.set_mode_zero();
+    d.p.items.visible = false;
+    d.frames(3);
+    // a window the server opens puts it away
+    assert!(d.p.finder_key('t'));
+    d.p.mode = 10;
+    d.p.step_finder();
+    assert_eq!(finder::up(), None);
+    crate::settings::testing::reset(false);
+}
+
+/// The chat's tabs, a player's menu, Quick Search, the inventory's search and
+/// marks, and the merchant's and the bank's page, each by the mouse and the keys.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn chat_tabs_menus_search_and_the_pages_work() {
+    use crate::extras::field::Typed;
+    use crate::hudlayout::{self as hud, Beyond, Piece};
+    let mut d = Desk::new();
+    marks::testing(&[]);
+    // the full pages (`popups_by_hand` has the pop-ups)
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.popups = false));
+    // a tab clicked is the tab shown, and Enter talks to it
+    let tab = |d: &Desk, name: &str| {
+        let c = d.p.wnd_chat.as_ref().unwrap();
+        let p = c.testing_tab(name).unwrap_or_else(|| panic!("{name}'s tab"));
+        hud::frame_point(Piece::Chat, p, Beyond::of(SIZE))
+    };
+    let at = tab(&d, "Shout");
+    d.click(at, false);
+    assert_eq!(d.p.wnd_chat.as_ref().unwrap().tab(), crate::chat::channel_tab(crate::chat::Kind::Shouts));
+    d.p.keyboard = true;
+    d.p.keyboard_chat_key("");
+    assert_eq!((d.p.channel, d.p.mode), (3, 2), "typing in Shout shouts");
+    d.p.edit_key(27, true);
+    d.frames(3);
+    let at = tab(&d, "Party");
+    d.click(at, false);
+    d.p.keyboard_chat_key("");
+    assert_eq!(d.p.channel, 2);
+    d.p.edit_key(27, true);
+    d.frames(3);
+    assert_eq!(d.p.mode, 0);
+    // a tab in a window of its own, and back
+    let own = |d: &Desk| d.p.wnd_chat.as_ref().unwrap().testing_control().expect("the button");
+    let at = hud::frame_point(Piece::Chat, own(&d), Beyond::of(SIZE));
+    d.click(at, false);
+    let t = crate::chat::channel_tab(crate::chat::Kind::Group);
+    assert!(d.p.wnd_chat.as_ref().unwrap().pane(t).is_some() && crate::settings::client().chat_detached[t - 1]);
+    let r = hud::drawn(Piece::Chat5).expect("Party's own window");
+    for (k, o) in hud::drawn_all() {
+        let clear = o[2] <= r[0] + 1.0 || r[2] <= o[0] + 1.0 || o[3] <= r[1] + 1.0 || r[3] <= o[1] + 1.0;
+        assert!(k == Piece::Chat5 || clear, "it finds a place of its own, not on {k:?}: {r:?}, {o:?}");
+    }
+    let inner = d.p.wnd_chat.as_ref().unwrap().pane(t).unwrap().testing_control().unwrap();
+    d.click(hud::frame_point(Piece::Chat5, inner, Beyond::of(SIZE)), false);
+    assert!(d.p.wnd_chat.as_ref().unwrap().pane(t).is_none());
+
+    // a right click on a group card: its menu; Target targets, Escape closes
+    let g = hud::drawn(Piece::Group).unwrap();
+    d.click([g[0] + 20.0, g[1] + 8.0], true);
+    assert_eq!(d.p.extras.menu.as_ref().expect("a player's menu").name, "Vaelstor");
+    assert!(d.key(Typed::Escape) && d.p.extras.menu.is_none() && d.p.mode == 0);
+    d.click([g[0] + 20.0, g[1] + 8.0], true);
+    d.key(Typed::Down);
+    d.key(Typed::Down);
+    d.key(Typed::Enter);
+    assert!(d.p.extras.menu.is_none());
+    assert_eq!(d.p.target, 0x300, "Target");
+
+    // Quick Search: "inv", Enter, and the inventory is up
+    assert!(d.p.toggle_palette());
+    d.frames(2);
+    d.typed("inv");
+    assert_eq!(d.p.extras.palette.labels()[0], "Inventory");
+    d.key(Typed::Enter);
+    d.frames(4);
+    assert!(d.p.mode == 13 && d.p.items.visible, "mode {}", d.p.mode);
+    // its search: every tab's items, the letters the field's while it is taken up
+    assert!(d.p.find_key());
+    d.typed("bone");
+    assert!(d.p.items.field.on() && d.p.extras_typing());
+    d.frames(3);
+    assert!(d.key(Typed::Enter), "Enter: out of the field, the words kept");
+    assert!(!d.p.extras_typing());
+    assert!(d.p.list_letter('j'));
+    d.frames(2);
+    assert_eq!(marks::of("Bone Chips"), Some(marks::Mark::Junk));
+    assert!(d.p.list_letter('l'));
+    d.frames(2);
+    assert_eq!(marks::of("Bone Chips"), Some(marks::Mark::Locked));
+    for _ in 0..6 {
+        if d.p.mode == 0 {
+            break;
+        }
+        if !d.p.extras_key(&Typed::Escape, false) {
+            d.p.start_key(crate::startmenu::keys::ESCAPE, true);
+        }
+        d.frames(3);
+    }
+    assert_eq!(d.p.mode, 0, "Escape to the world");
+    // an option's row, by its name
+    assert!(d.p.toggle_palette());
+    d.typed("accent");
+    d.key(Typed::Enter);
+    d.frames(4);
+    assert_eq!(d.p.mode, 34, "Accent Color's page");
+    d.p.set_mode_zero();
+    d.frames(3);
+
+    // the merchant's page: a row across sells, junk goes with one key
+    marks::testing(&[("bone chips", marks::Mark::Junk), ("runed bastard sword", marks::Mark::Locked)]);
+    d.p.npcw.shop = crate::merchant::Shop { id: Some(0x500), sell_rate: 100, buy_rate: 40, wares: net::dump::ItemList { p04: 0, items: pack().into_iter().rev().take(9).collect() }, greeting: Vec::new(), pending: false };
+    d.p.npcw.merchant_open = true;
+    d.p.mode = 10;
+    d.frames(4);
+    assert!(d.p.shelf_up() && d.p.shelf().is_some());
+    d.p.notice(Kind::Mail, "Mail", "held behind the page");
+    let row = |side: usize, i: usize| [if side == 0 { 120.0 } else { 520.0 }, 90.0 + 33.0 * i as f32];
+    let on = |d: &mut Desk, at: [f32; 2]| d.p.shelf().unwrap().item_at(at);
+    assert_eq!((on(&mut d, row(1, 0)), on(&mut d, row(0, 2))), (Some((1, 0)), Some((0, 2))));
+    d.click(row(1, 3), false);
+    assert_eq!(d.p.shelf().unwrap().chosen(), Some((1, 3)), "one click only chooses");
+    assert!(!d.p.npcw.shop.pending);
+    // the pointer resting on a row stays on it, frame after frame, the wheel
+    // asked for each time and not turned; and what it is on can be pressed
+    // between two frames
+    d.point(row(1, 5));
+    for _ in 0..5 {
+        assert!(d.p.window_wheel(0.0));
+        assert_eq!(on(&mut d, row(1, 5)), Some((1, 5)), "before the next frame is drawn");
+        d.frames(1);
+        assert_eq!(d.p.shelf().unwrap().testing_hover(), Some((1, 5)));
+    }
+    // a stack: the picker opens on all of it, set by the wheel and the keys, and
+    // answered by its buttons
+    d.click(row(1, 1), true);
+    d.frames(4);
+    assert_eq!(d.p.picker().expect("how many").value(), 14);
+    assert!(d.p.window_wheel(-2.0));
+    assert_eq!(d.p.picker().unwrap().value(), 12);
+    assert!(d.p.list_letter('5'));
+    assert_eq!(d.p.picker().unwrap().value(), 5);
+    d.click([260.0, 251.0], false);
+    d.frames(4);
+    if !d.p.npcw.shop.pending {
+        // the game asks before a sale of loot: Yes, by the mouse
+        d.p.npcw_key(17, true);
+        d.p.npcw_key(13, true);
+        d.frames(4);
+    }
+    assert!(d.p.npcw.shop.pending && d.p.picker().is_none(), "the picker's button sells");
+    d.p.npcw.shop.pending = false;
+    // a right click on nothing leaves the page up
+    d.click([520.0, 58.0], true);
+    d.frames(3);
+    assert!(d.p.shelf().is_some());
+    d.drag(row(1, 3), row(0, 2));
+    d.frames(3);
+    // the game asks before one sale, too, on its No
+    assert!(d.p.shelf_up());
+    if d.p.shelf().is_none() {
+        d.p.npcw_key(17, true);
+        d.p.npcw_key(13, true);
+        d.frames(3);
+    }
+    assert!(d.p.npcw.shop.pending, "dragged across: the sale is asked of the server");
+    d.p.npcw.shop.pending = false;
+    // the locked one stays
+    d.drag(row(1, 0), row(0, 2));
+    d.frames(3);
+    assert!(!d.p.npcw.shop.pending, "a locked item is not sold");
+    // the search, in the page
+    assert!(d.p.find_key());
+    d.typed("ring");
+    assert!(!d.p.list_letter('j'), "a letter typed is the field's");
+    assert_eq!(on(&mut d, row(1, 1)), None);
+    d.key(Typed::Escape);
+    d.key(Typed::Escape);
+    assert!(d.p.list_letter('x'));
+    d.frames(3);
+    assert!(d.p.shelf().is_none() && d.p.shelf_up(), "Sell Junk asks first");
+    d.p.npcw_key(13, true);
+    d.frames(6);
+    assert!(d.p.npcw.shop.pending, "and sells, one at a time");
+    d.p.set_mode_zero();
+    d.frames(4);
+
+    // the bank opens on its page; Escape leaves the bank
+    d.p.npcw.shop.pending = false;
+    d.p.dump.bank.items.items = pack().into_iter().skip(4).collect();
+    d.p.bank_opcode(0x124D, &[]);
+    d.frames(4);
+    assert!(d.p.mode == 11 && d.p.shelf().is_some(), "no menu first");
+    d.drag(row(0, 1), row(1, 1));
+    d.frames(3);
+    d.p.bank_key(27, true);
+    d.frames(4);
+    assert_ne!(d.p.mode, 11);
+    crate::settings::testing::reset(false);
+    hud::testing_reset();
+}
+
+/// The pop-up windows by hand: play goes on under them, each moves, sizes, comes
+/// to the front and goes; what is right-clicked, dragged and asked is what the
+/// server is sent.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn popups_by_hand() {
+    use crate::extras::field::Typed;
+    use crate::floats::{Act, Win};
+    let mut d = Desk::new();
+    dress(&mut d.p, &[1, 2, 3]);
+    // the login's own connection, for what is sent to be seen
+    d.p.session.conn = fixture_play().session.conn;
+    assert!(d.p.session.game_conn().is_some());
+    d.frames(2);
+    let sent = |d: &mut Desk| std::mem::take(d.p.session.record.get_or_insert_with(Vec::new)).into_iter().map(|m| format!("{m:?}")).collect::<Vec<_>>();
+    let find = |d: &Desk, w: Win, f: &dyn Fn(Act) -> bool| -> [f32; 2] {
+        let h = d.p.floats.hits.iter().rev().find(|h| h.win == Some(w) && f(h.act)).unwrap_or_else(|| panic!("nothing like it in {w:?}: {:?}", d.p.floats.hits));
+        mid(h.rect)
+    };
+    let shown = |d: &Desk, w: Win| d.p.floats.shown.iter().find(|s| s.win == w).copied().expect("shown");
+    let open = |d: &mut Desk, letter: char| {
+        let n = SHORTCUTS.iter().position(|s| s.0 == letter).unwrap();
+        assert!(d.p.open_window(n), "{letter}");
+        d.frames(3);
+    };
+    sent(&mut d);
+    // every one of them, and play still has the keys and the camera
+    for c in ['B', 'C', 'I', 'J', 'O', 'G', 'L'] {
+        open(&mut d, c);
+        assert_eq!(d.p.mode, 0, "{c}");
+        assert!(d.p.look_free() && !d.p.keyboard_typing(), "{c}");
+    }
+    assert_eq!(d.p.floats.open.len(), 7);
+    let all = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Guild, Win::Who];
+    for w in all {
+        shown(&d, w);
+    }
+    // Escape puts the front one away first, and is then the menu's again
+    for w in all.iter().rev() {
+        assert_eq!(d.p.floats.open.last(), Some(w));
+        assert!(d.key(Typed::Escape));
+        assert!(!d.p.floats.is_open(*w));
+    }
+    assert!(!d.key(Typed::Escape), "none left: the menu's");
+    // over what is worn: what it gives, not only what it is called
+    open(&mut d, 'C');
+    let tunic = d.p.dump.inventory.items.iter().position(|i| i.item.name == "Studded Tunic").unwrap();
+    let at = find(&d, Win::Character, &|a| matches!(a, Act::Slot(_, Some(i)) if i == tunic));
+    d.point(at);
+    d.frames(2);
+    let tip = d.p.floats.tip.clone().expect("said");
+    let has = |t: &crate::floats::Tip, s: &str| t.lines.iter().any(|l| l.0.contains(s));
+    assert!(tip.title == "Studded Tunic" && has(&tip, "Str: 4\tSta: 2") && has(&tip, "TORSO") && has(&tip, "Class: ALL") && !has(&tip, "You have"), "{tip:?} at {at:?}");
+    open(&mut d, 'C');
+    // and in the bags, beside what it would take the place of
+    open(&mut d, 'B');
+    d.p.dump.inventory.items[0].item.stats = vec![net::dump::ItemStat { id: 0, value: 9 }, net::dump::ItemStat { id: 14, value: 0 }];
+    let at = find(&d, Win::Bags, &|a| a == Act::Item(0));
+    d.point(at);
+    d.frames(2);
+    let tip = d.p.floats.tip.clone().expect("said");
+    assert!(has(&tip, "Str: 9") && has(&tip, "Instead of") && !has(&tip, "AC: 0"), "{tip:?}");
+    // sent with no numbers, what the guide has of it, and said to be the guide's
+    d.p.dump.inventory.items[0].item.stats.clear();
+    let name = std::mem::replace(&mut d.p.dump.inventory.items[0].item.name, "Deathfist Tunic".into());
+    d.frames(2);
+    let tip = d.p.floats.tip.clone().expect("said");
+    assert!(has(&tip, "AC: 101") && has(&tip, "By the item guide"), "{tip:?}");
+    d.p.dump.inventory.items[0].item.name = name;
+    open(&mut d, 'B');
+    assert!(d.p.floats.open.is_empty());
+    // the same key again closes one
+    open(&mut d, 'C');
+    open(&mut d, 'C');
+    assert!(d.p.floats.open.is_empty());
+    // moved by its title, sized by its corner, kept
+    open(&mut d, 'B');
+    let a = shown(&d, Win::Bags);
+    let title = [a.rect[0] + 60.0, a.rect[1] + 8.0];
+    d.drag(title, [title[0] - 90.0, title[1] - 40.0]);
+    let b = shown(&d, Win::Bags);
+    assert!((b.rect[0] - a.rect[0] + 90.0).abs() < 1.0 && (b.rect[1] - a.rect[1] + 40.0).abs() < 1.0, "{a:?} {b:?}");
+    let grip = [b.rect[2] - 4.0, b.rect[3] - 4.0];
+    d.drag(grip, [grip[0] - 80.0, grip[1] - 60.0]);
+    let c = shown(&d, Win::Bags);
+    assert!((c.rect[2] - b.rect[2] + 80.0).abs() < 1.5 && (c.rect[3] - b.rect[3] + 60.0).abs() < 1.5, "{b:?} {c:?}");
+    assert!((c.rect[0] - b.rect[0]).abs() < 1.0);
+    // Ctrl and the wheel, which without it goes down the bags
+    let at = render::ui::window_from_frame(SIZE, mid(c.rect));
+    let at = (at[0] as f64, at[1] as f64);
+    d.p.ctrl = true;
+    assert!(d.p.book_wheel(at, SIZE, 1.0));
+    d.p.ctrl = false;
+    d.frames(1);
+    assert!(shown(&d, Win::Bags).k > c.k);
+    assert!(d.p.book_wheel(at, SIZE, -1.0));
+    d.frames(1);
+    assert_eq!(d.p.floats.bags.top, 1);
+    crate::hudlayout::reset();
+    d.frames(1);
+    assert_eq!(shown(&d, Win::Bags).rect, a.rect, "Reset HUD Layout");
+    // the search has the keyboard while it is typed in, and only then
+    let field = find(&d, Win::Bags, &|a| a == Act::Field);
+    d.click(field, false);
+    assert!(d.p.extras_typing());
+    d.typed("ring");
+    let left: Vec<_> = d.p.floats.hits.iter().filter(|h| matches!(h.act, Act::Item(_))).collect();
+    assert_eq!(left.len(), 1, "one ring in the bags");
+    assert!(d.key(Typed::Escape));
+    assert!(!d.p.extras_typing() && d.p.floats.is_open(Win::Bags), "Escape lets the line go first");
+    // a right click puts on, takes off; the click is not the world's
+    sent(&mut d);
+    let dagger = d.p.dump.inventory.items.iter().position(|i| i.item.name == "Rusty Dagger").unwrap();
+    let cell = find(&d, Win::Bags, &|a| a == Act::Item(dagger));
+    d.click(cell, true);
+    assert_eq!(sent(&mut d).len(), 1, "used");
+    open(&mut d, 'C');
+    let at = find(&d, Win::Character, &|a| matches!(a, Act::Slot(0, Some(_))));
+    d.click(at, true);
+    assert_eq!(sent(&mut d).len(), 1, "taken off");
+    // dragged from the bags to its place, and to one that does not take it
+    d.click([shown(&d, Win::Bags).rect[0] + 40.0, shown(&d, Win::Bags).rect[1] + 8.0], false);
+    let cell = find(&d, Win::Bags, &|a| a == Act::Item(dagger));
+    let hand = find(&d, Win::Character, &|a| matches!(a, Act::Slot(14, _)));
+    d.drag(cell, hand);
+    assert_eq!(sent(&mut d).len(), 1, "put in the hand");
+    d.drag(cell, find(&d, Win::Character, &|a| matches!(a, Act::Slot(3, None))));
+    assert!(sent(&mut d).is_empty(), "no dagger round the neck");
+    // over the world: asked first
+    d.drag(cell, [400.0, 120.0]);
+    assert!(d.p.floats.ask.is_some() && sent(&mut d).is_empty());
+    assert!(d.key(Typed::Escape));
+    // its menu, and what it destroys only when told to
+    d.click(cell, false);
+    let menu = d.p.floats.menu.clone().expect("a click has its menu");
+    let n = menu.rows.iter().position(|r| r.0 == "Destroy").unwrap();
+    let row = d.p.floats.hits.iter().find(|h| h.act == Act::Row(n)).unwrap().rect;
+    d.click(mid(row), false);
+    assert!(d.p.floats.ask.is_some() && sent(&mut d).is_empty());
+    assert!(d.key(Typed::Escape));
+    assert!(d.p.floats.ask.is_none() && d.p.floats.open.len() == 2 && sent(&mut d).is_empty());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    d.click(cell, false);
+    let row = d.p.floats.hits.iter().find(|h| h.act == Act::Row(n)).unwrap().rect;
+    d.click(mid(row), false);
+    let yes = d.p.floats.hits.iter().find(|h| h.act == Act::Answer(0)).unwrap().rect;
+    d.click(mid(yes), false);
+    assert_eq!(sent(&mut d).len(), 1, "destroyed");
+    d.p.waiting = false;
+    // an ability off a bar and on, and onto a slot by hand
+    for _ in 0..2 {
+        d.key(Typed::Escape);
+    }
+    open(&mut d, 'I');
+    let one = find(&d, Win::Abilities, &|a| a == Act::Ability(1));
+    d.click(one, true);
+    let m = sent(&mut d);
+    assert_eq!(m.len(), 1, "{m:?}");
+    let field = find(&d, Win::Abilities, &|a| a == Act::Field);
+    d.click(field, false);
+    d.typed("bolt");
+    let free = find(&d, Win::Abilities, &|a| matches!(a, Act::Ability(id) if id > 26));
+    let slot = (0..400).flat_map(|y| (0..700).map(move |x| [x as f32, 40.0 + y as f32])).find(|&f| d.p.pc_gem_at(render::ui::window_from_frame(SIZE, f), SIZE) == Some(27)).expect("a free slot on the bars");
+    d.drag(free, slot);
+    let m = sent(&mut d);
+    assert_eq!(m.len(), 1, "put on the bar: {m:?}");
+    // clicked: the bars' slots to choose from; again, they go; a slot is asked for
+    d.click(free, false);
+    assert!(d.p.floats.picker.is_some());
+    d.click(free, false);
+    assert!(d.p.floats.picker.is_none() && sent(&mut d).is_empty());
+    d.click(free, false);
+    let cell = d.p.floats.hits.iter().find(|h| h.act == Act::Gem(33)).expect("bar 4, slot 4").rect;
+    d.click(mid(cell), false);
+    let m = sent(&mut d);
+    assert!(d.p.floats.picker.is_none() && m.len() == 1 && m[0].ends_with("33])"), "onto slot 33: {m:?}");
+    // or the bar itself
+    d.click(free, false);
+    d.click(slot, false);
+    let m = sent(&mut d);
+    assert!(d.p.floats.picker.is_none() && m.len() == 1 && m[0].ends_with("27])"), "onto slot 27: {m:?}");
+    d.click(free, false);
+    assert!(d.key(Typed::Escape) && d.p.floats.picker.is_none() && d.p.floats.is_open(Win::Abilities));
+    d.key(Typed::Escape);
+    d.key(Typed::Escape);
+    // the quests on the HUD's scroll: all of them off it and on
+    d.p.session.quest_progress = build().session.quest_progress.clone();
+    open(&mut d, 'J');
+    assert_eq!(d.p.tracker_quests().len(), 2);
+    for (on, n) in [(false, 0), (true, 2)] {
+        let at = find(&d, Win::Quests, &|a| a == Act::TrackAll(on));
+        d.click(at, false);
+        assert_eq!(d.p.tracker_quests().len(), n);
+    }
+    d.key(Typed::Escape);
+    // the game's own window has its keys until the world is clicked: Tab is the
+    // other list's, then the next target's again
+    d.p.cm_open = true;
+    d.p.mode = 40;
+    d.frames(3);
+    assert!(d.p.mode == 0 && d.p.floats.is_open(Win::Mastery));
+    assert!(d.p.floats_key("tab"));
+    d.frames(1);
+    assert_eq!(d.p.floats.mastery.tab, 1, "Tab: the next category");
+    assert!(d.p.floats_key("`"));
+    // one chosen is asked about; bought once it is said yes to
+    masteries(&mut d.p);
+    d.p.floats.mastery.open();
+    d.p.cm.node = None;
+    sent(&mut d);
+    d.frames(2);
+    let m = sent(&mut d);
+    assert_eq!(m.len(), 1, "what it is, asked once: {m:?}");
+    d.p.cm.pending = 0;
+    let at = find(&d, Win::Mastery, &|a| a == Act::Skill(5));
+    d.click(at, false);
+    assert_eq!((d.p.floats.mastery.chosen, sent(&mut d).len()), (Some(5), 1));
+    d.p.cm.pending = 0;
+    masteries(&mut d.p);
+    d.frames(1);
+    sent(&mut d);
+    let at = find(&d, Win::Mastery, &|a| a == Act::Buy);
+    d.click(at, false);
+    assert!(d.p.floats.ask.is_some() && sent(&mut d).is_empty(), "asked first");
+    let yes = d.p.floats.hits.iter().find(|h| h.act == Act::Answer(0)).unwrap().rect;
+    d.click(mid(yes), false);
+    assert_eq!(sent(&mut d).len(), 1, "bought");
+    d.p.cm.pending = 0;
+    let at = find(&d, Win::Mastery, &|a| a == Act::Share(5));
+    d.click(at, false);
+    assert_eq!(d.p.floats.mastery.share, Some(45));
+    sent(&mut d);
+    let at = find(&d, Win::Mastery, &|a| a == Act::SetShare);
+    d.click(at, false);
+    d.p.cm.pending = 0;
+    d.frames(2);
+    assert_eq!((sent(&mut d).len(), d.p.cm.pending), (1, 1), "the share, once the last thing asked is answered");
+    d.p.cm.pending = 0;
+    assert!(!d.p.floats_key("w"), "walking is walking");
+    d.click([700.0, 20.0], false);
+    d.point([700.0, 20.0]);
+    assert!(!d.p.floats_key("tab"), "the world clicked: Tab targets");
+    d.point(mid(shown(&d, Win::Mastery).rect));
+    assert!(d.p.floats_key("tab"), "the mouse on it");
+    d.frames(4);
+    assert!(d.key(Typed::Escape));
+    d.frames(4);
+    assert!(!d.p.floats.is_open(Win::Mastery), "Escape closes it");
+    // the group search: picked with a click, a level typed, asked, and one invited
+    d.p.live.open = Some(false);
+    d.p.mode = 42;
+    d.frames(3);
+    assert!(d.p.mode == 0 && d.p.floats.is_open(Win::Group));
+    let at = find(&d, Win::Group, &|a| a == Act::Pick(0, 9));
+    d.click(at, false);
+    let at = find(&d, Win::Group, &|a| a == Act::Level(1));
+    d.click(at, false);
+    assert!(d.p.extras_typing());
+    d.typed("44");
+    d.key(Typed::Enter);
+    assert!(!d.p.extras_typing());
+    sent(&mut d);
+    let at = find(&d, Win::Group, &|a| a == Act::Go);
+    d.click(at, false);
+    assert_eq!(sent(&mut d).len(), 1, "one search");
+    let q = d.p.floats.groups.query();
+    assert_eq!((q.classes, q.races, q.max), (1 << 9, -1, 44));
+    d.p.live.part.busy = false;
+    d.p.live.part.found = vec![crate::groupsearch::Found { name: "Isolde".into(), level: 20, id: 0x901, ..Default::default() }];
+    d.frames(1);
+    let at = find(&d, Win::Group, &|a| a == Act::Person(0));
+    d.click(at, false);
+    assert!(d.p.floats_key("up") && !d.p.floats_key("w"));
+    assert_eq!(d.p.floats.people[&Win::Group].one().map(|l| l.id), Some(0x901));
+    d.key(Typed::Escape);
+    // the factions: every page asked for in turn, one put on the screen
+    d.p.faction_open = true;
+    d.p.mode = 41;
+    d.p.factions.reset();
+    sent(&mut d);
+    d.frames(2);
+    assert!(d.p.floats.is_open(Win::Factions));
+    for page in 0..2 {
+        (d.p.factions.page, d.p.factions.pages, d.p.factions.ready) = (page, 2, true);
+        d.p.factions.list = vec![(crate::ui::wide(["Militia", "Guards"][page as usize]), 100)];
+        d.frames(2);
+        assert_eq!(sent(&mut d).len(), 1 - page as usize, "page {page}");
+    }
+    assert_eq!(d.p.floats.standings.all.len(), 2);
+    let at = find(&d, Win::Factions, &|a| a == Act::Faction(1));
+    d.click(at, false);
+    let at = find(&d, Win::Factions, &|a| a == Act::Follow);
+    d.click(at, false);
+    assert_eq!(d.p.faction_follow.name(), "Militia");
+    d.key(Typed::Escape);
+    // people: a double click writes to one, and the window is there after it
+    open(&mut d, 'O');
+    let who = find(&d, Win::Friends, &|a| a == Act::Person(0));
+    d.click(who, false);
+    d.click(who, false);
+    d.frames(3);
+    assert!(d.p.keyboard_typing(), "a message begun");
+    assert!(d.p.floats.is_open(Win::Friends));
+    // with the option off, the pages as they were
+    crate::settings::testing::reset(false);
+    crate::hudlayout::testing_reset();
+}
+
+/// The character's window draws the player on whatever a real window is made in,
+/// not only on what the shots are: one that is not theirs closed the game as the
+/// window opened (2026-12-24). Any refusal of the graphics card's fails it.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn the_character_is_drawn_in_every_windows_form() {
+    let (mut lib, source, _) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let scene = source.scene(&lib);
+    let (w, _, _) = source.walker(&mut lib, &scene).expect("offline world walker");
+    for format in [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm] {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).unwrap();
+        let (device, queue) = pollster::block_on(adapter.request_device(&render::packed::device_descriptor(&adapter))).unwrap();
+        device.on_uncaptured_error(std::sync::Arc::new(move |e: wgpu::Error| panic!("{format:?}: {e}")));
+        let mut r = render::Renderer::new(&device, &queue, format);
+        let mut p = build();
+        p.take_modules(None);
+        p.attach_ui(&mut r, &device, &queue, format, &lib);
+        assert!(p.open_window(SHORTCUTS.iter().position(|s| s.0 == 'C').unwrap()));
+        for k in 0..4i64 {
+            p.hud(r.ui.as_mut().unwrap(), &w, 1000 + 40 * k, glam::Mat4::IDENTITY, SIZE, true);
+            p.frame_doll(&lib, &mut Gpu { renderer: &mut r, device: &device, queue: &queue }, 1000 + 40 * k, true);
+        }
+        assert!(p.floats.portrait.texture().is_some(), "{format:?}: drawn");
+        // and laid in the window, on a target of the window's own
+        p.hud(r.ui.as_mut().unwrap(), &w, 1200, glam::Mat4::IDENTITY, SIZE, true);
+        let make = |format, usage| device.create_texture(&wgpu::TextureDescriptor { label: Some("test"), size: wgpu::Extent3d { width: SIZE.0, height: SIZE.1, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage, view_formats: &[] }).create_view(&Default::default());
+        let color = make(format, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let depth = make(render::DEPTH_FORMAT, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let mut enc = device.create_command_encoder(&Default::default());
+        r.draw(&queue, &mut enc, &color, &depth, &render::View::daylight(glam::Mat4::IDENTITY), &[]);
+        let n = r.ui.as_ref().unwrap().quads.len();
+        r.draw_ui(&device, &mut enc, &color, &depth, SIZE, 0..n);
+        queue.submit([enc.finish()]);
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    }
+    crate::settings::testing::reset(false);
+}
+
+/// The loot window worked by hand: a corpse opened at the mouse, one thing taken with a
+/// click, the rest with a key; left, walked away from, taken whole, shared out.
+#[test]
+#[ignore]
+fn a_corpse_looted_by_hand() {
+    use crate::extras::field::Typed;
+    use crate::floats::{Act, Answer, loot};
+    let mut d = Desk::new();
+    dress(&mut d.p, &[1, 2, 3]);
+    d.p.session.conn = fixture_play().session.conn;
+    for i in &mut d.p.dump.inventory.items {
+        i.quantity = i.quantity.min(14);
+    }
+    d.frames(3);
+    let sent = |d: &mut Desk| -> Vec<Vec<u8>> {
+        std::mem::take(d.p.session.record.get_or_insert_with(Vec::new)).into_iter().map(|m| m.1).filter(|m| m.len() > 1 && matches!(u16::from_le_bytes([m[0], m[1]]), 0x0015 | 0x0016 | 0x0019 | 0x001A)).collect()
+    };
+    let msg = |op: u16, w: &[u32]| {
+        let mut m = net::stream::Writer::op(op);
+        for v in w {
+            m.u32(*v);
+        }
+        m.data
+    };
+    // a corpse at the player's feet, targeted
+    let id = d.p.target;
+    d.walk(400.0);
+    let feet = d.p.floats.here;
+    let e = d.p.entities.slots.iter_mut().flatten().find(|e| e.id == id).unwrap();
+    e.p18 |= 2;
+    e.p19 = 0;
+    e.pos = feet;
+    let open = |d: &mut Desk, at: [f32; 2]| {
+        d.point(at);
+        d.p.attack_press();
+        d.p.attack_release();
+        // the server's 0x0018, as its handler leaves it
+        d.p.npcw.corpse = Some(remains());
+        d.p.npcw.loot_open = true;
+        d.p.mode = 1;
+        d.frames(3);
+    };
+    let take = |d: &Desk, k: u32| mid(d.p.floats.hits.iter().find(|h| h.act == Act::Loot(loot::Do::Take(k))).unwrap_or_else(|| panic!("no {k}")).rect);
+    sent(&mut d);
+    let at = [330.0, 180.0];
+    open(&mut d, at);
+    assert_eq!(sent(&mut d), vec![msg(0x0015, &[id])]);
+    assert!(d.p.floats.is_open(Win::Loot) && d.p.mode == 0 && d.p.look_free(), "play goes on");
+    let first = d.p.floats.hit(at).map(|h| h.act);
+    assert_eq!(first, Some(Act::Loot(loot::Do::Take(804))), "the first is under the mouse");
+    // one click, one thing; not asked for twice, and gone when the server says
+    d.click(at, false);
+    d.click(at, false);
+    assert_eq!(sent(&mut d), vec![msg(0x0019, &[804, 3])]);
+    let had = d.p.dump.inventory.items.iter().filter(|i| i.item.name == "Bone Chips").map(|i| i.quantity).sum::<i64>();
+    d.p.msg_0019(0);
+    d.frames(2);
+    assert_eq!(d.p.dump.inventory.items.iter().filter(|i| i.item.name == "Bone Chips").map(|i| i.quantity).sum::<i64>(), had + 3);
+    assert_eq!(d.p.floats.hit(at).map(|h| h.act), Some(Act::Loot(loot::Do::Take(801))), "the next is where it was");
+    // a right click does the same; dragged into the bags too
+    d.click(at, true);
+    assert_eq!(sent(&mut d), vec![msg(0x0019, &[801, 2])]);
+    d.p.floats.raise(Win::Bags);
+    d.frames(3);
+    let from = take(&d, 805);
+    let bag = d.p.floats.shown.iter().find(|s| s.win == Win::Bags).unwrap().rect;
+    d.drag(from, [(bag[0] + bag[2]) / 2.0, bag[3] - 40.0]);
+    assert_eq!(sent(&mut d), vec![msg(0x0019, &[805, 1])]);
+    d.p.close_float(Win::Bags);
+    d.frames(2);
+    // the arrows pick one for the key
+    d.point(at);
+    assert!(d.p.floats_key("up"));
+    assert_eq!(d.p.floats.loot.picked, Some(808));
+    assert!(d.p.floats_key("e"));
+    assert_eq!(sent(&mut d), vec![msg(0x0019, &[808, 1])]);
+    // the key alone takes all; the last gone, the corpse is left
+    assert!(d.p.floats_key("e") && d.p.floats_key("e"));
+    assert_eq!(sent(&mut d), vec![msg(0x001A, &[])]);
+    d.p.npcw.corpse.as_mut().unwrap().items.clear();
+    d.frames(2);
+    assert!(!d.p.floats.is_open(Win::Loot) && d.p.floats.loot.who.is_none());
+    assert_eq!(sent(&mut d), vec![msg(0x0016, &[])]);
+    assert!(!d.p.floats_key("e"), "the key is the game's again");
+    d.p.npcw.corpse = None;
+    // the loot key twice is all of it
+    open(&mut d, [600.0, 440.0]);
+    let r = d.p.floats.shown.iter().find(|s| s.win == Win::Loot).unwrap().rect;
+    assert!(r[3] <= 448.5, "kept on the screen: {r:?}");
+    d.p.attack_press();
+    d.p.attack_release();
+    assert_eq!(sent(&mut d), vec![msg(0x0015, &[id]), msg(0x001A, &[])]);
+    // Escape leaves it
+    assert!(d.key(Typed::Escape));
+    assert!(!d.p.floats.is_open(Win::Loot));
+    assert_eq!(sent(&mut d), vec![msg(0x0016, &[])]);
+    d.p.npcw.corpse = None;
+    // walked away from
+    open(&mut d, at);
+    d.walk(40.0);
+    assert!(!d.p.floats.is_open(Win::Loot));
+    d.walk(-40.0);
+    assert_eq!(sent(&mut d), vec![msg(0x0015, &[id]), msg(0x0016, &[])]);
+    d.p.npcw.corpse = None;
+    // Shift: taken whole, no window
+    d.p.shift = true;
+    open(&mut d, at);
+    d.p.shift = false;
+    assert!(!d.p.floats.is_open(Win::Loot));
+    d.wait(350);
+    assert_eq!(sent(&mut d), vec![msg(0x0015, &[id]), msg(0x001A, &[])]);
+    // what stays on it brings the window
+    d.wait(1300);
+    assert!(d.p.floats.is_open(Win::Loot));
+    d.key(Typed::Escape);
+    d.p.npcw.corpse = None;
+    sent(&mut d);
+    // full bags: told why, nothing asked
+    open(&mut d, at);
+    let cap = crate::inventory::pack_cap();
+    let spare = d.p.dump.inventory.items.clone();
+    while d.p.dump.inventory.items.len() < cap {
+        let n = d.p.dump.inventory.items.len() as u32;
+        d.p.dump.inventory.items.push(net::dump::NetItem { inv_index: 3000 + n, ..thing(&format!("Odd Stone {n}"), 1, -1, 1, 0, 0) });
+    }
+    d.p.dump.inventory.items.retain(|i| i.item.name != "Rusty Dagger" || i.equip_slot != -1);
+    while d.p.dump.inventory.items.len() < cap {
+        d.p.dump.inventory.items.push(net::dump::NetItem { inv_index: 4000, ..thing("Odd Rock", 1, -1, 1, 0, 0) });
+    }
+    d.frames(2);
+    sent(&mut d);
+    d.click(take(&d, 803), false);
+    assert!(sent(&mut d).is_empty(), "no room");
+    d.p.dump.inventory.items = spare;
+    // nor is a full stack added to
+    d.p.dump.inventory.items.iter_mut().find(|i| i.item.name == "Bone Chips").unwrap().quantity = 20;
+    d.frames(2);
+    d.click(take(&d, 804), false);
+    assert!(sent(&mut d).is_empty(), "the stack is full");
+    // a raid's master looter: a click picks, a name asks, the answer gives
+    d.p.npcw.loot.ml.set(Some(net::raid::MasterLoot { seconds: 60, members: vec![(0x700, "Tarin".into()), (0x701, "Vaelstor".into())] }));
+    d.frames(2);
+    d.click(take(&d, 803), false);
+    assert_eq!(d.p.floats.loot.picked, Some(803));
+    assert!(sent(&mut d).is_empty());
+    let who = mid(d.p.floats.hits.iter().find(|h| h.act == Act::Loot(loot::Do::Give(0x701))).unwrap().rect);
+    d.click(who, false);
+    let ask = d.p.floats.ask.as_ref().expect("asked first");
+    assert_eq!((ask.words.as_str(), ask.answers[0].1), ("Give Rusty Dagger to Vaelstor?", Answer::Assign(803, 0x701)));
+    assert!(sent(&mut d).is_empty());
+    d.key(Typed::Escape);
+    assert!(d.p.floats.ask.is_none() && d.p.floats.is_open(Win::Loot));
+    // the server's own word closes it, and nothing more is said to it
+    d.p.npcw_opcode(0x0016, &[]);
+    d.frames(2);
+    assert!(!d.p.floats.is_open(Win::Loot) && sent(&mut d).is_empty());
+    // Pop-up Windows off: the full page, as it was
+    let on = crate::settings::client();
+    crate::settings::set_client(on.clone().stone_with(|s| s.popups = false));
+    open(&mut d, at);
+    assert!(d.p.mode == 1 && !d.p.floats.is_open(Win::Loot));
+    crate::settings::set_client(on);
+}
+
+/// Find and a creature's drops worked by hand: typed for, gone through with the keys and
+/// the mouse, a waypoint put; a right click's list, a region's row opened, a thing looked up.
+#[test]
+#[ignore]
+fn find_and_drops_by_hand() {
+    use crate::extras::field::Typed;
+    use crate::floats::{Act, drops, find};
+    let mut d = Desk::new();
+    dress(&mut d.p, &[1, 2, 3]);
+    d.p.session.conn = fixture_play().session.conn;
+    d.frames(3);
+    #[track_caller]
+    fn at(d: &Desk, want: &dyn Fn(Act) -> bool) -> [f32; 2] {
+        mid(d.p.floats.hits.iter().rev().find(|h| want(h.act)).expect("nothing like it").rect)
+    }
+    let name = |d: &Desk| d.p.floats.find.chosen.and_then(|t| find::index().entry(t)).map(|e| e.name.clone()).unwrap_or_default();
+    // Ctrl+F: up over the game, its line to type in; again: away
+    assert!(d.p.finder_key('f') && crate::extras::finder::up().is_none());
+    d.frames(2);
+    assert!(d.p.floats.is_open(Win::Find) && d.p.mode == 0 && d.p.extras_typing() && !d.p.floats.find.hits.is_empty());
+    assert!(d.p.finder_key('f') && !d.p.floats.is_open(Win::Find));
+    // an item, of the whole of the database
+    d.p.finder_key('f');
+    d.typed("deathfist tun");
+    d.frames(2);
+    assert_eq!(name(&d), "Deathfist Tunic");
+    assert!(d.p.floats.find.page.as_ref().unwrap().3.lines.iter().any(|l| l.words.contains("101")), "its armour");
+    // Tab goes on to the next kind, with what is typed kept
+    d.key(Typed::Tab);
+    d.frames(2);
+    assert_eq!((d.p.floats.find.tab, d.p.floats.find.hits.len()), (1, 0));
+    let tab = at(&d, &|a| a == Act::Tab(0));
+    d.click(tab, false);
+    assert!(d.p.floats.find.tab == 0 && !d.p.extras_typing(), "the game has the keys again");
+    // someone, by the keys: Enter puts the waypoint
+    d.p.finder_key('f');
+    for _ in 0..24 {
+        d.key(Typed::Backspace);
+    }
+    d.typed("merchant yulia");
+    d.frames(2);
+    assert_eq!(name(&d), "Merchant Yulia");
+    let before = d.p.map.waypoint(0);
+    d.key(Typed::Enter);
+    d.frames(2);
+    assert!(d.p.map.waypoint(0).is_some() && d.p.map.waypoint(0) != before && d.p.floats.is_open(Win::Find) && !d.p.extras_typing());
+    // from her to what she sells, and back
+    let row = d.p.floats.find.page.as_ref().unwrap().3.lines.iter().position(|l| l.words.eq_ignore_ascii_case("plain robe")).unwrap();
+    let robe = at(&d, &|a| a == Act::Find(find::Do::Line(row)));
+    d.point(robe);
+    d.frames(2);
+    assert_eq!(d.p.floats.tip.as_ref().map(|t| t.title.to_lowercase()).as_deref(), Some("plain robe"), "its numbers under the mouse");
+    d.click(robe, false);
+    assert_eq!(name(&d).to_lowercase(), "plain robe");
+    let back = at(&d, &|a| a == Act::Find(find::Do::Back));
+    d.click(back, false);
+    assert_eq!(name(&d), "Merchant Yulia");
+    // one of the list with a click, the arrows from it, the wheel
+    let second = at(&d, &|a| a == Act::Find(find::Do::Pick(1)));
+    d.click(second, false);
+    let was = name(&d);
+    assert!(d.p.floats_key("down"));
+    d.frames(2);
+    assert_ne!(name(&d), was);
+    assert!(d.p.floats_wheel(second, -3.0, false));
+    assert_eq!(d.p.floats.find.top, d.p.floats.find.most.min(3));
+    assert!(d.key(Typed::Escape) && !d.p.floats.is_open(Win::Find));
+    // ---- a creature's drops: a right click on it asks
+    let sent = |d: &mut Desk| std::mem::take(d.p.session.record.get_or_insert_with(Vec::new)).into_iter().filter(|m| m.1.starts_with(&0x7EFBu16.to_le_bytes())).count();
+    let id = {
+        let e = d.p.entities.slots.iter_mut().flatten().find(|e| e.creature.as_ref().is_some_and(|c| c.p256 == 0)).unwrap();
+        e.creature.as_mut().unwrap().npc_flags &= !0x80;
+        e.p18 &= !2;
+        e.id
+    };
+    d.p.session.mob_details_offer = true;
+    sent(&mut d);
+    assert!(d.p.mob_details_click(Some(id)));
+    d.frames(2);
+    assert!(sent(&mut d) == 1 && d.p.floats.is_open(Win::Drops) && d.p.mode == 0 && d.p.look_free());
+    // too soon: it is asked again by itself
+    d.p.mobwnd.record(net::mobdetails::Answer { id, status: net::mobdetails::Status::TooSoon, details: None });
+    d.wait(1700);
+    assert_eq!(sent(&mut d), 1);
+    d.p.mobwnd.record(net::mobdetails::Answer { id, status: net::mobdetails::Status::Shown, details: Some(gnoll()) });
+    d.frames(2);
+    let line = |d: &Desk, want: &str| d.p.floats.drops.lines.iter().position(|l| matches!(l, drops::Line::Thing { name, .. } if name == want));
+    let many = d.p.floats.drops.lines.iter().position(|l| matches!(l, drops::Line::Many { .. })).unwrap();
+    // over a thing: its chance and its numbers
+    let k = line(&d, "Cracked Gnoll Fang").unwrap();
+    let fang = at(&d, &|a| a == Act::Drops(drops::Do::Line(k)));
+    d.point(fang);
+    d.frames(2);
+    let tip = d.p.floats.tip.clone().expect("said");
+    assert!(tip.title == "Cracked Gnoll Fang" && tip.lines[0].0.starts_with("51% a kill, about 1 in 2") && tip.icon != 0, "{tip:?}");
+    // a region's row laid open, and shut
+    let n = d.p.floats.drops.lines.len();
+    let row = at(&d, &|a| a == Act::Drops(drops::Do::Line(many)));
+    d.click(row, false);
+    assert!(d.p.floats.drops.lines.len() > n + 10);
+    d.p.floats.drops.top = many as i32;
+    d.frames(2);
+    let row = at(&d, &|a| a == Act::Drops(drops::Do::Line(many)));
+    let may = d.p.floats.drops.lines.iter().position(|l| matches!(l, drops::Line::May { .. })).unwrap();
+    let to = at(&d, &|a| a == Act::Drops(drops::Do::Line(may)));
+    let drops::Line::May { name: want, .. } = d.p.floats.drops.lines[may].clone() else { panic!() };
+    // a thing in it looked up
+    d.click(to, false);
+    assert!(d.p.floats.is_open(Win::Find) && name(&d) == want);
+    d.key(Typed::Escape);
+    let row2 = at(&d, &|a| a == Act::Drops(drops::Do::Line(many)));
+    assert_eq!(row2, row, "where it was left");
+    d.click(row2, false);
+    assert_eq!(d.p.floats.drops.lines.len(), n);
+    // ---- narrowed: a name typed, with a click or Ctrl+F over it
+    use crate::floats::sift::{self, Pick};
+    let sift = |d: sift::Do| Act::Drops(drops::Do::Sift(d));
+    let over = at(&d, &|a| a == Act::Drops(drops::Do::Mine));
+    d.point(over);
+    assert!(!d.p.extras_typing() && d.p.finder_key('f') && d.p.extras_typing());
+    assert!(!d.p.floats.is_open(Win::Find) && d.p.floats.typing_in() == Some(Win::Drops));
+    d.typed("fang");
+    d.frames(2);
+    assert!(line(&d, "Cracked Gnoll Fang").is_some() && line(&d, "Rusty Dagger").is_none());
+    assert_eq!(d.p.floats.drops.all, 9);
+    d.key(Typed::Enter);
+    assert!(!d.p.extras_typing() && d.p.floats.drops.sift.field.text == "fang", "the game has the keys, the list is as it was");
+    let clear = at(&d, &|a| a == Act::Clear);
+    d.click(clear, false);
+    assert_eq!(d.p.floats.drops.lines.len(), n);
+    // a list down, one of it chosen with the mouse: a region's row is open at what fits
+    let class = at(&d, &|a| a == sift(sift::Do::Open(Pick::Class)));
+    d.click(class, false);
+    assert_eq!(d.p.floats.drops.sift.open, Some(Pick::Class));
+    let wizard = at(&d, &|a| a == sift(sift::Do::Choose(Pick::Class, 13)));
+    d.click(wizard, false);
+    assert!(d.p.floats.drops.sift.open.is_none() && d.p.floats.drops.sift.picked(Pick::Class) == 13);
+    assert!(d.p.floats.drops.lines.iter().any(|l| matches!(l, drops::Line::May { .. })) && line(&d, "Bone Chips").is_none());
+    // its x puts it back; a press off a list only puts that away
+    let x = at(&d, &|a| a == sift(sift::Do::Choose(Pick::Class, sift::ANY)));
+    d.click(x, false);
+    assert_eq!((d.p.floats.drops.sift.picked(Pick::Class), d.p.floats.drops.lines.len()), (sift::ANY, n));
+    let chance = at(&d, &|a| a == sift(sift::Do::Open(Pick::Band)));
+    d.click(chance, false);
+    d.click(over, false);
+    assert!(d.p.floats.drops.sift.open.is_none() && !d.p.floats.drops.mine, "what was under the press is not pressed");
+    // by the keys: down to it, Enter; Escape puts a list away and not the window
+    d.click(chance, false);
+    for _ in 0..4 {
+        assert!(d.p.floats_key("down"));
+    }
+    assert!(d.p.floats_key("enter"));
+    d.frames(2);
+    assert_eq!(d.p.floats.drops.sift.picked(Pick::Band), 3, "rare");
+    assert!(d.p.floats.drops.lines.iter().all(|l| !matches!(l, drops::Line::Head(b, _) if *b != drops::Band::Rare)));
+    d.click(chance, false);
+    assert!(d.key(Typed::Escape) && d.p.floats.is_open(Win::Drops) && d.p.floats.drops.sift.open.is_none());
+    d.click(chance, true);
+    assert_eq!(d.p.floats.drops.sift.picked(Pick::Band), sift::ANY, "the right button: any");
+    // the levels: typed, with Tab to the other; stepped; the wheel over them
+    let least = at(&d, &|a| a == sift(sift::Do::Level(0)));
+    d.click(least, false);
+    assert!(d.p.extras_typing());
+    d.typed("1x2");
+    d.key(Typed::Tab);
+    d.typed("20");
+    d.key(Typed::Enter);
+    d.frames(2);
+    assert_eq!((d.p.floats.drops.sift.levels, d.p.extras_typing()), ([Some(12), Some(20)], false));
+    assert!(line(&d, "Deer Horn").is_some() && line(&d, "Rusty Dagger").is_none());
+    let more = at(&d, &|a| a == sift(sift::Do::Step(1, 1)));
+    d.click(more, false);
+    assert!(d.p.floats_wheel(least, 1.0, false));
+    assert_eq!(d.p.floats.drops.sift.levels, [Some(13), Some(21)]);
+    d.click(least, true);
+    assert_eq!(d.p.floats.drops.sift.levels, [None, Some(21)]);
+    // in another order; all of it back at once
+    let order = at(&d, &|a| a == sift(sift::Do::Open(Pick::Sort)));
+    d.click(order, false);
+    let by_name = at(&d, &|a| a == sift(sift::Do::Choose(Pick::Sort, 2)));
+    d.click(by_name, false);
+    assert!(!d.p.floats.drops.lines.iter().any(|l| matches!(l, drops::Line::Head(..))));
+    let reset = at(&d, &|a| a == sift(sift::Do::Reset));
+    d.click(reset, false);
+    assert!(!d.p.floats.drops.sift.touched() && d.p.floats.drops.lines.len() == n);
+    let mine = at(&d, &|a| a == Act::Drops(drops::Do::Mine));
+    d.click(mine, false);
+    assert!(d.p.floats.drops.mine && d.p.floats.drops.lines.len() <= n);
+    assert!(d.key(Typed::Escape) && !d.p.floats.is_open(Win::Drops) && !d.p.mobwnd.is_open());
+    // Pop-up Windows off: the window as it was
+    let on = crate::settings::client();
+    crate::settings::set_client(on.clone().stone_with(|s| s.popups = false));
+    assert!(d.p.mob_details_click(Some(id)));
+    d.frames(2);
+    assert!(d.p.mobwnd.is_open() && !d.p.floats.is_open(Win::Drops));
+    d.p.mobwnd.close();
+    assert!(d.p.finder_key('f') && crate::extras::finder::up().is_some());
+    crate::settings::set_client(on);
+}

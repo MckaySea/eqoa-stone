@@ -169,6 +169,10 @@ impl Play {
     /// `Recv0D41`.
     pub(super) fn mail_recv(&mut self, data: &[u8]) {
         self.mail.grams.recv(data);
+        // 5: a letter come while in the world
+        if data.first() == Some(&5) {
+            self.notice(crate::extras::toast::Kind::Mail, "Mail", "You have new mail");
+        }
     }
 
     /// go-eqoa-server's offer of the live client's mail forms

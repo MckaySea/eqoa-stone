@@ -558,7 +558,6 @@ impl Client {
         self.top = Wnd::Server;
     }
 
-    /// `SetActiveWindow(w)`: the windows hear it (295) at the next draw.
     fn set_active(&mut self, w: Wnd) {
         let old = self.active;
         // the window losing the keys lets go of what it showed
@@ -1582,3 +1581,7 @@ mod tests {
         assert_eq!((c.select.sel, c.top, c.chars.len()), (1, Wnd::Select, 2));
     }
 }
+
+// Stone UI (hook)
+#[path = "../../stone/pregame_client.rs"]
+mod stone_ui;

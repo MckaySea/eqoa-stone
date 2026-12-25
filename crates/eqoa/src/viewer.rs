@@ -741,6 +741,10 @@ pub fn shot_with(
                                 continue;
                             }
                         },
+                        (Some("wheel"), Some(n), _) if p.book_wheel(mouse.cursor, (w, h), n as f32) => {
+                            eprintln!("mouse {step}: the window's own pane or list");
+                            continue;
+                        }
                         (Some("wheel"), Some(n), _) if p.chat_wheel(mouse.cursor, (w, h), n as f32) => {
                             eprintln!("mouse {step}: the chat box's history");
                             continue;
@@ -1199,6 +1203,10 @@ pub fn shot_with(
                 // The HUD steps each of the game's frames (its glows, the
                 // name's scroll).
                 if let Some(u) = renderer.ui.as_mut() {
+                    // the pointer names a member-effect icon as a mouse move does (`skin`)
+                    if let Some((_, _, hud)) = p.hud.as_mut() {
+                        hud.member_fx_hover(p.pointer.map(|(x, y)| render::ui::frame_from_window((w, h), [x as f32, y as f32])));
+                    }
                     let (proj, v) = walker.view(w as f32 / h as f32);
                     p.hud(u, &walker, t, proj * v, (w, h), game_frame);
                     hud_drawn |= game_frame;
@@ -1552,6 +1560,13 @@ pub fn shot_with(
             // Hide UI (`hideui`), as the window's frame has it
             let hide = crate::hideui::frame(p.wants_ui()) && !p.loading_up();
             if let Some(u) = renderer.ui.as_mut() {
+                // the window's frame tells the skin where the pointer's view is (`skin`)
+                p.pointer_view = Some((view.view_proj, (w, h)));
+                // and the pointer's frame point, as a mouse move does, for the
+                // member-effect tooltip the offline fixture shows (`skin`)
+                if let Some((_, _, hud)) = p.hud.as_mut() {
+                    hud.member_fx_hover(p.pointer.map(|(x, y)| render::ui::frame_from_window((w, h), [x as f32, y as f32])));
+                }
                 // the last of the game's frames' HUD (made now if none came)
                 p.hud(u, &walker, t, view.view_proj, (w, h), !hud_drawn);
                 if hide {
@@ -2949,6 +2964,8 @@ struct App {
     /// The player's own keys and buttons (`binds`) at the input's edge: what
     /// each key pressed was made, and the controllers' buttons a capture took.
     keys_edge: crate::binds::KeyEdge,
+    /// the keys down that a window took as an arrow (`menu_key`), and which
+    menu_held: Vec<(String, &'static str)>,
     /// The mouse's inputs pressed as their rows' keys (`mouse_bind`), by
     /// name: each let go as it was pressed, wherever the pointer went
     mouse_keys: Vec<String>,
@@ -3175,6 +3192,7 @@ fn run_app(lib: Library, source: Source, play: Option<crate::play::Play>, pendin
         alt_enter_down: false,
         pad_script: crate::input::Script::from_env(),
         keys_edge: Default::default(),
+            menu_held: Vec::new(),
         mouse_keys: Vec::new(),
         wheel_notches: Default::default(),
         pad_edge: Default::default(),
@@ -4327,6 +4345,10 @@ impl App {
         }
         let interact = !matches!(c, crate::mouse::Click::Target(..));
         let at = p.creature_at_for(c.at(), size, vp, interact);
+        // a right click on a player: what may be done with them (`extras`)
+        if !finger && matches!(c, crate::mouse::Click::Right(..)) && p.player_click(at, c.at(), size) {
+            return;
+        }
         // a right click on a monster, where the server offered its details:
         // its details window (`mobwnd`, Heirloom petition 3163)
         if !finger && matches!(c, crate::mouse::Click::Right(..)) && p.mob_details_click(at) {
@@ -5077,6 +5099,8 @@ impl App {
         // no edit box up, Copy is the chat box's (`chat::copy_text`), when it is
         // on the screen with a line in it; the rest stay the game's keys
         let (field, lines) = (crate::editbox::field_up(), crate::chat::copy_text());
+        // the PC interface's Ctrl+C is the character's window, but for lines picked
+        let lines = lines.filter(|_| self.play.is_none() || !crate::settings::pc_mode() || crate::chat::copy_picked());
         if !matches!(which.as_str(), "v" | "c" | "x") || !(field || (which == "c" && lines.is_some())) {
             return false;
         }
@@ -5414,6 +5438,11 @@ impl App {
                 Key::Named(NamedKey::Escape) | Key::Named(NamedKey::Backspace) => Some(K::ESCAPE),
                 Key::Named(NamedKey::PageUp) => Some(crate::pointer::key::L1),
                 Key::Named(NamedKey::PageDown) => Some(crate::pointer::key::R1),
+                // the legends' □, ○, L1 and R1, as in the other windows
+                Key::Character(c) if c.eq_ignore_ascii_case("q") => Some(133),
+                Key::Character(c) if c.eq_ignore_ascii_case("c") => Some(135),
+                Key::Character(c) if matches!(c.as_str(), "`" | "~") => Some(crate::pointer::key::L1),
+                Key::Named(NamedKey::Tab) => Some(crate::pointer::key::R1),
                 _ => None,
             };
             if let Some(k) = k
@@ -5693,6 +5722,11 @@ impl App {
                     Key::Named(NamedKey::Enter) => Some(K::CROSS),
                     Key::Character(c) if c.eq_ignore_ascii_case("e") => Some(K::CROSS),
                     Key::Named(NamedKey::Escape) | Key::Named(NamedKey::Backspace) => Some(K::ESCAPE),
+                    // the inventory's: □ and ○, and its tabs with ` and Tab
+                    Key::Character(c) if !p.in_start_menu() && c.eq_ignore_ascii_case("q") => Some(133),
+                    Key::Character(c) if !p.in_start_menu() && c.eq_ignore_ascii_case("c") => Some(135),
+                    Key::Character(c) if !p.in_start_menu() && matches!(c.as_str(), "`" | "~") => Some(K::LEFT),
+                    Key::Named(NamedKey::Tab) if !p.in_start_menu() => Some(K::RIGHT),
                     _ => None,
                 };
                 if let Some(k) = k
@@ -5759,6 +5793,7 @@ impl App {
                     Key::Character(c) if c.eq_ignore_ascii_case("q") => Some(133),
                     // circle (the factions' next page)
                     Key::Character(c) if c.eq_ignore_ascii_case("c") => Some(135),
+                    Key::Character(c) if matches!(c.as_str(), "`" | "~") => Some(140),
                     Key::Named(NamedKey::Tab) => Some(142),
                     _ => None,
                 };
@@ -6889,6 +6924,57 @@ impl App {
                 return;
             }
         }
+        // What the PC interface has past the windows (`extras`): Quick Search on
+        // Ctrl+Space, Find a Place on Ctrl+F and Nearby on Ctrl+T, a search field's
+        // letters, "/" or Ctrl+F to it, and the letters that mark an item in a list
+        if pressed && capturing.is_none() && crate::settings::pc_mode()
+            && let Some(p) = self.play.as_mut()
+        {
+            use crate::extras::field::Typed;
+            let (ctrl, alt, _) = self.mods;
+            let typed = match &event.logical_key {
+                Key::Named(NamedKey::Backspace) => Typed::Backspace,
+                Key::Named(NamedKey::Escape) => Typed::Escape,
+                Key::Named(NamedKey::Enter) => Typed::Enter,
+                Key::Named(NamedKey::ArrowUp) => Typed::Up,
+                Key::Named(NamedKey::ArrowDown) => Typed::Down,
+                Key::Named(NamedKey::Tab) => Typed::Tab,
+                _ => event.text.as_ref().filter(|t| !ctrl && !alt && !t.chars().any(|c| c.is_control())).map_or(Typed::Other, |t| Typed::Text(t.to_string())),
+            };
+            let once = !event.repeat && !typing;
+            let letter = match &event.logical_key {
+                Key::Character(c) => c.chars().next().map(|c| c.to_ascii_lowercase()),
+                Key::Named(NamedKey::Space) => Some(' '),
+                _ => None,
+            };
+            let took = (once && ctrl && !alt && letter == Some(' ') && !crate::settings::with_binds(|b| b.combo_bound("ctrl+space")) && p.toggle_palette())
+                || p.extras_key(&typed, ctrl || alt)
+                || (once && ctrl && !alt && letter.is_some_and(|c| p.finder_key(c)))
+                || (once && !ctrl && !alt && letter == Some('/') && p.find_key())
+                || (once && !ctrl && !alt && letter.is_some_and(|c| p.list_letter(c)))
+                // one of the game's own windows as a pop-up has its keys (`floats`)
+                || (once && !ctrl && !alt && kname.as_deref().is_some_and(|k| p.floats_key(k)));
+            if took {
+                p.keyboard = true;
+                if let Some(name) = kname.as_deref() {
+                    self.keys_edge.hold_back(name);
+                }
+                return;
+            }
+        }
+        // The PC interface's windows, straight from play: Ctrl and a letter
+        // (`play::SHORTCUTS`), unless the player put that on something else
+        if pressed && !event.repeat && !typing && capturing.is_none() && self.mods == (true, false, false) && crate::settings::pc_mode()
+            && let Key::Character(c) = &event.logical_key
+            && let Some(n) = crate::play::SHORTCUTS.iter().position(|s| c.eq_ignore_ascii_case(&s.0.to_string()))
+            && !crate::settings::with_binds(|b| b.combo_bound(&format!("ctrl+{}", c.to_lowercase())))
+            && self.play.as_mut().is_some_and(|p| p.open_window(n))
+        {
+            if let Some(name) = kname.as_deref() {
+                self.keys_edge.hold_back(name);
+            }
+            return;
+        }
         // The player's own keys (`binds`, the client's, at the edge):
         // a key a row was moved onto is that row's default key to all
         // below, the row's old key nothing; a key given to △'s row
@@ -6943,7 +7029,9 @@ impl App {
             }
             None => event,
         };
-        self.keyboard(el, event);
+        if let Some(event) = self.menu_key(event) {
+            self.keyboard(el, event);
+        }
     }
 
     fn handle_window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -7024,6 +7112,8 @@ impl App {
                     p.map.ctrl = m.state().control_key() || m.state().super_key();
                     // and a Shift+click on an item links it (`itemlink`)
                     p.shift = m.state().shift_key();
+                    // Ctrl and the wheel size a pop-up window (`floats`)
+                    p.ctrl = m.state().control_key() || m.state().super_key();
                 }
                 #[cfg(target_os = "macos")]
                 {
@@ -7147,6 +7237,8 @@ impl App {
                     {
                         held = if down { p.point_press(self.cursor, (g.config.width, g.config.height)) } else { p.point_release() };
                     }
+                    self.mouse.over_ui = self.play.as_ref().is_some_and(|p| !p.look_free() && !p.aiming())
+                        || self.play.as_ref().zip(self.gfx.as_ref()).is_some_and(|(p, g)| p.floats_cover(at, (g.config.width, g.config.height)));
                     if let Some(c) = self.mouse.button(button == MouseButton::Right, down, Instant::now())
                         && !held
                     {
@@ -7165,6 +7257,13 @@ impl App {
             // the middle and side buttons: the bindings' when a row is on
             // one (`mouse_bind`), else nothing, as before
             WindowEvent::MouseInput { state, button, .. } => {
+                // the back button in a window closes it, or goes back a menu
+                if button == MouseButton::Back
+                    && state == ElementState::Pressed
+                    && self.play.as_mut().is_some_and(|p| p.window_back())
+                {
+                    return;
+                }
                 if let Some(name) = crate::binds::mouse_name(button) {
                     self.mouse_bind(el, &name, state == ElementState::Pressed);
                 }
@@ -7243,7 +7342,7 @@ impl App {
                 }
                 if let Some(p) = self.play.as_mut().filter(|p| p.map.open) {
                     p.map.wheel(steps, Some(at));
-                } else if let Some(p) = self.play.as_mut().filter(|p| p.map.mini_contains(at)) {
+                } else if let Some(p) = self.play.as_mut().filter(|p| p.map.mini_contains(at) && !p.floats_cover(at, self.gfx.as_ref().map_or((640, 480), |g| (g.config.width, g.config.height)))) {
                     // over the minimap: its zoom, not the camera's
                     p.map.mini_wheel(steps);
                 } else if let Some(h) = self.host.as_mut().filter(|_| self.walker.is_none()) {
@@ -7254,7 +7353,10 @@ impl App {
                     let took = match (self.play.as_mut(), self.gfx.as_ref()) {
                         (Some(p), Some(g)) => {
                             let size = (g.config.width, g.config.height);
-                            p.chat_wheel(self.cursor, size, d) || p.roll_wheel(self.cursor, size, d) || p.raid_wheel(self.cursor, size, d) || p.meter_wheel(self.cursor, size, d) || p.book_wheel(self.cursor, size, d)
+                            // a window's own pane first (the inventory's inspect
+                            // pane, the spell book's description): a chat box under
+                            // it must not take the wheel (`skin::menus`)
+                            p.book_wheel(self.cursor, size, d) || p.chat_wheel(self.cursor, size, d) || p.roll_wheel(self.cursor, size, d) || p.raid_wheel(self.cursor, size, d) || p.meter_wheel(self.cursor, size, d)
                         }
                         _ => false,
                     };
@@ -8810,3 +8912,11 @@ mod apple_shadow_tests {
         assert!(!shadows_refused(render::wgpu::Backend::Gl, "apple"), "a page's WebGL2");
     }
 }
+
+#[cfg(test)]
+#[path = "pregame_shot_test.rs"]
+mod pregame_shot_test;
+
+// Stone UI (hook)
+#[path = "stone/viewer.rs"]
+mod stone_ui;

@@ -110,6 +110,10 @@ pub enum MerchantOut {
     ChatMode(i32),
     /// 823: the item would not fit to be compared
     Word(i32),
+    /// the client's own: the pack's item is locked (`extras::marks`), not sold
+    Locked(i32),
+    /// the client's own: everything marked junk sold, one after another
+    SellJunk,
 }
 
 /// `VIWndMercMenu`: the greeting and Buy (63), Sell (62), Leave (161).
@@ -215,6 +219,12 @@ pub struct Merchant {
     coin: i32,
     lines: Vec<Line>,
     pub visible: bool,
+    /// The PC interface's page (`extras::shelf`) in place of the game's list,
+    /// and whether it has the window (settled as the merchant opens).
+    page: crate::extras::shelf::Shelf,
+    pc: bool,
+    /// the page just opened: the side with something on it first
+    fresh: bool,
 }
 
 impl Default for Merchant {
@@ -243,6 +253,9 @@ impl Default for Merchant {
             coin: 0,
             lines: Vec::new(),
             visible: false,
+            page: Default::default(),
+            pc: false,
+            fresh: false,
         }
     }
 }
@@ -258,6 +271,10 @@ pub struct View<'a> {
     pub inv_icon: &'a dyn Fn(&NetItem) -> i32,
     /// Compare Gear beside the inspect window (`compare::Inspection`)
     pub compare: &'a crate::compare::InspectCompare<'a>,
+    /// Compare Gear in words, for the PC page (`compare::in_words`)
+    pub words: &'a dyn Fn(&NetItem) -> Vec<(String, [f32; 4])>,
+    /// Sell Junk under way: how many sold, of how many
+    pub selling: Option<(usize, usize)>,
 }
 
 fn box_key(key: i32) -> Option<BoxKey> {
@@ -285,6 +302,15 @@ impl Merchant {
         self.menu.focus(vui, r);
         self.focus = Focus::Menu;
         self.visible = true;
+        // the PC interface: both lists at once, no menu before them
+        self.pc = crate::settings::pc_mode() && crate::skin::menus::ready(r);
+        if self.pc {
+            self.menu.visible = false;
+            self.mode = 2;
+            self.focus = Focus::List;
+            self.page.open(crate::extras::shelf::THEIRS);
+            self.fresh = true;
+        }
     }
 
     /// `ShowList`, and the focus (295): the text window placed.
@@ -306,6 +332,9 @@ impl Merchant {
     /// or the selection bought or sold (Enter); the picker's and the box's.
     /// The keys to press.
     pub fn point(&mut self, p: [f32; 2]) -> Vec<i32> {
+        if let Some(s) = self.shelf() {
+            return s.point(p);
+        }
         match self.focus {
             Focus::Menu => match self.menu.hits.at(p) {
                 Some(k) => {
@@ -326,6 +355,9 @@ impl Merchant {
     /// The keys of whichever window has them.
     pub fn key(&mut self, vui: &Vui, r: &mut dyn Raster, view: &View, key: i32, down: bool, cues: &mut Vec<i32>, out: &mut Vec<MerchantOut>) {
         let now = vui.time;
+        if self.shelf().is_some() {
+            return self.page_key(vui, r, view, key, down, cues, out);
+        }
         match self.focus {
             Focus::Menu => {
                 if !down {
@@ -418,6 +450,10 @@ impl Merchant {
                 }
                 let Some(k) = box_key(key) else { return };
                 match self.mbox.key(k, cues) {
+                    Some(BoxAnswer::Yes(JUNK_ASK, _)) => {
+                        out.push(MerchantOut::SellJunk);
+                        self.focus = Focus::List;
+                    }
                     Some(BoxAnswer::Yes(i, n)) => {
                         // 268: sold after all
                         out.push(MerchantOut::Sell(i, n));
@@ -436,17 +472,27 @@ impl Merchant {
         let now = vui.time;
         let ware = view.shop.wares.items.get(p1.max(0) as usize).filter(|_| p1 >= 0);
         let mine = view.info.inv.items.get(p1.max(0) as usize).filter(|_| p1 >= 0);
+        if self.mode == 1 && mine.is_some_and(crate::extras::marks::locked) {
+            cues.push(9);
+            out.push(MerchantOut::Locked(p1));
+            return;
+        }
         if self.mode == 2
             && let Some(w) = ware.filter(|w| w.item.max_stack != 0)
         {
             cues.push(13);
             self.quantity.open(vui, r, w.item.max_stack as i32, p1, merchant_price(w, view.shop.buy_rate));
+            self.quantity.verb = "Buy";
             self.focus = Focus::Quantity;
         } else if self.mode == 1
             && let Some(m) = mine.filter(|m| m.quantity >= 2)
         {
             cues.push(13);
             self.quantity.open(vui, r, m.quantity as i32, p1, sell_price(m, view.shop.sell_rate));
+            // the PC interface: the whole stack, most often what is meant
+            if self.pc {
+                self.quantity.all("Sell");
+            }
             self.focus = Focus::Quantity;
         } else if self.mode == 2 && ware.is_some() {
             out.push(MerchantOut::Buy(p1, 1));
@@ -647,6 +693,9 @@ impl Merchant {
         if view.shop.id.is_none() {
             return;
         }
+        if self.pc {
+            return self.draw_page(vui, r, view, cues);
+        }
         self.update_info(view, out);
         if self.mode != 0 {
             crate::ui::window_backdrop(vui, r, 642);
@@ -744,7 +793,7 @@ mod tests {
         let base = [0; 29];
         let info = Info { words: &vui.words, inv: &inv, hp: [0; 4], base: &base, cur: None, class: 0, level: 1, attack_words: &[] };
         let (can_use, icon) = (|_: &NetItem| true, |_: &NetItem| 1);
-        let view = View { info: &info, shop: &shop, coin: 0, can_use: &can_use, inv_icon: &icon, compare: &|_| None };
+        let view = View { info: &info, shop: &shop, coin: 0, can_use: &can_use, inv_icon: &icon, compare: &|_| None, words: &|_| Vec::new(), selling: None };
         let drawn = |side: i32| {
             let (mut cues, mut out) = (Vec::new(), Vec::new());
             let mut r = Wide::new(side);
@@ -801,7 +850,7 @@ mod tests {
         let base = [0; 29];
         let info = Info { words: &vui.words, inv: &inv, hp: [0; 4], base: &base, cur: None, class: 0, level: 1, attack_words: &[] };
         let (can_use, icon) = (|_: &NetItem| true, |_: &NetItem| 1);
-        let view = View { info: &info, shop: &shop, coin: 0, can_use: &can_use, inv_icon: &icon, compare: &|_| None };
+        let view = View { info: &info, shop: &shop, coin: 0, can_use: &can_use, inv_icon: &icon, compare: &|_| None, words: &|_| Vec::new(), selling: None };
         let mut cues = Vec::new();
         let mut m = Merchant::default();
         m.open(&vui, &mut r, &wide("Hello"));
@@ -837,7 +886,7 @@ mod tests {
         let base = [0; 29];
         let info = Info { words: &vui.words, inv: &inv, hp: [0; 4], base: &base, cur: None, class: 0, level: 1, attack_words: &[] };
         let (can_use, icon) = (|_: &NetItem| true, |_: &NetItem| 1);
-        let view = View { info: &info, shop: &shop, coin: 0, can_use: &can_use, inv_icon: &icon, compare: &|_| None };
+        let view = View { info: &info, shop: &shop, coin: 0, can_use: &can_use, inv_icon: &icon, compare: &|_| None, words: &|_| Vec::new(), selling: None };
         let rows = |mode: i32| {
             let mut m = Merchant::default();
             m.mode = mode;
@@ -871,7 +920,7 @@ mod tests {
         let (inv, base) = (ItemList::default(), [0; 29]);
         let info = Info { words: &vui.words, inv: &inv, hp: [0; 4], base: &base, cur: None, class: 0, level: 1, attack_words: &[] };
         let (can_use, icon) = (|_: &NetItem| true, |_: &NetItem| 1);
-        let view = View { info: &info, shop: &shop, coin: 0, can_use: &can_use, inv_icon: &icon, compare: &|_| None };
+        let view = View { info: &info, shop: &shop, coin: 0, can_use: &can_use, inv_icon: &icon, compare: &|_| None, words: &|_| Vec::new(), selling: None };
         let (mut cues, mut out) = (Vec::new(), Vec::new());
         let mut r = Said::default();
         let mut m = Merchant::default();
@@ -934,7 +983,7 @@ mod tests {
         let info = Info { words: &vui.words, inv: &inv, hp: [0; 4], base: &base, cur: None, class: 0, level: 1, attack_words: &[] };
         let (can_use, icon) = (|_: &NetItem| true, |_: &NetItem| 1);
         let compare = |it: &NetItem| Inspection::new(&inv, it, 0, 0, 1);
-        let view = View { info: &info, shop: &shop, coin: 0, can_use: &can_use, inv_icon: &icon, compare: &compare };
+        let view = View { info: &info, shop: &shop, coin: 0, can_use: &can_use, inv_icon: &icon, compare: &compare, words: &|_| Vec::new(), selling: None };
         let (mut cues, mut out) = (Vec::new(), Vec::new());
         let mut r = Said::default();
         for always in [false, true] {
@@ -992,7 +1041,7 @@ mod tests {
         let base = [0; 29];
         let info = Info { words: &vui.words, inv: &inv, hp: [0; 4], base: &base, cur: None, class: 0, level: 1, attack_words: &[] };
         let (can_use, icon) = (|_: &NetItem| true, |_: &NetItem| 1);
-        let view = View { info: &info, shop: &shop, coin: 0, can_use: &can_use, inv_icon: &icon, compare: &|_| None };
+        let view = View { info: &info, shop: &shop, coin: 0, can_use: &can_use, inv_icon: &icon, compare: &|_| None, words: &|_| Vec::new(), selling: None };
         let (mut cues, mut out) = (Vec::new(), Vec::new());
         let mut m = Merchant::default();
         m.open(&vui, &mut r, &wide("Hello"));
@@ -1021,3 +1070,9 @@ mod tests {
         assert_eq!(m.list.sel, 2);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/merchant.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

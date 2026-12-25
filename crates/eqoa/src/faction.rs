@@ -398,3 +398,7 @@ mod tests {
         assert_eq!(w.key(&mut f, key::CROSS, true, &mut cues), Some(FactionUp::Track("Citizens of Freeport".into())), "another");
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/faction.rs"]
+mod stone_ui;
