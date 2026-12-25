@@ -100,7 +100,7 @@ pub fn main() {
             ui.paint(hwnd);
         }
         // (a test's comes up behind what is being done)
-        if std::env::var_os("STONE_LAUNCHER_HOME").is_some() {
+        if std::env::var_os("STONE_LAUNCHER_BEHIND").is_some() {
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         } else {
             ShowWindow(hwnd, SW_SHOW);

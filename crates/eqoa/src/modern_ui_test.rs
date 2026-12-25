@@ -1423,12 +1423,12 @@ fn find_a_place_and_nearby_by_hand() {
     // a name, Enter: targeted; by the mouse as well
     d.p.target = u32::MAX;
     assert!(d.p.finder_key('t'));
-    d.typed("kele");
+    d.typed("vael");
     d.key(Typed::Enter);
     assert_eq!((d.p.target, finder::up()), (0x300, None));
     d.p.target = u32::MAX;
     assert!(d.p.finder_key('t'));
-    d.typed("relia");
+    d.typed("sorin");
     d.wait(10);
     d.click([320.0, 131.0], false);
     assert_eq!((d.p.target, finder::up()), (0x301, None), "the first line clicked");

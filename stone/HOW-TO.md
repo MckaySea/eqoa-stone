@@ -4,7 +4,8 @@
 push to `main`. GitHub builds it, tests it and keeps a test copy at the foot of the run's page
 (Actions > Test copy). Players get nothing yet.
 
-**Try it on your own PC first.** `powershell -ExecutionPolicy Bypass -File stone\build.ps1`
+**Try it on your own PC first.** `powershell -ExecutionPolicy Bypass -File stone\build.ps1`,
+then double-click `stone\Try it.bat`. Nothing goes to GitHub.
 
 **Send it to players.** Actions > Publish > Run workflow. It builds and tests once more. If all of
 it passes, players get it the next time they start the launcher.
