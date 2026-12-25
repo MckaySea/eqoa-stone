@@ -1,0 +1,272 @@
+# The official settings rows the PC interface shows: number, name.
+# One the official client adds is left out until it is put here.
+600 Colorblind Mode
+601 High Contrast
+602 Con labels
+603 Combat signs
+604 Bar markers
+605 Map symbols
+607 Effect marks
+608 Chat tags
+610 Red con
+611 Yellow con
+612 White con
+613 Dark blue con
+614 Light blue con
+615 Green con
+616 Damage dealt
+617 Damage received
+618 Healing
+619 Health
+620 Power
+621 Active effect
+622 Debuff
+623 NPC
+624 Player
+625 Pet
+626 Mercenary
+627 PvP
+628 Spell merchant
+629 Smith
+630 Merchant
+631 Banker
+632 Trainer
+633 Coach
+634 Quest giver
+635 Say
+636 Tells
+637 Group
+638 Guild
+639 Shouts
+640 Combat
+641 Loot
+642 Rolls
+643 Experience
+644 System
+645 Raid
+646 Show [PC]
+647 Show [NPC]
+648 Show [Pet]
+649 Show [Merc]
+650 Show [PvP]
+12 Level of Detail
+13 Brightness
+14 Frame Rate Limit
+274 Show FPS
+15 Camera Distance
+16 Controller Focus
+17 3rd Person Turn Speed
+506 1st Person Turn Speed
+18 Screen Shake
+19 Capture Controller
+20 Fog
+21 Sound in Background
+22 Ability Bars
+23 Characters Shown
+24 Draw Distance
+25 World Art
+26 VSync
+27 Name Distance
+29 Update Notices
+30 Text Filter
+32 Playback Device
+33 Display Mode
+34 Overlapping Names
+35 Mipmaps
+36 Foliage Shown
+37 Ambient Effects
+38 Loading Screens
+40 HUD Art Filter
+41 Map
+42 Minimap
+43 Camp & Coach Markers
+44 Quest Helper
+45 Quest Tracker
+46 Round Shadows
+47 Ground Fog Style
+49 Raid List
+50 Texture Packs
+51 Dump Textures
+52 Dynamic Lighting
+53 Sun Shadows
+54 Ambient Occlusion
+55 Open Texture Folder
+56 Light Shadows
+57 Shadow Distance
+58 Pet Buffs
+59 Stick Size
+60 Button Size
+61 Opacity
+62 Edge Margin
+63 Particle Style
+64 Your Damage
+65 Your Procs
+66 Your Heals
+67 Pet Damage
+68 Pet Procs
+69 Pet Heals
+70 DPS Meter
+71 DPS Meter Shows
+72 Reset DPS Meter
+73 Item Links
+76 Move HUD
+77 Reset HUD Layout
+78 Auto-Cast
+79 Auto-Target
+80 Merc Damage
+81 Merc Heals
+82 Slow in Background
+83 Buff Window
+84 Loading Tips
+85 Overhead Quest Marks
+86 Power Bars
+87 Map Pointer
+88 Mercs in Raid List
+89 Chat Always Shown
+90 Stacked Spell Bars
+91 Minimap Scroll Frame
+92 Say
+93 Tells
+94 Group
+95 Guild
+96 Shouts
+97 Combat
+98 Loot
+99 Rolls
+100 Experience
+101 System
+102 Spell Bar Opacity
+103 Walk Through Pets
+441 Walk Through Players
+104 Shared Shortcuts
+105 Auto-Save Settings
+106 Move Controls
+107 Reset Touch Layout
+108 Button Layout
+109 Raid
+120 Target Level
+130 Weather
+140 Weapon Swap Back
+150 R2 Changes Channel
+501 Hold to Scroll
+160 Pack Memory
+170 Precache Textures
+180 Pack Compression
+190 Rebuild Pack Cache
+200 Spell Bar Layout
+210 Utility Bar Layout
+220 Health Numbers
+499 Point Popups
+230 Group Buffs
+240 HUD Size
+651 System
+652 Qeynos Crest
+653 Faydark Leaf
+654 Neriak Fang
+655 Menu Arrow
+656 Cursor Size
+241 Name Plate Size
+242 Chat Width
+243 Chat Rows
+244 Chat Opacity
+245 Type in Chat Box
+246 Chat Fade Delay
+247 Spell Bar Size
+248 Show on New Message
+249 Chat Text Size
+250 A/D Keys
+251 Buff Timers
+493 Blood Count
+252 Stat Window
+253 Item Slot Icons
+383 Bar Counts
+254 Hotkey Label Size
+255 Spell Cooldowns
+256 Load HUD Layout
+257 Mouseover Casting
+258 Item Quickbars
+260 Debuff Icons
+270 Auto-Loot
+271 Attack With Abilities
+272 DPS Meter Columns
+273 DPS Meter Sort
+275 Inventory Style
+276 Bag Sort
+277 Compare Gear
+278 Hide in DPS Meter
+279 Own DPS Meter Rows
+281 DPS Meter Lines
+290 Damage Taken
+291 Own Name Plate
+292 Coach Talk on Arrival
+293 Strafe Speed
+294 Target of Target
+300 Spell Merchants
+301 Smiths
+302 Merchants
+303 Bankers
+304 Trainers
+305 Coachmen
+306 Quest Givers
+307 Spell Merchants Shown
+320 Foliage Density
+321 Foliage Reacts
+322 Foliage Distance
+330 Faction Tracker
+331 Faction Tracker Style
+340 Master Volume
+341 Save HUD Layout
+342 Town Map First
+488 HD Map
+343 Feet on Slopes
+500 Footprints
+350 Field of View
+480 Max Brightness
+481 Saturation
+365 Merc Names
+470 Others' Mercs
+471 Group Mercs
+472 Raid Mercs
+360 Mercenary Numbers
+370 Damage Dealt
+371 Damage Taken
+372 Healing Done
+373 Healing Taken
+374 Combat Text
+380 Auto-Cast Group Heals
+381 Auto-Target Swap
+382 Auto-Cast Take Turns
+502 Music Player
+503 Track
+504 Shuffle
+505 Repeat
+390 Spell Effect Limit
+396 Improved Water
+409 Character Reflections
+407 Improved Sky
+410 Low
+411 Medium
+412 High
+413 Ultra
+408 World Distance
+397 Texture Filtering
+398 Edge Smoothing
+399 Glow
+402 HDR Lighting
+489 Material Detail
+490 Terrain Blending
+491 Procedural Grass
+492 Wet Surfaces
+415 Personal Light
+403 Ray Tracing
+404 Traced Light
+405 Traced Reflections
+406 Dark Places
+420 Auto Weapon Swap
+430 Save to Account
+431 Load from Account
+432 Copy Settings Code
+434 Copy UI Code
+435 Copy Keybinds Code
+433 Paste Settings Code
+440 First Person Body

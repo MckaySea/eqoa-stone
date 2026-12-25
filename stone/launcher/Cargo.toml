@@ -1,0 +1,33 @@
+[package]
+name = "stone-launcher"
+description = "The EQOA Stone UI's launcher: brings the game up to date and starts it"
+version = "1.0.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+# a workspace of its own: the game's build and its lock file are not touched
+[workspace]
+
+[[bin]]
+name = "EQOA-Stone-UI-Launcher"
+path = "src/main.rs"
+
+[dependencies]
+ab_glyph = "0.2.32"
+sha2 = "0.10.9"
+ureq = { version = "3.4.2", default-features = false, features = ["rustls"] }
+zip = { version = "8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+# the pictures of its states (`--picture`) and the tests' own zips
+[dev-dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

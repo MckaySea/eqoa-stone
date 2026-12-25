@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// Left out of the PC interface: the official client's mail icon on the HUD. (Its own
+/// tests have it.)
+pub(super) fn official_mail_icon() -> bool {
+    cfg!(test) || !crate::settings::pc_mode()
+}
+
 /// The windows a key opens straight from play and closes again (`open_window`):
 /// the letter, with Ctrl in the PC interface; the window's name; and the start
 /// menu's message for it (0: the inventory's own, the item menu).

@@ -581,8 +581,33 @@ pub(super) fn stone_page(name: &str, pc: bool) -> Option<&'static [i32]> {
         "Look & Alerts" if !pc => &[],
         "Loot & Inventory" if !pc => LOOT_INVENTORY_PAD,
         "Chat Tabs" if !pc => page_of("Chat Tabs"),
+        _ if pc && !cfg!(test) => return shown_page(name),
         _ => return None,
     })
+}
+
+/// The official rows the PC interface shows (`stone/official-rows.txt`, their numbers).
+/// A row the official client adds is not in the list, so it is left out here until its
+/// number is put there; a controller has them all.
+fn official_row_shown(item: i32) -> bool {
+    static ROWS: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
+    let rows = ROWS.get_or_init(|| include_str!("../../../../stone/official-rows.txt").lines().filter_map(|l| l.split_whitespace().next()?.parse().ok()).collect());
+    rows.contains(&item) || !THEIR_ITEMS.iter().any(|r| r.0 == item)
+}
+
+/// Page `name`'s rows on the PC interface less the official ones left out, where it has
+/// any of those.
+fn shown_page(name: &str) -> Option<&'static [i32]> {
+    static PAGES: std::sync::OnceLock<Vec<(&'static str, Vec<i32>)>> = std::sync::OnceLock::new();
+    let pages = PAGES.get_or_init(|| {
+        let all = |n: &str| match n {
+            "Action Bars" => ACTION_BARS_PC,
+            "Chat Window" => CHAT_WINDOW_PC,
+            _ => CATEGORIES.iter().find(|c| c.name == n).map_or(&[][..], |c| c.items),
+        };
+        CATEGORIES.iter().filter(|c| all(c.name).iter().any(|&i| !official_row_shown(i))).map(|c| (c.name, all(c.name).iter().copied().filter(|&i| official_row_shown(i)).collect())).collect()
+    });
+    pages.iter().find(|p| p.0 == name).map(|p| &p.1[..])
 }
 
 /// Row `item` stepped by `d`, if it is one of its own: each is seen from the next frame.
@@ -640,6 +665,18 @@ pub(super) fn stone_chat_note(item: i32) -> Option<String> {
 mod pop_tests {
     use super::*;
     use crate::pointer::testing::vui;
+
+    /// What the official client's rows are now, for `stone/official-rows.txt`: a new one
+    /// is written in target/official-rows-new.txt and left out until it is listed.
+    #[test]
+    fn a_new_official_row_is_left_out() {
+        let new: String = THEIR_ITEMS.iter().filter(|r| !official_row_shown(r.0)).map(|(i, n)| format!("{i} {n}\n")).collect();
+        let _ = std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/official-rows-new.txt"), &new);
+        assert!(!official_row_shown(STAT_MAXES), "Stat Maximums is left out");
+        assert!(STONE_ITEMS.iter().all(|r| official_row_shown(r.0)), "its own are all there");
+        let page = shown_page("Status Windows").expect("a page less a row");
+        assert!(page.contains(&STAT_WINDOW) && !page.contains(&STAT_MAXES));
+    }
 
     /// Every setting of the full window is in the pop-up once, under a name, and in no
     /// other group.

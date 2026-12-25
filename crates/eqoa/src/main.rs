@@ -116,6 +116,7 @@ mod acctsettings;
 mod gear;
 mod gram;
 mod mailattach;
+mod mailicon;
 mod hideui;
 mod freecam;
 #[cfg(not(target_arch = "wasm32"))]
@@ -155,6 +156,8 @@ mod influence;
 mod input;
 mod macropage;
 mod macrogems;
+mod macroicon;
+mod macrolines;
 mod macros;
 // the page's gamepads (the browser build), checked natively by its tests
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -293,7 +296,7 @@ mod winplace;
 // natively by its tests)
 #[cfg(any(windows, test))]
 mod xinput;
-// Windows' PlayStation controllers, read over HID in the background, and
+// Windows' PlayStation and Switch Pro controllers, read over HID in the background, and
 // their motors there and on a Mac (`hidpad::mac`, IOKit; its reports checked
 // natively by its tests)
 #[cfg(any(windows, target_os = "macos", test))]
