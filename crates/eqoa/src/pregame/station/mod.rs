@@ -24,6 +24,7 @@ mod fader;
 mod page;
 mod pak;
 mod renderer;
+pub use renderer::stone_ui::SHIFT_TAB;
 pub mod xml;
 
 use super::{Ctx, Login, Next, Shared, res::Res};
@@ -162,6 +163,9 @@ impl Station {
     /// on the one already there) or a button glyph drawn on the page.
     pub fn point(&mut self, p: [f32; 2]) -> Vec<i32> {
         let Some(run) = self.run.as_mut() else { return Vec::new() };
+        if run.form_click(p) {
+            return Vec::new();
+        }
         let r = &mut run.r;
         if r.result != 0 {
             return Vec::new();
@@ -194,10 +198,12 @@ impl Run {
     /// the editor over it, the fader over all. The renderer's result once
     /// the fade out is whole.
     fn process(&mut self, vui: &Vui, r: &mut dyn Layout, now: i64, keys: Vec<(i32, bool)>, cues: &mut Vec<i32>) -> Option<i32> {
+        self.r.form_step(now, cues);
         // `VIWindowManager::Update`: the keys
         for (k, down) in keys {
             self.keyboard = k < 128;
             match (self.r.focus, down) {
+                _ if self.r.form_key(vui, r, k, down, now, cues) => {}
                 (Focus::Editor, true) => match self.r.editor.key(vui, r, k, now, cues) {
                     crate::editbox::EditUp::Done(_) => self.r.edit_done(true),
                     crate::editbox::EditUp::Cancel => self.r.edit_done(false),
@@ -217,7 +223,7 @@ impl Run {
         crate::editbox::set_pad_only(crate::editbox::compact_face(self.keyboard, self.compact));
         r.anchor(Anchor::Middle);
         self.r.draw(vui, r, now);
-        if self.r.editor_visible {
+        if self.r.editor_visible && !self.r.form_inline() {
             self.r.editor.draw(vui, r, now, cues);
         }
         if self.r.result != 0 && self.running {
@@ -360,3 +366,7 @@ mod pak_tests {
         assert_eq!(pak_for(Some(&record("data/ui/conn.xml", b"x")), &disc), &disc[..], "no login page");
     }
 }
+
+// Stone UI (hook)
+#[path = "../../stone/station.rs"]
+mod stone_ui;

@@ -3,6 +3,13 @@
 use super::*;
 
 impl Pregame {
+    /// The pointer at frame point `p`: STATION's form lights what is under it.
+    pub fn hover(&mut self, p: [f32; 2]) {
+        if self.stage == Stage::Station && self.entering.is_none() {
+            self.station.hover(p);
+        }
+    }
+
     /// STATION, and CLIENT with `top` up, no server behind either (a fixture's).
     #[cfg(test)]
     pub fn testing_station(&mut self) {

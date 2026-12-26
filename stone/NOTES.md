@@ -2,6 +2,20 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-25 · A login screen for mouse and keyboard
+
+PC interface only.
+
+- The login is one stone panel now, with boxes you type in where they are. The pop-up keyboard
+  and the buttons on dark patches are gone.
+- One click does it: click a box to type in it, click Save Account to tick it, click a button
+  to press it. What you point at lights up.
+- From the keyboard: start typing as soon as it opens. Tab and Shift+Tab move between the boxes,
+  Enter goes on to the password and then logs you in, Esc goes back.
+- Show, beside the password, lets you see what you typed.
+- Making an account, changing a password and the messages that come up look and work the same.
+- With a controller, or on the Controller interface, it works as before.
+
 ## 2026-12-25 · Names and numbers that were cut off
 
 PC interface only.

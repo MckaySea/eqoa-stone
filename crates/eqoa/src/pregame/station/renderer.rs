@@ -75,6 +75,8 @@ const CREATE2_HELP: &str = "Enter your e-mail address: we send a link to it to v
 const EMAIL_NEEDED: &str = "Enter your e-mail address. We send a link to it to verify your account.";
 
 pub struct Renderer {
+    /// the PC interface's form (Stone UI, a hook)
+    pub form: stone_ui::FormUp,
     pub focus: Focus,
     /// `m_editor`: the editor the pages' texts open
     pub editor: EditBox,
@@ -147,6 +149,7 @@ impl Renderer {
     /// `VIWndGenericRenderer()` at `now`.
     pub fn new(now: i64, words: StringTable, language: i32) -> Renderer {
         Renderer {
+            form: Default::default(),
             focus: Focus::Renderer,
             editor: EditBox::default(),
             editor_visible: false,
@@ -1305,12 +1308,12 @@ impl Renderer {
             // the console's Connect blocks here, its thread drawing
             self.api.poll_connect(&mut self.queue);
             self.flush(now);
-            if let Some(p) = self.pages.last_mut() {
+            if !self.form_draw(vui, r, now) && let Some(p) = self.pages.last_mut() {
                 let mut hits = crate::pointer::Hits::default();
                 p.draw(vui, r, &mut hits);
                 self.hits = hits;
             }
-            if self.dialog.is_open() {
+            if self.dialog.is_open() && !self.dialog.message_draw(vui, r, self.form.pointer) {
                 self.dialog.draw(vui, r);
             }
             return;
@@ -1325,12 +1328,12 @@ impl Renderer {
         if self.ping_delay < 1000 {
             self.ping_delay += 1;
         }
-        if let Some(p) = self.pages.last_mut() {
+        if !self.form_draw(vui, r, now) && let Some(p) = self.pages.last_mut() {
             let mut hits = crate::pointer::Hits::default();
             p.draw(vui, r, &mut hits);
             self.hits = hits;
         }
-        if self.dialog.is_open() {
+        if self.dialog.is_open() && !self.dialog.message_draw(vui, r, self.form.pointer) {
             self.dialog.draw(vui, r);
         }
         self.status_frames += 1;
@@ -2300,3 +2303,7 @@ mod tests {
         crate::settings::testing::reset(false);
     }
 }
+
+// Stone UI (hook)
+#[path = "../../stone/station_form.rs"]
+pub mod stone_ui;

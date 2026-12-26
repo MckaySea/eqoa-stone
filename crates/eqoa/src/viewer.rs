@@ -6880,6 +6880,7 @@ impl App {
             if let Some(k) = pregame_key(&event.logical_key) {
                 // Shift+Up and Shift+Down: character select's moves (`charorder`)
                 let k = crate::pregame::client::select::shifted(k, self.shift_held);
+                let k = if k == 9 && self.shift_held { crate::pregame::station::SHIFT_TAB } else { k };
                 let down = event.state == ElementState::Pressed;
                 // Repeat only in an edit box. Holding Q after assigning it in
                 // Controls must not immediately clear the new binding.
@@ -7319,6 +7320,7 @@ impl App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x, position.y);
+                self.host_hover();
                 // the update's question's list dragged (`update`)
                 #[cfg(not(target_arch = "wasm32"))]
                 if self.offer_drag() {

@@ -3,6 +3,13 @@
 use super::*;
 
 impl App {
+    /// The pointer moved before the world: the login's form lights what is under it.
+    pub(super) fn host_hover(&mut self) {
+        if let (Some(h), Some(g)) = (self.host.as_mut(), self.gfx.as_ref()) {
+            h.pre.hover(render::ui::frame_from_window((g.config.width, g.config.height), [self.cursor.0 as f32, self.cursor.1 as f32]));
+        }
+    }
+
     /// The keyboard in a window of the PC interface, before the windows' own
     /// keys: W, A, S and D are the arrows (each lets go as what it was pressed
     /// as, wherever the window went meanwhile), and in the start menu Home, End,

@@ -74,6 +74,33 @@ fn offline_pregame_png() {
     }
     host.pre.testing_station();
     run(&mut host, 300, Some("station"));
+    // the login filled in by the keys, the pointer on its button; a new account; a message
+    for c in "vael".chars() {
+        press(&mut host, c as i32);
+        run(&mut host, 4, None);
+    }
+    press(&mut host, 9);
+    run(&mut host, 4, None);
+    for c in "secret".chars() {
+        press(&mut host, c as i32);
+        run(&mut host, 4, None);
+    }
+    host.pre.hover([320.0, 272.0]);
+    run(&mut host, 4, Some("station-typed"));
+    for _ in 0..3 {
+        press(&mut host, 9);
+        run(&mut host, 4, None);
+    }
+    press(&mut host, 13);
+    run(&mut host, 60, Some("station-new-message"));
+    press(&mut host, 13);
+    run(&mut host, 60, Some("station-new"));
+    press(&mut host, 27);
+    run(&mut host, 60, None);
+    press(&mut host, 27);
+    run(&mut host, 60, Some("station-message"));
+    press(&mut host, 27);
+    run(&mut host, 60, None);
     host.pre.testing_client(crate::pregame::client::Wnd::Server);
     run(&mut host, 240, Some("servers"));
     host.pre.testing_client(crate::pregame::client::Wnd::Select);

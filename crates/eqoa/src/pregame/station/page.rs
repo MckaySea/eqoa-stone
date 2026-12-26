@@ -1595,3 +1595,7 @@ mod tests {
         assert!(p.objs[p.find("Pw").unwrap()].selected && !p.objs[p.find("Name").unwrap()].selected);
     }
 }
+
+// Stone UI (hook)
+#[path = "../../stone/station_page.rs"]
+pub mod stone_ui;

@@ -327,6 +327,7 @@ impl Pregame {
         match self.stage {
             Stage::Setup => self.setup.scroll(lines),
             Stage::Client => self.client.scroll(lines, dy),
+            Stage::Station => self.station.scroll(lines),
             _ => {}
         }
     }

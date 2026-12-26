@@ -170,6 +170,10 @@ impl Dialog {
     }
 }
 
+// Stone UI (hook)
+#[path = "../../stone/station_message.rs"]
+pub mod stone_ui;
+
 #[cfg(test)]
 mod tests {
     use super::*;

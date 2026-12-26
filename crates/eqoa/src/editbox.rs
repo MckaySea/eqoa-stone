@@ -1825,3 +1825,7 @@ mod tests {
         assert!(r.0.iter().any(|(t, _)| t == "see Rusty Sword!"), "the control: one run");
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/editbox.rs"]
+mod stone_ui;
