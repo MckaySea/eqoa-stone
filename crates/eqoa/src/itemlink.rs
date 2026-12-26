@@ -124,6 +124,8 @@ pub struct Links {
     pub windows: Vec<Wnd>,
     known: std::collections::VecDeque<(u32, Option<NetItem>)>,
     frames: [crate::pcwindows::Windows; WINDOWS],
+    /// the PC interface's cards (the Stone UI's, a hook)
+    pub stone: Cards,
 }
 
 impl Links {
@@ -174,6 +176,7 @@ impl Links {
     /// or a finger's drag over it: its description a page a notch (`pages`).
     /// Whether one was there.
     pub fn wheel(&mut self, p: [f32; 2], lines: f32) -> bool {
+        if self.stone.on { return self.card_wheel(p, lines); }
         let frames = &self.frames;
         let Some(w) = self.windows.iter_mut().rev().find(|w| if frames[w.slot].frame_body().is_some() { frames[w.slot].covers(Self::key(w.slot), p) } else { w.on(p) }) else { return false };
         w.wheel(lines);
@@ -184,6 +187,7 @@ impl Links {
     /// its left arrow a page back, its right one on, the middle on and round
     /// to the first (`pages`). Whether it was on one.
     pub fn page_click(&mut self, p: [f32; 2]) -> bool {
+        if self.stone.on { return false; }
         for w in self.windows.iter_mut().rev() {
             let local = if self.frames[w.slot].frame_body().is_some() {
                 let frame = &self.frames[w.slot];
@@ -215,12 +219,14 @@ impl Links {
 
     /// Whether frame point `p` is on a window (a click there is theirs).
     pub fn covers(&self, p: [f32; 2]) -> bool {
+        if self.stone.on { return self.carded(p); }
         self.windows.iter().any(|w| if self.frames[w.slot].frame_body().is_some() { self.frames[w.slot].covers(Self::key(w.slot), p) } else { w.on(p) })
     }
 
     /// A click at frame point `p`: on a window's X it closes (true); anywhere
     /// else on a window nothing.
     pub fn point(&mut self, p: [f32; 2]) -> bool {
+        if self.stone.on { return self.card_point(p); }
         let hit = self.windows.iter().enumerate().rev().find_map(|(i, w)| {
             if self.frames[w.slot].frame_body().is_some() {
                 let frame = &self.frames[w.slot];
@@ -243,6 +249,7 @@ impl Links {
 
     /// Topmost visible comparison owns its frame and prevents click-through.
     pub fn press(&mut self, p: [f32; 2]) -> bool {
+        if self.stone.on { return self.card_press(p); }
         for w in self.windows.iter().rev() {
             let frame = &mut self.frames[w.slot];
             if frame.covers(Self::key(w.slot), p) { return frame.press(Some(Self::key(w.slot)), p); }
@@ -251,10 +258,12 @@ impl Links {
     }
 
     pub fn drag(&mut self, p: [f32; 2]) -> bool {
+        if self.stone.on { return self.card_drag(p); }
         self.windows.iter().rev().any(|w| self.frames[w.slot].drag(Some(Self::key(w.slot)), p))
     }
 
     pub fn release(&mut self) -> bool {
+        if self.stone.on { return self.card_release(); }
         self.frames.iter_mut().any(|frame| frame.release())
     }
 
@@ -651,3 +660,9 @@ mod tests {
         settings::testing::reset(false);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/itemlink.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

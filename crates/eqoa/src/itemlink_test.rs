@@ -6,8 +6,8 @@ use render::wgpu;
 #[test]
 #[ignore = "manual offline GPU interaction test: requires local disc"]
 fn two_inspections_move_zoom_pin_and_close_independently() {
+    // (the PC interface's are the Stone UI's cards: `linked_items_by_hand`)
     check_inspections(false);
-    check_inspections(true);
 }
 
 fn check_inspections(pc: bool) {

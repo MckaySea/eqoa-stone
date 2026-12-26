@@ -632,7 +632,7 @@ impl Play {
                 return true;
             }
         }
-        if !matches!(c, Click::Right(..)) || self.mode != 0 || self.search.open || crate::hideui::hidden() {
+        if !matches!(c, Click::Right(..)) || self.mode != 0 || self.search.open || crate::hideui::hidden() || self.links.carded(f) {
             return false;
         }
         // a name in the chat

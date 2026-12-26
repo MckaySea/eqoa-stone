@@ -59,6 +59,22 @@ pub fn card(c: &mut Canvas, at: [f32; 4], round: f32) {
     }
 }
 
+/// The X that closes a window or a card, on a block of its own over `close` (its
+/// corners): red under the pointer.
+pub fn cross(c: &mut Canvas, close: [f32; 4], k: f32, lit: bool) {
+    let side = close[2] - close[0];
+    c.shape(Shape::Round, [close[0], close[1], side, side], 2.5, if lit { [0.42, 0.13, 0.10, 1.0] } else { [0.10, 0.12, 0.17, 1.0] });
+    if lit {
+        lines(c, [close[0], close[1], side, side], 0.7, [1.0, 0.55, 0.45, 0.8], [0.0, 0.0, 0.0, 0.8]);
+    }
+    let (cx, cy, d1) = ((close[0] + close[2]) / 2.0, (close[1] + close[3]) / 2.0, 2.5 * k);
+    let ink = if lit { CREAM } else { [0.80, 0.77, 0.69, 1.0] };
+    for d in [1.0, -1.0] {
+        let (dx, dy, t) = (d1, d1 * d, 0.75 * k);
+        c.poly([[cx - dx - t * d * 0.7, cy - dy + t * 0.7], [cx - dx + t * d * 0.7, cy - dy - t * 0.7], [cx + dx + t * d * 0.7, cy + dy - t * 0.7], [cx + dx - t * d * 0.7, cy + dy + t * 0.7]], ink);
+    }
+}
+
 /// A line that fades out to both sides, a small cut stone in its middle where
 /// `stud`.
 fn flourish(c: &mut Canvas, x0: f32, x1: f32, y: f32, k: f32, ink: [f32; 4], left: bool) {
@@ -117,16 +133,7 @@ impl<'a, 'b> Pane<'a, 'b> {
         let mid = (y0 + f + foot) / 2.0;
         let close = [x1 - f - 4.0 * k - side, mid - side / 2.0, x1 - f - 4.0 * k, mid + side / 2.0];
         let lit = p.is_some_and(|p| has(close, p));
-        c.shape(Shape::Round, [close[0], close[1], side, side], 2.5, if lit { [0.42, 0.13, 0.10, 1.0] } else { [0.10, 0.12, 0.17, 1.0] });
-        if lit {
-            lines(c, [close[0], close[1], side, side], 0.7, [1.0, 0.55, 0.45, 0.8], [0.0, 0.0, 0.0, 0.8]);
-        }
-        let (cx, cy, d1) = ((close[0] + close[2]) / 2.0, mid, 2.5 * k);
-        let ink = if lit { CREAM } else { [0.80, 0.77, 0.69, 1.0] };
-        for d in [1.0, -1.0] {
-            let (dx, dy, t) = (d1, d1 * d, 0.75 * k);
-            c.poly([[cx - dx - t * d * 0.7, cy - dy + t * 0.7], [cx - dx + t * d * 0.7, cy - dy - t * 0.7], [cx + dx + t * d * 0.7, cy + dy - t * 0.7], [cx + dx - t * d * 0.7, cy + dy + t * 0.7]], ink);
-        }
+        cross(c, close, k, lit);
         push(close, Act::Close);
         // the title, clear of the X on both sides alike, between two flourishes
         let ts = 0.78 * k;

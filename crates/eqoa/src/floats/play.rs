@@ -824,7 +824,8 @@ impl Play {
     /// The right button's click on one of them at `f`; false off them.
     pub(super) fn floats_right(&mut self, f: [f32; 2]) -> bool {
         if !self.floats_live() || !self.floats.covers(f) {
-            return false;
+            // a linked item's card: not what is behind it
+            return self.links.carded(f);
         }
         (self.floats.menu, self.floats.picker) = (None, None);
         let Some(hit) = self.floats.hit(f) else { return true };
@@ -1619,6 +1620,64 @@ impl Play {
         self.floats.portrait.frame(lib, g, w, turn, now, step);
     }
 
+    /// The items linked in the chat that are up (`itemlink`): each the card its like has in
+    /// the bags, with what it would give and take against what is worn, until it is closed.
+    fn draw_linked(&mut self, vui: &vi::ui::Vui, r: &mut UiRaster) {
+        use crate::hudlayout::Piece;
+        if std::mem::take(&mut self.links.stone.closed) {
+            self.cues.push(Cue::Ui(8));
+        }
+        self.links.tidy_cards();
+        self.links.stone.on = false;
+        if !crate::settings::pc_mode() || !self.links.is_open() || !matches!(self.mode, 0 | 2 | 33 | 38) || self.map.open || self.search.open || crate::hideui::hidden() || self.loading.up() || self.cutscene.active() {
+            return;
+        }
+        let Some(mut c) = Canvas::new(r) else { return };
+        let screen = c.screen();
+        let pointer = self.extras.pointer;
+        let drawn = crate::hudlayout::drawn_all();
+        let chats: Vec<[f32; 4]> = drawn.iter().filter(|d| matches!(d.0, Piece::Chat | Piece::Chat1 | Piece::Chat2 | Piece::Chat3 | Piece::Chat4 | Piece::Chat5 | Piece::Chat6 | Piece::Chat7 | Piece::Chat8 | Piece::Chat9 | Piece::Chat10)).map(|d| d.1).collect();
+        let bars: Vec<[f32; 4]> = drawn.iter().filter(|d| matches!(d.0, Piece::SpellBars | Piece::QuickMenus | Piece::UtilityBars | Piece::EquipmentBar)).map(|d| d.1).collect();
+        let mut stone = std::mem::take(&mut self.links.stone);
+        (stone.on, stone.screen) = (true, screen);
+        let slots = self.links.slots();
+        for (n, &s) in slots.iter().enumerate() {
+            let Some((name, item, gone)) = self.links.of_slot(s) else { continue };
+            let tip = match item {
+                Some(it) => {
+                    // whoever wears it, it is not on the player
+                    let it = net::dump::NetItem { equip_slot: -1, ..it.clone() };
+                    Tip { icon: crate::inventory::item_icon(&it, net::session::EXPANSION_FLAGS), title: it.item.name.clone(), ink: GOLD, lines: self.lines_of(vui, &it), foot: "Drag to move, Escape to close" }
+                }
+                None => Tip { title: name.to_string(), ink: GOLD, lines: vec![(if gone { "This link has expired." } else { "Asking about it..." }.to_string(), DIM)], ..Default::default() },
+            };
+            let tall = screen[3] - screen[1] - 8.0;
+            let laid = lay_tip(&c, &tip, tall, stone.card[s].top, true);
+            let foot = if laid.over > 0 { "Turn the wheel for more, Escape to close" } else { tip.foot };
+            let tip = Tip { foot, ..tip };
+            let size = [TIP_W, laid.h];
+            let from = *stone.from[s].get_or_insert_with(|| pointer.unwrap_or([f32::NAN; 2]));
+            let from = Some(from).filter(|p| chats.iter().any(|&r| crate::floats::has(r, *p)));
+            let at = stone.at[s].unwrap_or_else(|| {
+                let chat = chats.iter().copied().find(|&r| from.is_some_and(|p| crate::floats::has(r, p))).or(crate::hudlayout::drawn(Piece::Chat));
+                let others: Vec<[f32; 4]> = slots.iter().filter(|&&o| o != s).map(|&o| stone.card[o].rect).filter(|r| r[2] > r[0]).collect();
+                crate::itemlink::place(size, chat, from, &bars, &others, screen)
+            });
+            if item.is_some() || gone {
+                stone.at[s] = Some(at);
+            }
+            let [x, y] = crate::itemlink::kept(at, size, screen);
+            paint_tip(&mut c, &tip, &laid, x, y);
+            let close = [x + TIP_W - 19.5, y + 8.0, x + TIP_W - 8.0, y + 19.5];
+            let front = |p: [f32; 2]| !self.floats.covers(p) && !slots[n + 1..].iter().any(|&o| crate::floats::has(stone.card[o].rect, p));
+            let lit = pointer.is_some_and(|p| crate::floats::has(close, p) && front(p));
+            crate::floats::pane::cross(&mut c, close, 1.0, lit);
+            let top = stone.card[s].top.min(laid.over);
+            stone.card[s] = crate::itemlink::Card { rect: [x, y, x + TIP_W, y + size[1]], close, top, most: laid.over };
+        }
+        self.links.stone = stone;
+    }
+
     /// What is said of the thing under the pointer.
     fn float_tip(&self, vui: &vi::ui::Vui, hit: Option<crate::floats::Hit>) -> Option<Tip> {
         let pl = &self.dump.player;
@@ -1757,6 +1816,8 @@ impl Play {
         }
         self.floats.hits.clear();
         self.floats.shown.clear();
+        // the items linked in the chat, under the windows
+        self.draw_linked(vui, r);
         if !self.floats_shown() {
             (self.floats.menu, self.floats.picker, self.floats.carry, self.floats.hold) = (None, None, None, None);
             self.chart_drawn(None, None);
@@ -2106,30 +2167,59 @@ fn tip_line(c: &mut Canvas, x: f32, y: f32, ink: [f32; 4], s: &str) {
     }
 }
 
-/// `t` beside the window `of` it is about, level with the pointer at `p` and all
-/// of it on the screen: what is next to the thing is not covered by it.
-fn draw_tip(c: &mut Canvas, t: &Tip, p: [f32; 2], of: [f32; 4], [x0, y0, x1, y1]: [f32; 4]) {
-    const W: f32 = 158.0;
-    const LINE: f32 = 12.2;
+/// How wide such a card is, and a line of it.
+const TIP_W: f32 = 158.0;
+const TIP_LINE: f32 = 12.2;
+
+/// What a card says, laid out.
+struct Laid {
+    title: Vec<String>,
+    lines: Vec<(String, [f32; 4])>,
+    second: std::collections::HashMap<usize, (String, [f32; 4])>,
+    icon: f32,
+    h: f32,
+    /// how many lines there is no room for
+    over: usize,
+}
+
+/// `t` laid out no taller than `tall`, from its line `from` where there is more. `x`: a
+/// card with an X in its corner.
+fn lay_tip(c: &Canvas, t: &Tip, tall: f32, from: usize, x: bool) -> Laid {
     let icon = if t.icon != 0 && t.icon != -1 { 29.0 } else { 0.0 };
-    let title = crate::floats::pane::wrap(&t.title, W - 18.0, |s| c.bold_width(0.68, s));
+    // the X is beside the picture, or else beside the title
+    let room = TIP_W - 18.0 - if x && icon == 0.0 { 15.0 } else { 0.0 };
+    let title = crate::floats::pane::wrap(&t.title, room, |s| c.bold_width(0.68, s));
     let head = 7.0 + icon + title.len() as f32 * 15.0 + 3.0;
     let foot = if t.foot.is_empty() { 6.0 } else { 20.0 };
     // as much of it as the screen is tall:
-    let most = (((y1 - y0) - 12.0 - head - foot) / LINE).floor().max(1.0) as usize;
+    let most = ((tall - head - foot) / TIP_LINE).floor().max(1.0) as usize;
     // where all of it is more than that, its short lines go two to a line
-    let (mut lines, mut second) = tip_lines(c, &t.lines, W - 18.0, false);
+    let (mut lines, mut second) = tip_lines(c, &t.lines, TIP_W - 18.0, false);
     if lines.len() > most {
-        (lines, second) = tip_lines(c, &t.lines, W - 18.0, true);
+        (lines, second) = tip_lines(c, &t.lines, TIP_W - 18.0, true);
     }
-    if lines.len() > most {
-        lines.truncate(most);
-        if let Some(l) = lines.last_mut() {
-            l.0 = "...".into();
+    let over = lines.len().saturating_sub(most);
+    if over > 0 {
+        let from = from.min(over);
+        lines.drain(..from);
+        second = second.into_iter().filter(|s| s.0 >= from).map(|(n, s)| (n - from, s)).collect();
+        if lines.len() > most {
+            lines.truncate(most);
+            if let Some(l) = lines.last_mut() {
+                l.0 = "...".into();
+            }
+            second.retain(|&n, _| n < most - 1);
         }
-        second.remove(&(most - 1));
     }
-    let h = head + lines.len() as f32 * LINE + foot;
+    let h = head + lines.len() as f32 * TIP_LINE + foot;
+    Laid { title, lines, second, icon, h, over }
+}
+
+/// `t` beside the window `of` it is about, level with the pointer at `p` and all
+/// of it on the screen: what is next to the thing is not covered by it.
+fn draw_tip(c: &mut Canvas, t: &Tip, p: [f32; 2], of: [f32; 4], [x0, y0, x1, y1]: [f32; 4]) {
+    const W: f32 = TIP_W;
+    let laid = lay_tip(c, t, (y1 - y0) - 12.0, 0, false);
     let (right, left) = (of[2] + 4.0, of[0] - 4.0 - W);
     // by the pointer where neither side has room
     let x = if right + W <= x1 - 4.0 {
@@ -2141,20 +2231,27 @@ fn draw_tip(c: &mut Canvas, t: &Tip, p: [f32; 2], of: [f32; 4], [x0, y0, x1, y1]
     } else {
         p[0] + 12.0
     };
-    let y = (p[1] - 20.0).min(y1 - 6.0 - h).max(y0 + 4.0);
+    let y = (p[1] - 20.0).min(y1 - 6.0 - laid.h).max(y0 + 4.0);
+    paint_tip(c, t, &laid, x, y);
+}
+
+/// `t` as it was laid out, its corner at `x`, `y`.
+fn paint_tip(c: &mut Canvas, t: &Tip, laid: &Laid, x: f32, y: f32) {
+    const W: f32 = TIP_W;
+    let h = laid.h;
     crate::floats::pane::card(c, [x, y, W, h], 5.0);
     let mut ty = y + 7.0;
-    if icon > 0.0 {
+    if laid.icon > 0.0 {
         c.icon(t.icon as i32, [x + 9.0, ty, 64.0, 24.7], [114.0, 44.0]);
-        ty += icon;
+        ty += laid.icon;
     }
-    for l in &title {
+    for l in &laid.title {
         c.bold(x + 9.0, ty - 2.0, 0.68, t.ink, l);
         ty += 15.0;
     }
     ty += 1.0;
-    for (n, (s, ink)) in lines.iter().enumerate() {
-        if let Some((s, ink)) = second.get(&n) {
+    for (n, (s, ink)) in laid.lines.iter().enumerate() {
+        if let Some((s, ink)) = laid.second.get(&n) {
             tip_line(c, x + 9.0 + (W - 18.0) / 2.0, ty, *ink, s);
         }
         // two things it gives, side by side: each its name, then how much
@@ -2165,11 +2262,11 @@ fn draw_tip(c: &mut Canvas, t: &Tip, p: [f32; 2], of: [f32; 4], [x0, y0, x1, y1]
                 c.text(gx, ty, 0.54, DIM, a);
                 c.text(gx + 4.0 + c.width(0.54, a), ty, 0.54, if b.starts_with('-') { super::findplay::TAKES } else { *ink }, b);
             }
-            ty += LINE;
+            ty += TIP_LINE;
             continue;
         }
         tip_line(c, x + 9.0, ty, *ink, s);
-        ty += LINE;
+        ty += TIP_LINE;
     }
     if !t.foot.is_empty() {
         c.rect([x + 8.0, y + h - 17.0, W - 16.0, 0.8], [1.0, 1.0, 1.0, 0.10]);

@@ -183,7 +183,8 @@ impl Play {
     /// `side` is the frame pixels the window shows beyond each side (the
     /// windows' band widens by it).
     pub(super) fn run_links(&mut self, vui: &vi::ui::Vui, r: &mut crate::ui::UiRaster, side: i32) {
-        if !self.links.is_open() || !matches!(self.mode, 0 | 33 | 38) || crate::hideui::hidden() {
+        // (the PC interface's are cards of the Stone UI's: `Play::draw_linked`)
+        if crate::settings::pc_mode() || !self.links.is_open() || !matches!(self.mode, 0 | 33 | 38) || crate::hideui::hidden() {
             return;
         }
         let attack_words = self.start.as_ref().map(|s| s.attack_words.clone()).unwrap_or_default();

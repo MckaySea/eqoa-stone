@@ -13515,7 +13515,7 @@ impl Play {
             // the modern skin's target brackets and hover card (`skin`), under
             // the pop-up windows (`floats`)
             if !self.page_up() && !self.shelf_up() {
-                let tail = ui.quads.len() - if self.floats.shown.is_empty() { 0 } else { self.floats.tail.min(ui.quads.len()) };
+                let tail = ui.quads.len() - if self.floats.shown.is_empty() && !self.links.stone.on { 0 } else { self.floats.tail.min(ui.quads.len()) };
                 let over = ui.quads.split_off(tail);
                 crate::skin::world(self, walker, ui, view_proj, size);
                 ui.quads.extend(over);
@@ -14673,7 +14673,7 @@ impl Play {
         let f = render::ui::frame_from_window(size, at);
         // the pop-up windows (`floats`), over the HUD
         if !self.extras_over() && self.floats_press(f) { return true; }
-        if matches!(self.mode, 0 | 33 | 38) && !self.search.open && !crate::hideui::hidden() && self.links.press(f) { return true; }
+        if (self.links.stone.on || matches!(self.mode, 0 | 33 | 38) && !self.search.open && !crate::hideui::hidden()) && self.links.press(f) { return true; }
         if self.bar_press(at, size) { return true; }
         let key = self.pc_window().map(|(id, _)| id);
         if self.pc_windows.press(key, f) { return true; }

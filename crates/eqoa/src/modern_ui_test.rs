@@ -2595,3 +2595,124 @@ fn find_and_drops_by_hand() {
     assert!(d.p.finder_key('f') && crate::extras::finder::up().is_some());
     crate::settings::set_client(on);
 }
+
+/// A thing of the guide's as someone wears it, worn a little.
+fn linked(name: &str, slot: i64) -> net::dump::NetItem {
+    let mut it = crate::extras::database::record(name).unwrap_or_else(|| panic!("no {name}"));
+    (it.equip_slot, it.quantity) = (slot, 1);
+    it.cur_hp = it.item.max_hp * 9 / 10;
+    it
+}
+
+/// A line of the chat with `names` linked in it.
+fn say_links(p: &mut Play, names: &[(&str, u32)]) {
+    let mut text = "Alliance: look at ".to_string();
+    let mut links = Vec::new();
+    for (n, &(name, id)) in names.iter().enumerate() {
+        if n > 0 {
+            text.push_str(" and ");
+        }
+        links.push(net::itemlink::ChatLink { start: text.len() as u16, len: name.len() as u16, id });
+        text.push_str(name);
+    }
+    let now = p.session.now();
+    p.chat_pending.push((text, [1.0; 4], now, links, None, true));
+}
+
+/// An item linked in the chat, clicked: the card its like has in the bags, beside the
+/// chat and off the bars, with what it gives and takes against what is worn though someone
+/// else wears it; a second beside it; moved by any of it, closed by its X and by Escape,
+/// and no click through it.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn linked_items_by_hand() {
+    let mut d = Desk::new();
+    dress(&mut d.p, &item_icons(&d.lib));
+    d.p.dump.player.level = 60;
+    d.p.session.item_links_offer = true;
+    say_links(&mut d.p, &[("Fire Newt Helm", 7)]);
+    d.frames(4);
+    let at = |d: &Desk, k: usize| { let w = d.p.link_on_screen(SIZE, k).expect("a link in the chat"); render::ui::frame_from_window(SIZE, [w.0 as f32, w.1 as f32]) };
+    let link = at(&d, 0);
+    d.click(link, false);
+    let card = |d: &Desk, id: u32| { let s = &d.p.links; s.windows.iter().position(|w| w.id == id).map(|i| s.stone.card[s.slots()[i]]) };
+    let wait = card(&d, 7).expect("up while it is asked for");
+    d.p.links.record(7, Some(linked("Fire Newt Helm", 0)));
+    d.frames(3);
+    let up = card(&d, 7).unwrap();
+    assert!(up.rect[3] - up.rect[1] > wait.rect[3] - wait.rect[1] + 60.0, "{wait:?} {up:?}");
+    let over = |a: [f32; 4], b: [f32; 4]| a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+    let piece = |p| crate::hudlayout::drawn(p).unwrap();
+    use crate::hudlayout::Piece;
+    assert!(!over(up.rect, piece(Piece::Chat)) && !over(up.rect, piece(Piece::SpellBars)), "{up:?}");
+    // a press on it is its own, and so is a right click
+    let target = d.p.target;
+    d.click(mid(up.rect), true);
+    d.click(mid(up.rect), false);
+    assert!(d.p.target == target && d.p.extras.menu.is_none() && d.p.links.windows.len() == 1);
+    // moved
+    let from = [up.rect[0] + 40.0, up.rect[1] + 60.0];
+    d.drag(from, [from[0] + 70.0, from[1] - 30.0]);
+    let moved = card(&d, 7).unwrap();
+    assert!((moved.rect[0] - up.rect[0] - 70.0).abs() < 1.0 && (moved.rect[1] - up.rect[1] + 30.0).abs() < 1.0, "{up:?} {moved:?}");
+    // a second, clear of the first; the same link again opens nothing
+    say_links(&mut d.p, &[("Oaken Moss Leggings", 8)]);
+    d.frames(4);
+    let link = at(&d, 0);
+    d.click(link, false);
+    d.p.links.record(8, Some(linked("Oaken Moss Leggings", 12)));
+    d.frames(3);
+    d.click(link, false);
+    let two = card(&d, 8).unwrap();
+    assert!(d.p.links.windows.len() == 2 && !over(two.rect, moved.rect), "{two:?} {moved:?}");
+    // still there while a line is typed
+    d.p.open_chat_line();
+    d.frames(2);
+    assert!(d.p.links.stone.on);
+    d.p.set_mode_zero();
+    d.frames(2);
+    // its X, and Escape's for the other
+    d.click(mid(moved.close), false);
+    assert_eq!(d.p.links.windows.iter().map(|w| w.id).collect::<Vec<_>>(), [8]);
+    assert!(d.p.close_link_window());
+    d.frames(1);
+    assert!(!d.p.links.is_open() && !d.p.links.stone.on && !d.p.links.covers(mid(two.rect)));
+    // the first's place is where it was put
+    d.p.open_link(7, "Fire Newt Helm");
+    d.frames(2);
+    assert_eq!(card(&d, 7).unwrap().rect, moved.rect, "known at once, and where it was");
+    crate::settings::testing::reset(false);
+}
+
+/// Linked items' cards for the eye: one, two with the bags up, one not known yet beside an
+/// expired one, in both themes.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_linked_items_png() {
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let icons = item_icons(&lib);
+    let kept = crate::settings::client();
+    for (name, theme, second, bags) in [("one", kept.theme, None, false), ("two", kept.theme, Some(true), true), ("waiting", kept.theme, Some(false), false), ("slate", crate::skin::stone::Theme::Slate, Some(true), false)] {
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        let mut p = build();
+        dress(&mut p, &icons);
+        p.dump.player.level = 60;
+        say_links(&mut p, &[("Fire Newt Helm", 7), ("Oaken Moss Leggings", 8)]);
+        p.extras.pointer = Some([-20.0, 420.0]);
+        p.links.open(7, "Fire Newt Helm");
+        if name != "waiting" {
+            p.links.record(7, Some(linked("Fire Newt Helm", 0)));
+        }
+        if let Some(known) = second {
+            p.links.open(8, "Oaken Moss Leggings");
+            p.links.record(8, known.then(|| linked("Oaken Moss Leggings", 12)));
+        }
+        if bags {
+            up(&mut p, &Win::Bags);
+        }
+        take(&mut lib, &src, &out, &format!("linked-{name}"), 1500, p);
+    }
+    crate::settings::testing::reset(false);
+}
