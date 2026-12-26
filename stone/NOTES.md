@@ -2,6 +2,15 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-25 · Notices you can see through
+
+PC interface only.
+
+- The notices for loot, levels, mail and quests are see-through, and come up at the very top of
+  the screen, beside your target's frame and not on it.
+- New in Settings, Gameplay, Loot & Inventory: Loot Notices turns off the ones for loot alone.
+  Pop-up Notices (HUD, Look & Alerts) still turns them all off.
+
 ## 2026-12-25 · The map in a window
 
 PC interface only.

@@ -47,6 +47,9 @@ pub(crate) const POPUPS: i32 = 519;
 /// The corpse's pop-up under the pointer (the PC interface's).
 pub(crate) const LOOT_AT_MOUSE: i32 = 522;
 
+/// Loot Notices: Pop-up Notices' for loot alone.
+pub(crate) const LOOT_NOTICES: i32 = 523;
+
 /// Channel Tabs' item, the PC interface's (`chat::CHANNEL_TABS`).
 pub(crate) const CHANNEL_TABS: i32 = 517;
 
@@ -58,8 +61,8 @@ pub(crate) const SELF_CAST: i32 = 520;
 /// A teammate picked with an enemy targeted is whom heals go to (`allyplay`).
 pub(crate) const ALLY_TARGET: i32 = 521;
 
-/// Loot & Inventory's: Loot at the Mouse the mouse's.
-pub(super) const LOOT_INVENTORY: &[i32] = &{ const N: usize = LOOT_INVENTORY_PAD.len() + 1; with::<N>(LOOT_INVENTORY_PAD, INVENTORY_STYLE, &[LOOT_AT_MOUSE]) };
+/// Loot & Inventory's: Loot at the Mouse the mouse's, and Loot Notices.
+pub(super) const LOOT_INVENTORY: &[i32] = &{ const N: usize = LOOT_INVENTORY_PAD.len() + 2; with::<N>(LOOT_INVENTORY_PAD, INVENTORY_STYLE, &[LOOT_AT_MOUSE, LOOT_NOTICES]) };
 
 /// ... and the official page's rows, which a controller has.
 pub(super) const LOOT_INVENTORY_PAD: &[i32] = page_of("Loot & Inventory");
@@ -471,6 +474,7 @@ const STONE_ITEMS: &[(i32, &str)] = &[
     (THEME, "Theme"),
     (ACCENT, "Accent Color"),
     (NOTICES, "Pop-up Notices"),
+    (LOOT_NOTICES, "Loot Notices"),
     (LOW_HEALTH, "Low Health Warning"),
     (LOW_HEALTH_SOUND, "Low Health Sound"),
     (SPELL_CUES, "Spell Slot Cues"),
@@ -616,6 +620,7 @@ pub(super) fn stone_step(item: i32, d: i32, c: &mut crate::settings::StoneOption
         THEME => c.theme = c.theme.other(),
         ACCENT => c.accent = c.accent.step(d),
         NOTICES => c.notices = !c.notices,
+        LOOT_NOTICES => c.loot_notices = !c.loot_notices,
         LOW_HEALTH => c.low_health = crate::extras::vitals::step(c.low_health, d),
         LOW_HEALTH_SOUND => c.low_health_sound = !c.low_health_sound,
         SPELL_CUES => c.spell_cues = !c.spell_cues,
@@ -639,6 +644,7 @@ pub(super) fn stone_value(vui: &Vui, item: i32) -> Option<Vec<u16>> {
         THEME => wide(c.theme.name()),
         ACCENT => wide(c.accent.name()),
         NOTICES => on_off(c.notices),
+        LOOT_NOTICES => on_off(c.loot_notices),
         LOW_HEALTH => wide(&crate::extras::vitals::name(c.low_health)),
         LOW_HEALTH_SOUND => on_off(c.low_health_sound),
         SPELL_CUES => on_off(c.spell_cues),

@@ -1,9 +1,10 @@
 //! Pop-up Notices: a card at the top of the screen for what is picked up, a
 //! level, mail and the quests, up to four at once, each a few seconds, the same
-//! again counted on the one that is up. The chat has the same words as before.
+//! again counted on the one that is up. Seen through, so that the fight behind them is
+//! not hidden. The chat has the same words as before.
 
 use super::canvas::Canvas;
-use crate::skin::paint::{DIM, GOLD, WHITE};
+use crate::skin::paint::{GOLD, WHITE};
 use crate::skin::shape::Shape;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,17 +36,39 @@ const MOST: usize = 4;
 const WAITING: usize = 24;
 const W: f32 = 196.0;
 const H: f32 = 34.0;
-const STEP: f32 = 39.0;
+const STEP: f32 = 38.0;
+/// How far down the screen the first is, and how much of a card's ground there is.
+const TOP: f32 = 12.0;
+const GROUND: f32 = 0.42;
 
 #[derive(Default)]
 pub struct Toasts {
     list: Vec<Toast>,
     now: i64,
+    /// where they are while there are any: their left side, and the first's top
+    at: Option<[f32; 2]>,
+}
+
+/// Where the cards go on `screen` (x0 y0 x1 y1): the middle of its top, or beside what is
+/// drawn there (`taken`: the target's frame), or under it where there is no room beside.
+fn place(screen: [f32; 4], taken: Option<[f32; 4]>) -> [f32; 2] {
+    let (x, y) = ((screen[0] + screen[2] - W) / 2.0, screen[1] + TOP);
+    let Some(t) = taken.filter(|t| t[1] < y + H && t[3] > y && t[0] < x + W + 6.0 && t[2] > x - 6.0) else { return [x, y] };
+    // clear of the player's own frame in the corner
+    let (left, right) = (t[0] - 6.0 - W, t[2] + 6.0);
+    if left > screen[0] + 212.0 {
+        [left, y]
+    } else if right + W < screen[2] - 212.0 {
+        [right, y]
+    } else {
+        [x, t[3] + 6.0]
+    }
 }
 
 impl Toasts {
     pub fn push(&mut self, kind: Kind, head: &str, text: &str, count: i64) {
-        if text.trim().is_empty() || !crate::settings::client().notices {
+        let c = crate::settings::client();
+        if text.trim().is_empty() || !c.notices || (matches!(kind, Kind::Item(_)) && !c.loot_notices) {
             return;
         }
         let up = self.now;
@@ -87,15 +110,25 @@ impl Toasts {
         self.list.iter().map(|t| (t.text.clone(), t.count)).collect()
     }
 
-    /// The cards, the first `top` points down the frame.
-    pub fn draw(&self, c: &mut Canvas, top: f32) {
+    /// The cards, clear of `taken`.
+    pub fn draw(&mut self, c: &mut Canvas, taken: Option<[f32; 4]>) {
+        if self.list.is_empty() {
+            self.at = None;
+            return;
+        }
+        // where they came up, until something is drawn there
+        let [left, top] = match self.at {
+            Some(at) if taken.is_none_or(|t| t[0] >= at[0] + W || t[2] <= at[0] || t[1] >= at[1] + H || t[3] <= at[1]) => at,
+            _ => place(c.screen(), taken),
+        };
+        self.at = Some([left, top]);
         for t in self.list.iter().take(MOST) {
             let age = (self.now - t.born) as f32;
             let come = (age / IN_MS).clamp(0.0, 1.0);
             let come = 1.0 - (1.0 - come).powi(3);
             let go = ((LIFE_MS as f32 - age) / OUT_MS).clamp(0.0, 1.0);
-            c.alpha = come.min(go);
-            let (x, y) = (320.0 - W / 2.0, c.screen()[1] + top + t.y - (1.0 - come) * 12.0);
+            let whole = come.min(go);
+            let (x, y) = (left, top + t.y - (1.0 - come) * 12.0);
             let tint = match t.kind {
                 Kind::Item(_) => [0.42, 0.62, 0.95, 1.0],
                 Kind::Level => GOLD,
@@ -104,16 +137,18 @@ impl Toasts {
                 Kind::Done => [0.40, 0.80, 0.50, 1.0],
                 Kind::Place => [0.40, 0.78, 0.92, 1.0],
             };
-            c.card([x, y, W, H], 7.0);
+            c.alpha = whole * GROUND;
+            c.shape(Shape::Round, [x, y, W, H], 7.0, [0.030, 0.032, 0.040, 1.0]);
+            c.alpha = whole * 0.9;
             c.shape(Shape::Right, [x + 1.5, y + 2.0, 74.0, H - 4.0], 0.0, [tint[0], tint[1], tint[2], 0.18]);
             c.shape(Shape::Round, [x + 3.0, y + 6.0, 2.4, H - 12.0], 1.2, tint);
             let mut tx = x + 42.0;
             let badge = match t.kind {
                 Kind::Item(icon) => {
                     // the list's icon, 114 by 44
-                    let at = [x + 10.0, y + 5.5, 59.6, 23.0];
+                    let at = [x + 9.0, y + 7.6, 48.7, 18.8];
                     if c.icon(icon, at, [114.0, 44.0]) {
-                        tx = x + 76.0;
+                        tx = x + 61.0;
                         None
                     } else {
                         Some("+")
@@ -149,9 +184,13 @@ impl Toasts {
                 c.text(right - w, y + 10.0, 0.66, GOLD, &s);
                 right -= w + 6.0;
             }
-            c.text(tx, y + 4.0, 0.50, DIM, &t.head);
+            // (its shade, with little ground under it)
             let s = c.fit_bold(0.68, &t.text, right - tx);
-            c.bold(tx, y + 14.4, 0.68, WHITE, &s);
+            for (d, own) in [(1.2, false), (0.6, false), (0.0, true)] {
+                let shade = [0.0, 0.0, 0.0, 0.85];
+                c.text(tx + d, y + 4.0 + d, 0.50, if own { WHITE } else { shade }, &t.head);
+                c.bold(tx + d, y + 14.0 + d, 0.68, if own { WHITE } else { shade }, &s);
+            }
         }
         c.alpha = 1.0;
     }
@@ -196,6 +235,26 @@ mod tests {
         crate::settings::set_client(c.stone_with(|s| s.notices = false));
         t.push(Kind::Mail, "Mail", "Ann", 1);
         assert!(t.shown().is_empty(), "off");
+        // what is looted alone
+        crate::settings::set_client(crate::settings::client().stone_with(|s| (s.notices, s.loot_notices) = (true, false)));
+        t.push(Kind::Item(3), "Looted", "Bat Wing", 1);
+        t.push(Kind::Mail, "Mail", "Ann", 1);
+        assert_eq!(t.shown(), [("Ann".to_string(), 1)]);
         crate::settings::testing::reset(false);
+    }
+
+    /// At the top in the middle, and never on the target's frame.
+    #[test]
+    fn notices_are_clear_of_the_target() {
+        let screen = [-98.8, 0.0, 738.8, 448.0];
+        assert_eq!(place(screen, None), [320.0 - W / 2.0, TOP]);
+        for frame in [[391.0, 18.0, 545.0, 66.0], [100.0, 18.0, 254.0, 66.0], [230.0, 4.0, 420.0, 66.0], [230.0, 200.0, 420.0, 260.0]] {
+            let [x, y] = place(screen, Some(frame));
+            assert!(x + W <= frame[0] || x >= frame[2] || y + H <= frame[1] || y >= frame[3], "{frame:?}: {x} {y}");
+            assert!(x >= screen[0] && x + W <= screen[2]);
+        }
+        // a narrow window: under it
+        let [_, y] = place([0.0, 0.0, 640.0, 448.0], Some([223.0, 18.0, 417.0, 66.0]));
+        assert!(y > 66.0);
     }
 }

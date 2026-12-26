@@ -46,6 +46,8 @@ pub struct StoneOptions {
     /// Pop-up Notices (`extras::toast`): a small card for what is picked up, a
     /// level, mail and the quests.
     pub notices: bool,
+    /// Loot Notices: one of them for what is looted or handed over, too.
+    pub loot_notices: bool,
     /// Low Health Warning (`extras::vitals`): the percent of the player's
     /// health under which the screen's edges glow red, 0 never.
     pub low_health: u8,
@@ -74,6 +76,7 @@ impl Default for StoneOptions {
             accent: Default::default(),
             theme: Default::default(),
             notices: true,
+            loot_notices: true,
             low_health: 30,
             low_health_sound: false,
             spell_cues: true,
@@ -116,6 +119,7 @@ impl StoneOptions {
             ("popup_windows", self.popups, d.popups),
             ("loot_at_mouse", self.loot_at_mouse, d.loot_at_mouse),
             ("notices", self.notices, d.notices),
+            ("loot_notices", self.loot_notices, d.loot_notices),
             ("low_health_sound", self.low_health_sound, d.low_health_sound),
             ("spell_cues", self.spell_cues, d.spell_cues),
             ("smooth_bars", self.smooth_bars, d.smooth_bars),
@@ -146,6 +150,7 @@ impl StoneOptions {
             "popup_windows" => &mut self.popups,
             "loot_at_mouse" => &mut self.loot_at_mouse,
             "notices" => &mut self.notices,
+            "loot_notices" => &mut self.loot_notices,
             "low_health_sound" => &mut self.low_health_sound,
             "spell_cues" => &mut self.spell_cues,
             "smooth_bars" => &mut self.smooth_bars,
@@ -183,7 +188,7 @@ impl StoneOptions {
     pub(super) fn item_off(item: i32) -> bool {
         use crate::options as o;
         (qol::off(qol::AUTO_CAST) && matches!(item, o::SELF_CAST | o::ALLY_TARGET))
-            || (qol::off(qol::LOCKED) && matches!(item, o::NOTICES | o::LOW_HEALTH | o::LOW_HEALTH_SOUND | o::SPELL_CUES | o::SMOOTH_BARS))
+            || (qol::off(qol::LOCKED) && matches!(item, o::NOTICES | o::LOOT_NOTICES | o::LOW_HEALTH | o::LOW_HEALTH_SOUND | o::SPELL_CUES | o::SMOOTH_BARS))
     }
 
     /// As the server leaves them (`qol::masked`).
@@ -220,7 +225,7 @@ mod tests {
         assert_eq!(s, "");
         let all = StoneOptions {
             chat_channels: false, hud_handles: false, popups: false, loot_at_mouse: false, accent: crate::extras::look::Accent::default().step(1),
-            theme: crate::skin::stone::Theme::Slate, notices: false, low_health: crate::extras::vitals::step(30, 1), low_health_sound: true, spell_cues: false,
+            theme: crate::skin::stone::Theme::Slate, notices: false, loot_notices: false, low_health: crate::extras::vitals::step(30, 1), low_health_sound: true, spell_cues: false,
             smooth_bars: false, ally_target: false, self_cast: false,
         };
         let c = ClientOptions { stone: all, ..Default::default() };

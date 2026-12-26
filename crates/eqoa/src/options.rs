@@ -7270,7 +7270,7 @@ mod tests {
                 vec![
                     ("Camera", vec!["Camera Distance", "3rd Person Turn Speed", "1st Person Turn Speed", "Screen Shake", "First Person Body"]),
                     ("Movement & Travel", vec!["A/D Keys", "Strafe Speed", "Walk Through Pets", "Walk Through Players", "Coach Talk on Arrival"]),
-                    ("Loot & Inventory", if pc { vec!["Auto-Loot", "Loot at the Mouse", "Inventory Style", "Bag Sort", "Compare Gear"] } else { vec!["Auto-Loot", "Inventory Style", "Bag Sort", "Compare Gear"] }),
+                    ("Loot & Inventory", if pc { vec!["Auto-Loot", "Loot at the Mouse", "Loot Notices", "Inventory Style", "Bag Sort", "Compare Gear"] } else { vec!["Auto-Loot", "Inventory Style", "Bag Sort", "Compare Gear"] }),
                     ("Music Player", vec!["Music Player", "Track", "Shuffle", "Repeat"]),
                 ],
                 "Gameplay"

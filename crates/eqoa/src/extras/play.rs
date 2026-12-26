@@ -824,8 +824,8 @@ impl Play {
         }
         let Some(mut c) = Canvas::new(r) else { return };
         if !page && !crate::hideui::hidden() {
-            // clear of the target's frame
-            self.extras.toasts.draw(&mut c, 75.0);
+            let target = crate::hudlayout::drawn(crate::hudlayout::Piece::Target);
+            self.extras.toasts.draw(&mut c, target);
         }
         if let Some(m) = self.extras.menu.as_mut() {
             m.draw(&mut c);
