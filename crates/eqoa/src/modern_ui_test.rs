@@ -2757,10 +2757,39 @@ fn offline_xp_png() {
         p.floats.raise(Win::Xp);
         p.floats.xp.go(tab);
     };
+    let arrow = {
+        let r = crate::floats::xp::arrow_rect();
+        crate::hudlayout::frame_point(crate::hudlayout::Piece::Xp, [r[0] + 6.0, r[1] + 6.0], crate::hudlayout::Beyond::of(SIZE))
+    };
     for (name, theme) in [("", kept.theme), ("-slate", slate)] {
         crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
         let mut shot = |n: &str, p: Play| take(&mut lib, &src, &out, &format!("xp-{n}{name}"), 1500, p);
         shot("hud", going(&|_| {}));
+        shot("hud-arrow", going(&|p| p.extras.pointer = Some(arrow)));
+        crate::settings::set_client(crate::settings::client().stone_with(|s| s.xp_small = true));
+        shot("folded", going(&|_| {}));
+        shot("folded-lit", going(&|p| p.extras.pointer = Some([arrow[0] - 60.0, arrow[1]])));
+        shot("folded-new", {
+            let mut p = build();
+            let level = p.dump.player.level as i64;
+            p.extras.xp.character(p.player.server_id as i64, "Tarin", level, 0);
+            let now = p.session.now() as i64;
+            p.extras.xp.heard(level, crate::extras::xp::need(level) / 9, now, Default::default());
+            p
+        });
+        for (n, part) in [("folded-hours", 40), ("folded-days", 400)] {
+            let mut p = build();
+            let (level, now) = (p.dump.player.level as i64, p.session.now() as i64);
+            p.extras.xp.character(p.player.server_id as i64, "Tarin", level, 0);
+            for k in 1..=4 {
+                for s in (0..60_000).step_by(500) {
+                    p.extras.xp.step(now - (5 - k) * 60_000 + s);
+                }
+                p.extras.xp.heard(level, crate::extras::xp::need(level) / part / 20 * k, now - (4 - k) * 60_000, Default::default());
+            }
+            shot(n, p);
+        }
+        crate::settings::set_client(crate::settings::client().stone_with(|s| s.xp_small = false));
         shot("spots", going(&|p| {
             wnd(p, 0);
             p.extras.float_at = Some([420.0, 150.0]);
@@ -2820,6 +2849,22 @@ fn the_xp_tracker_by_hand() {
     let t = &d.p.extras.xp;
     assert_eq!((t.kills, t.xp - start, t.foes[0].name.as_str()), (1, need(level) / 40, "Gnoll Scout"));
     let piece = drawn(Piece::Xp).expect("its piece is up");
+    // its arrow folds it, its foot where it was, and opens it from the same spot
+    let r = crate::floats::xp::arrow_rect();
+    let arrow = crate::hudlayout::frame_point(Piece::Xp, [r[0] + 6.0, r[1] + 6.0], crate::hudlayout::Beyond::of(d.p.hud_size));
+    d.click(arrow, false);
+    d.frames(2);
+    let folded = drawn(Piece::Xp).unwrap();
+    assert!(crate::settings::client().xp_small && !d.p.floats.is_open(Win::Xp));
+    assert!((folded[3] - piece[3]).abs() < 0.6 && folded[3] - folded[1] < (piece[3] - piece[1]) * 0.6, "{piece:?} {folded:?}");
+    // the rest of the line is still the window's
+    d.click([folded[0] + 20.0, arrow[1]], false);
+    d.frames(2);
+    assert!(d.p.floats.is_open(Win::Xp) && d.p.floats_escape());
+    d.frames(2);
+    d.click(arrow, false);
+    d.frames(2);
+    assert!(!crate::settings::client().xp_small && drawn(Piece::Xp) == Some(piece));
     // a click on it, and another
     d.click(mid(piece), false);
     d.frames(2);

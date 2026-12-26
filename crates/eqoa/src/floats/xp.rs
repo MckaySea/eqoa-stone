@@ -34,44 +34,99 @@ fn goal(level: i64) -> String {
     if level >= 60 { "until it fills".into() } else { format!("to level {}", level + 1) }
 }
 
-/// The piece's own size and place, off the HUD's right and foot.
+/// The piece's own size and place, off the HUD's right and foot; and its height folded to
+/// a line. Its foot stays where it is, and the arrow with it, so the same spot folds it and
+/// opens it again.
 const PIECE: [f32; 4] = [482.0, 283.0, 150.0, 55.0];
+const FOLDED: f32 = 21.0;
 
-/// The piece on the HUD.
-pub fn draw_piece(r: &mut UiRaster, t: &Tracker, now: i64, lit: bool) {
-    let Some((font, white, _)) = paint::fonts(r) else { return };
+/// What the pointer has of the piece.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    /// all of it but the arrow: its window
+    Body,
+    Arrow,
+}
+
+/// The piece's rectangle: its corner, its width and height.
+pub fn piece_rect(small: bool) -> [f32; 4] {
     let [x, y, w, h] = PIECE;
+    if small { [x, y + h - FOLDED, w, FOLDED] } else { PIECE }
+}
+
+/// The arrow's.
+pub fn arrow_rect() -> [f32; 4] {
+    let [x, y, w, h] = PIECE;
+    [x + w - 18.5, y + h - 17.0, 13.0, 13.0]
+}
+
+/// What is at `p`, in the piece's own drawing's points.
+pub fn part_at(p: [f32; 2], small: bool) -> Option<Part> {
+    let on = |[x, y, w, h]: [f32; 4], by: f32| p[0] >= x - by && p[0] < x + w + by && p[1] >= y - by && p[1] < y + h + by;
+    if on(arrow_rect(), 1.5) {
+        return Some(Part::Arrow);
+    }
+    on(piece_rect(small), 0.0).then_some(Part::Body)
+}
+
+/// The piece on the HUD, whole or folded.
+pub fn draw_piece(r: &mut UiRaster, t: &Tracker, now: i64, small: bool, lit: Option<Part>) {
+    let Some((font, white, _)) = paint::fonts(r) else { return };
+    let [x, y, w, h] = piece_rect(small);
     paint::panel(r, white, x, y, w, h);
-    if lit {
+    if lit == Some(Part::Body) {
         paint::shape(r, white, Shape::Ring, [x, y, w, h], 4.0, [GOLD[0], GOLD[1], GOLD[2], 0.7]);
     }
+    // the arrow: down folds it, up opens it
+    let [ax, ay, aw, ah] = arrow_rect();
+    let held = lit == Some(Part::Arrow);
+    if held {
+        paint::shape(r, white, Shape::Round, [ax, ay, aw, ah], 2.5, [GOLD[0], GOLD[1], GOLD[2], 0.20]);
+        paint::shape(r, white, Shape::Ring, [ax, ay, aw, ah], 2.5, [GOLD[0], GOLD[1], GOLD[2], 0.75]);
+    }
+    crate::skin::window::arrow(r, white, ax, ay, aw, ah, if small { 3 } else { 2 }, if held { GOLD } else { [GOLD[0], GOLD[1], GOLD[2], 0.72] });
     let left = t.time_left();
-    let head = left.map_or("Measuring".to_string(), long);
+    let head = left.map_or(if small { format!("Lv {}", t.level()) } else { "Measuring".to_string() }, long);
+    let mut name = |r: &mut UiRaster, x: f32, y: f32, k: f32, ink: [f32; 4]| {
+        if crate::skin::stone::on() { paint::name(r, x, y, k, ink, &head) } else { paint::text(r, font, x, y, k, ink, &head) }
+    };
+    let paused = !t.at_it(now);
+    if small {
+        name(r, x + 8.0, y + 2.6, 0.64, if paused { DIM } else { GOLD });
+        // (its width does not jump with every minute)
+        let from = match left.unwrap_or(0) / 3_600_000 {
+            0 => if left.is_some() { 40.0 } else { 45.0 },
+            1..=9 => 56.0,
+            _ => 64.0,
+        };
+        bar(r, t, [x + from, y + 5.4, ax - x - from - 5.0, 10.2]);
+        return;
+    }
     let k = if left.is_some() { 0.84 } else { 0.70 };
-    if crate::skin::stone::on() {
-        paint::name(r, x + 8.0, y + 3.0 + (0.84 - k) * 8.0, k, GOLD, &head);
-    } else {
-        paint::text(r, font, x + 8.0, y + 3.0 + (0.84 - k) * 8.0, k, GOLD, &head);
-    }
+    name(r, x + 8.0, y + 3.0 + (0.84 - k) * 8.0, k, GOLD);
     paint::text_right(r, font, x + w - 8.0, y + 5.4, 0.56, WHITE, &goal(t.level()));
-    // what this session has added, in its own light
-    let [at, from] = t.through();
-    let bw = w - 14.0;
-    paint::bar(r, white, x + 7.0, y + 22.4, bw, 10.6, at, paint::XP);
-    if at > from + 0.002 {
-        paint::rect(r, white, x + 7.0 + bw * from, y + 23.0, bw * (at - from), 9.4, [1.0, 0.96, 0.80, 0.24]);
-        paint::rect(r, white, x + 7.0 + bw * from, y + 22.6, 0.9, 10.2, [1.0, 0.96, 0.80, 0.8]);
-    }
-    paint::bar_text(r, font, x + 7.0, y + 22.4, w - 14.0, 10.6, 0.54, WHITE, &percent((at * 100_000.0) as i64, 100_000));
+    bar(r, t, [x + 7.0, y + 22.4, w - 14.0, 10.6]);
     let need = xp::need(t.level());
     let pace = t.pace().map_or("Keep going...".to_string(), |p| format!("{} an hour", percent(p, need)));
     paint::text(r, font, x + 8.0, y + 37.2, 0.54, WHITE, &pace);
-    let (word, ink) = if !t.at_it(now) {
+    let (word, ink) = if paused {
         ("Paused".to_string(), DIM)
     } else {
         (t.kills_left().map_or(String::new(), |k| format!("{} kill{}", short(k), if k == 1 { "" } else { "s" })), GOLD)
     };
-    paint::text_right(r, font, x + w - 8.0, y + 37.2, 0.54, ink, &word);
+    paint::text_right(r, font, ax - 3.0, y + 37.2, 0.54, ink, &word);
+}
+
+/// The level's bar at `at`, what this session has added in its own light.
+fn bar(r: &mut UiRaster, t: &Tracker, [x, y, w, h]: [f32; 4]) {
+    let Some((font, white, _)) = paint::fonts(r) else { return };
+    let [at, from] = t.through();
+    paint::bar(r, white, x, y, w, h, at, paint::XP);
+    if at > from + 0.002 {
+        paint::rect(r, white, x + w * from, y + 0.6, w * (at - from), h - 1.2, [1.0, 0.96, 0.80, 0.24]);
+        paint::rect(r, white, x + w * from, y + 0.2, 0.9, h - 0.4, [1.0, 0.96, 0.80, 0.8]);
+    }
+    paint::bar_text(r, font, x, y, w, h, 0.54, WHITE, &percent((at * 100_000.0) as i64, 100_000));
 }
 
 impl XpWnd {

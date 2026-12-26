@@ -76,7 +76,7 @@ fn faded(c: [f32; 4], a: f32) -> [f32; 4] {
 }
 
 /// A triangle pointing `d` (0 right, 1 left, 2 down, 3 up) in the box.
-fn arrow(r: &mut UiRaster, white: usize, x: f32, y: f32, w: f32, h: f32, d: u8, color: [f32; 4]) {
+pub fn arrow(r: &mut UiRaster, white: usize, x: f32, y: f32, w: f32, h: f32, d: u8, color: [f32; 4]) {
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
     let (a, b) = (3.0, 4.5);
     // three corners and the first again: a fan of one triangle

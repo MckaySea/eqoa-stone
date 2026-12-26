@@ -4,7 +4,7 @@
 use super::Play;
 use crate::extras::shelf::thousands;
 use crate::extras::xp::{self, long, percent};
-use crate::floats::xp::Do;
+use crate::floats::xp::{Do, Part, part_at};
 use crate::floats::{Tip, Win};
 use crate::hudlayout::{self, Piece};
 use crate::skin::paint::{DIM, GOLD, WHITE};
@@ -58,34 +58,47 @@ impl Play {
             return;
         }
         let now = self.session.now() as i64;
-        let lit = self.extras.pointer.is_some_and(|p| self.on_xp(p));
+        let lit = self.extras.pointer.and_then(|p| self.on_xp(p));
         let was = (r.ui.anchor, r.ui.vertical);
         (r.ui.anchor, r.ui.vertical) = (render::ui::Anchor::Right, render::ui::Vertical::Bottom);
         let m = hudlayout::begin(r.ui, Piece::Xp);
-        crate::floats::xp::draw_piece(r, &self.extras.xp, now, lit);
+        crate::floats::xp::draw_piece(r, &self.extras.xp, now, crate::settings::client().xp_small, lit);
         hudlayout::end(r.ui, m);
         (r.ui.anchor, r.ui.vertical) = was;
     }
 
-    /// Frame point `f` is on the piece, and nothing over it.
-    fn on_xp(&self, f: [f32; 2]) -> bool {
-        self.mode == 0
-            && self.xp_shown()
-            && !self.hud_moving()
-            && !self.extras_over()
-            && !self.floats.covers(f)
-            && hudlayout::drawn(Piece::Xp).is_some_and(|r| f[0] >= r[0] && f[0] < r[2] && f[1] >= r[1] && f[1] < r[3])
+    /// What of the piece frame point `f` is on, with nothing over it.
+    fn on_xp(&self, f: [f32; 2]) -> Option<Part> {
+        if self.mode != 0 || !self.xp_shown() || self.hud_moving() || self.extras_over() || self.floats.covers(f) {
+            return None;
+        }
+        hudlayout::drawn(Piece::Xp)?;
+        part_at(hudlayout::local_point(Piece::Xp, f, hudlayout::Beyond::of(self.hud_size)), crate::settings::client().xp_small)
     }
 
-    /// The piece clicked: its window up, or away.
+    /// The piece clicked: its arrow folds it to a line or opens it again, the rest of it has
+    /// its window up, or away.
     pub(super) fn xp_click(&mut self, f: [f32; 2]) -> bool {
-        if !self.on_xp(f) {
-            return false;
-        }
-        match super::SHORTCUTS.iter().position(|s| s.0 == super::EXPERIENCE) {
-            Some(n) => self.open_window(n),
+        match self.on_xp(f) {
             None => false,
+            Some(Part::Arrow) => {
+                self.set_xp(|s| s.xp_small = !s.xp_small);
+                true
+            }
+            Some(Part::Body) => match super::SHORTCUTS.iter().position(|s| s.0 == super::EXPERIENCE) {
+                Some(n) => self.open_window(n),
+                None => false,
+            },
         }
+    }
+
+    /// One of its settings changed, and kept.
+    fn set_xp(&mut self, f: impl FnOnce(&mut crate::settings::StoneOptions)) {
+        crate::settings::set_client(crate::settings::client().stone_with(f));
+        if let Err(e) = crate::settings::save_client() {
+            crate::say(&format!("the experience tracker's setting was not kept: {e}"));
+        }
+        self.cues.push(Cue::Ui(11));
     }
 
     /// What its window says, in a line of the chat: where windows are full pages.
@@ -113,14 +126,7 @@ impl Play {
                 self.extras.xp.reset();
                 self.cues.push(Cue::Ui(11));
             }
-            Do::Show => {
-                let on = crate::settings::client().xp_tracker;
-                crate::settings::set_client(crate::settings::client().stone_with(|s| s.xp_tracker = !on));
-                if let Err(e) = crate::settings::save_client() {
-                    crate::say(&format!("the experience tracker's setting was not kept: {e}"));
-                }
-                self.cues.push(Cue::Ui(11));
-            }
+            Do::Show => self.set_xp(|s| s.xp_tracker = !s.xp_tracker),
         }
     }
 
