@@ -17,6 +17,11 @@ impl Pregame {
     }
 
     #[cfg(test)]
+    pub fn testing_page(&mut self, name: &str) {
+        self.station.testing_page(name);
+    }
+
+    #[cfg(test)]
     pub fn testing_client(&mut self, top: client::Wnd) {
         if self.stage != Stage::Client {
             self.enter(Stage::Client, 0);

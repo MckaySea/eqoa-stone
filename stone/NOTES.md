@@ -47,6 +47,7 @@ PC interface only.
   Enter goes on to the password and then logs you in, Esc goes back.
 - Show, beside the password, lets you see what you typed.
 - Making an account, changing a password and the messages that come up look and work the same.
+- The page after it, with Play on it, has room round its buttons' words and is clear of the logo.
 - With a controller, or on the Controller interface, it works as before.
 
 ## 2026-12-25 · Names and numbers that were cut off

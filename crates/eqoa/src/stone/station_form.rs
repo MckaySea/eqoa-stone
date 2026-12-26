@@ -19,6 +19,12 @@ const TITLE: f32 = 25.0;
 const FIELD: f32 = 19.0;
 const LABEL: f32 = 11.5;
 pub const BUTTON: f32 = 21.0;
+/// A button's on a page of nothing else, and the room beside its word.
+const ALONE: f32 = 25.0;
+const SIDES: f32 = 20.0;
+/// The widest the panel is made, and the lowest its foot may be.
+const MOST: f32 = 420.0;
+const FOOT: f32 = 370.0;
 const GAP: f32 = 5.0;
 /// The font's own line.
 const LINE: f32 = 21.0;
@@ -69,6 +75,12 @@ fn tint(c: [f32; 3], a: f32) -> [f32; 4] {
 }
 
 impl Renderer {
+    /// Page `name` as if it had been gone on to, for a picture.
+    #[cfg(test)]
+    pub fn testing_page(&mut self, name: &str) {
+        self.load_page(name);
+    }
+
     /// The form is what the player sees and nothing is over it.
     pub fn form_up(&self) -> bool {
         self.form.up && crate::settings::pc_mode() && self.result == 0 && !self.dialog.is_open() && (self.focus == Focus::Renderer || self.form_inline())
@@ -285,9 +297,6 @@ impl Renderer {
         self.form.up = false;
         let Some(form) = self.page().and_then(|p| p.form()) else { return false };
         let login = self.page_name().to_ascii_lowercase().contains("login");
-        // (the login's own words are its buttons' again)
-        let help = if login { Vec::new() } else { wrap(r, &form.help, 0.50, WIDE - 2.0 * PAD) };
-        let notes: Vec<String> = form.notes.iter().flat_map(|n| wrap(r, n, 0.50, WIDE - 2.0 * PAD)).collect();
         let fields = form.items.iter().any(|i| i.kind != Kind::Button);
         // the first button alone, and the rest of a form's two by two
         let buttons: Vec<usize> = (0..form.items.len()).filter(|&i| form.items[i].kind == Kind::Button).collect();
@@ -298,6 +307,16 @@ impl Renderer {
                 _ => rows.push(vec![b]),
             }
         }
+        // as wide as its longest button's word needs, with room at both its sides
+        let wide = rows.iter().enumerate().map(|(n, row)| {
+            let room = if row.len() > 1 { 8.0 } else { SIDES };
+            let most = row.iter().map(|&i| width(r, button_k(n == 0), &form.items[i].label)).fold(0.0, f32::max) + 2.0 * room;
+            most * row.len() as f32 + GAP * (row.len() as f32 - 1.0) + 2.0 * PAD
+        }).fold(WIDE, f32::max).min(MOST);
+        let bh = if fields { BUTTON } else { ALONE };
+        // (the login's own words are its buttons' again)
+        let help = if login { Vec::new() } else { wrap(r, &form.help, 0.50, wide - 2.0 * PAD) };
+        let notes: Vec<String> = form.notes.iter().flat_map(|n| wrap(r, n, 0.50, wide - 2.0 * PAD)).collect();
         let words = |n: usize| if n == 0 { 0.0 } else { n as f32 * 10.6 + GAP };
         let tall = PAD + TITLE
             + words(help.len())
@@ -307,7 +326,7 @@ impl Renderer {
                 Kind::Button => 0.0,
             }).sum::<f32>()
             + if fields { 2.0 } else { 0.0 }
-            + rows.len() as f32 * (BUTTON + GAP) - GAP
+            + rows.len() as f32 * (bh + GAP) - GAP
             + if notes.is_empty() { 0.0 } else { words(notes.len()) + 2.0 }
             + PAD;
         if tall > 290.0 {
@@ -326,10 +345,11 @@ impl Renderer {
             p.draw_backdrop(vui, r);
         }
         let p = self.form.pointer;
-        let (x, top) = (320.0 - WIDE / 2.0, (MIDDLE - tall / 2.0).max(100.0));
+        let logo = self.page().map_or(0.0, |p| p.logo_foot());
+        let (x, top) = (320.0 - wide / 2.0, (MIDDLE - tall / 2.0).max(logo.min(FOOT - tall)).max(100.0));
         let mut hits = Vec::new();
-        card(r, [x, top, WIDE, tall]);
-        let (x, w) = (x + PAD, WIDE - 2.0 * PAD);
+        card(r, [x, top, wide, tall]);
+        let (x, w) = (x + PAD, wide - 2.0 * PAD);
         let mut y = top + PAD - 5.0;
         heading(r, x, w, y, if form.title.is_empty() { "Account" } else { &form.title });
         y += TITLE + 5.0;
@@ -379,12 +399,12 @@ impl Renderer {
         for (n, row) in rows.iter().enumerate() {
             let bw = (w - GAP * (row.len() as f32 - 1.0)) / row.len() as f32;
             for (c, &k) in row.iter().enumerate() {
-                let at = [x + c as f32 * (bw + GAP), y, bw, BUTTON];
+                let at = [x + c as f32 * (bw + GAP), y, bw, bh];
                 let it = &form.items[k];
                 button(r, at, &it.label, n == 0, on(at, p) || selected == Some(it.obj));
                 hits.push((at, Act::Item(k)));
             }
-            y += BUTTON + GAP;
+            y += bh + GAP;
         }
         y += 2.0;
         for s in &notes {
@@ -393,7 +413,9 @@ impl Renderer {
         }
         // the keys, on the bar under the painting: Enter is the button chosen, else the first
         let enter = form.items.iter().find(|i| i.kind == Kind::Button && selected == Some(i.obj)).or(form.first());
+        // (a long name is the button's to say)
         let go = enter.map_or("", |b| b.label.as_str());
+        let go = if width(r, 0.56, go) > 84.0 { "Select" } else { go };
         let mut keys = vec![("Enter", go), ("Esc", if self.pages.len() < 2 { "Disconnect" } else { "Back" })];
         if form.items.len() > 1 {
             keys.insert(0, ("Tab", "Next"));
@@ -552,6 +574,11 @@ fn tick(r: &mut dyn Layout, x: f32, y: f32, side: f32, set: bool, lit: bool) {
     }
 }
 
+/// The size of a button's word.
+fn button_k(first: bool) -> f32 {
+    if first { 0.66 } else { 0.58 }
+}
+
 /// A dressed block with its word; `first`: the one the page is there for.
 pub fn button(r: &mut dyn Layout, at: [f32; 4], word: &str, first: bool, lit: bool) {
     let [x, y, w, h] = at;
@@ -577,9 +604,9 @@ pub fn button(r: &mut dyn Layout, at: [f32; 4], word: &str, first: bool, lit: bo
     if lit {
         edges(r, [x + 0.7, y + 0.7, w - 1.4, h - 1.4], 0.8, tint([GOLD[0], GOLD[1], GOLD[2]], 0.9), tint([GOLD[0], GOLD[1], GOLD[2]], 0.5));
     }
-    let k = if first { 0.66 } else { 0.58 };
-    middle(r, [x + 0.6, y + 0.7, w, h], k, [0.0, 0.0, 0.0, 0.8], word);
-    middle(r, at, k, if first { CREAM } else if lit { GOLD } else { WHITE }, word);
+    let k = button_k(first);
+    middle(r, [x + 6.6, y + 0.7, w - 12.0, h], k, [0.0, 0.0, 0.0, 0.8], word);
+    middle(r, [x + 6.0, y, w - 12.0, h], k, if first { CREAM } else if lit { GOLD } else { WHITE }, word);
 }
 
 /// The keys and what they do, on the bar under the painting: where each is.

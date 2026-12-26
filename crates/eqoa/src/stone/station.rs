@@ -4,6 +4,11 @@
 use super::*;
 
 impl Station {
+    #[cfg(test)]
+    pub fn testing_page(&mut self, name: &str) {
+        self.run.as_mut().expect("up").r.testing_page(name);
+    }
+
     /// The wheel, on a message longer than its panel.
     pub fn scroll(&mut self, lines: f32) {
         if let Some(run) = self.run.as_mut().filter(|r| crate::settings::pc_mode() && r.r.dialog.is_open()) {

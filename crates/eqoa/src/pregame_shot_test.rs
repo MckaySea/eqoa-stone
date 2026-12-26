@@ -101,6 +101,10 @@ fn offline_pregame_png() {
     run(&mut host, 60, Some("station-message"));
     press(&mut host, 27);
     run(&mut host, 60, None);
+    for name in ["conn", "AcctMgmt", "CSPage"] {
+        host.pre.testing_page(&format!("data/ui/{name}.xml"));
+        run(&mut host, 30, Some(&format!("station-{name}")));
+    }
     host.pre.testing_client(crate::pregame::client::Wnd::Server);
     run(&mut host, 240, Some("servers"));
     host.pre.testing_client(crate::pregame::client::Wnd::Select);

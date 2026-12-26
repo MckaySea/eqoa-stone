@@ -106,6 +106,13 @@ impl Page {
         Some(form)
     }
 
+    /// How far down the logo of its painting comes: the login's own has it over the bar,
+    /// the other one large on the sky.
+    pub fn logo_foot(&self) -> f32 {
+        let large = vi::hash::hash_resource_id(r"P:\studio\eqps2\Game_Assets\UI\2stbk00.tga");
+        if self.objs.iter().any(|o| o.image == large) { 233.0 } else { 0.0 }
+    }
+
     /// The page's painting alone.
     pub fn draw_backdrop(&mut self, vui: &Vui, r: &mut dyn Layout) {
         for k in 0..self.order.len() {
