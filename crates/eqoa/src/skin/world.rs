@@ -30,11 +30,38 @@ pub fn bracket_rect(view_proj: Mat4, size: (u32, u32), pos: [f32; 3]) -> Option<
     Some([cx - half, top, cx + half, bottom])
 }
 
+/// The hover card's own size, before its scale.
+const CARD: [f32; 2] = [178.0, 58.5];
+
+/// The card's scale on a window of `size` at `percent` (Hover Card Size). The frame
+/// grows with the window, and the card with it took as much of a large screen as of a
+/// small one: at 100 it grows with the screen, but slower, and its small print is never
+/// under what can be read.
+pub fn card_scale(size: (u32, u32), percent: u8) -> f32 {
+    let a_pixel = frame_from_window(size, [0.0, 1.0])[1] - frame_from_window(size, [0.0, 0.0])[1];
+    let pixels = 1.0 / a_pixel.max(1e-4);
+    let fitted = 0.68 * (1080.0 / size.1.max(1) as f32).powf(0.35);
+    fitted.max(1.4 / pixels).min(1.0) * percent as f32 / 100.0
+}
+
+/// Where a card of scale `k` has its corner: below and right of the pointer, on its
+/// other side where the window ends.
+pub fn card_at(size: (u32, u32), pointer: [f32; 2], k: f32) -> [f32; 2] {
+    let (least, most) = (frame_from_window(size, [0.0, 0.0]), frame_from_window(size, [size.0 as f32, size.1 as f32]));
+    let off = 6.0 + 8.0 * k;
+    std::array::from_fn(|i| {
+        let long = CARD[i] * k;
+        let after = pointer[i] + off;
+        let at = if after + long > most[i] - 4.0 { pointer[i] - long - off * 0.7 } else { after };
+        at.min(most[i] - long - 4.0).max(least[i] + 4.0)
+    })
+}
+
 /// The hovered creature's card: name, level, distance, health bar and what
-/// the mouse buttons do. `x`/`y` are the pointer's frame point; the card
-/// flips to the pointer's left or above near the frame's edges.
+/// the mouse buttons do, at its own size with its corner at 0, 0 (`card_at`
+/// and `card_scale` put it by the pointer).
 #[allow(clippy::too_many_arguments)]
-fn hover_card(out: &mut Vec<render::ui::Quad>, ui: &Ui, font: usize, white: usize, e: &net::entity::Entity, pointer: [f32; 2], self_pos: [f32; 3], target: bool, temper: Option<Temper>) {
+fn hover_card(out: &mut Vec<render::ui::Quad>, ui: &Ui, font: usize, white: usize, e: &net::entity::Entity, self_pos: [f32; 3], target: bool, temper: Option<Temper>) {
     let Some(c) = e.creature.as_ref() else { return };
     let kind = if e.p18 & 2 != 0 || e.p19 == 0 {
         3
@@ -59,15 +86,7 @@ fn hover_card(out: &mut Vec<render::ui::Quad>, ui: &Ui, font: usize, white: usiz
     let name = c.name.trim();
     let dist = ((e.actor_pos[0] - self_pos[0]).powi(2) + (e.actor_pos[1] - self_pos[1]).powi(2) + (e.actor_pos[2] - self_pos[2]).powi(2)).sqrt();
     let tag = target.then_some("TARGET");
-    let (w, h) = (178.0, 56.0);
-    let mut x = pointer[0] + 14.0;
-    let mut y = pointer[1] + 14.0;
-    if x + w > 636.0 {
-        x = (pointer[0] - w - 10.0).max(4.0);
-    }
-    if y + h > 444.0 {
-        y = (pointer[1] - h - 10.0).max(4.0);
-    }
+    let ([w, h], x, y) = (CARD, 0.0, 0.0);
     raw::panel(out, white, x, y, w, h);
     raw::stripe(out, white, x, y, h, accent);
     let right = super::unit::hover_right(c.level as i32, dist);
@@ -76,8 +95,8 @@ fn hover_card(out: &mut Vec<render::ui::Quad>, ui: &Ui, font: usize, white: usiz
     raw::text(out, ui, font, x + 9.0, y + 3.0, 0.86, accent, &shown);
     raw::text_right(out, ui, font, x + w - 7.0, y + 4.2, 0.68, paint::DIM, &right);
     let pct = format!("{}%", crate::hud::health_percent(e.p19));
-    raw::bar(out, white, x + 9.0, y + 21.0, w - 18.0, 13.0, e.p19 as f32 / 255.0, if kind == 3 { paint::DIM } else { paint::FOE });
-    raw::bar_text(out, ui, font, x + 9.0, y + 21.0, w - 18.0, 13.0, 0.6, paint::WHITE, &pct);
+    raw::bar(out, white, x + 9.0, y + 23.5, w - 18.0, 13.0, e.p19 as f32 / 255.0, if kind == 3 { paint::DIM } else { paint::FOE });
+    raw::bar_text(out, ui, font, x + 9.0, y + 23.5, w - 18.0, 13.0, 0.6, paint::WHITE, &pct);
     let left = match tag {
         Some(t) => format!("{t}  {kind_name}"),
         None => kind_name.to_string(),
@@ -93,10 +112,10 @@ fn hover_card(out: &mut Vec<render::ui::Quad>, ui: &Ui, font: usize, white: usiz
         2 => "Right-click: talk",
         _ => "Right-click: inspect",
     };
-    raw::text(out, ui, font, x + 9.0, y + 39.0, 0.64, ink, &left);
+    raw::text(out, ui, font, x + 9.0, y + 41.5, 0.64, ink, &left);
     let hw = paint::width(ui, font, 0.58, hint);
     if paint::width(ui, font, 0.64, &left) + hw + 12.0 < w - 12.0 {
-        raw::text_right(out, ui, font, x + w - 7.0, y + 39.8, 0.58, paint::DIM, hint);
+        raw::text_right(out, ui, font, x + w - 7.0, y + 42.3, 0.58, paint::DIM, hint);
     }
 }
 
@@ -145,7 +164,43 @@ pub fn world(play: &mut Play, walker: &Walker, ui: &mut Ui, view_proj: Mat4, siz
                 raw::brackets(&mut out, white, r, 5.0, 1.4, paint::HOVER);
             }
         }
-        hover_card(&mut out, ui, font, white, e, p, self_pos, Some(e.id) == target_id, play.temper(e));
+        let from = out.len();
+        hover_card(&mut out, ui, font, white, e, self_pos, Some(e.id) == target_id, play.temper(e));
+        let k = card_scale(size, crate::settings::client().hover_card);
+        let at = card_at(size, p, k);
+        for q in &mut out[from..] {
+            q.pos = q.pos.map(|c| [at[0] + c[0] * k, at[1] + c[1] * k]);
+        }
     }
     ui.quads.extend(out);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fitted, the card takes less of a larger screen and is still more pixels there, and
+    /// at any size of either it is whole on the window, never under the pointer.
+    #[test]
+    fn the_card_fits_the_screen() {
+        let wide = |s: (u32, u32), p| card_scale(s, p) * CARD[0] * s.1 as f32 / 448.0;
+        let screens = [(1280, 720), (1600, 900), (1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160)];
+        for w in screens.windows(2).filter(|w| w[0].1 != w[1].1) {
+            assert!(wide(w[0], 100) < wide(w[1], 100) && wide(w[0], 100) / w[0].1 as f32 > wide(w[1], 100) / w[1].1 as f32, "{w:?}");
+        }
+        assert!((wide((1920, 1080), 200) / wide((1920, 1080), 50) - 4.0).abs() < 0.01);
+        for s in screens.into_iter().chain([(640, 448), (800, 1200)]) {
+            for p in [50, 100, 200] {
+                let k = card_scale(s, p);
+                for at in [[0, 0], [s.0 / 2, s.1 / 2], [s.0 - 1, 0], [0, s.1 - 1], [s.0 - 1, s.1 - 1]] {
+                    let f = frame_from_window(s, [at[0] as f32, at[1] as f32]);
+                    let c = card_at(s, f, k);
+                    let end = [c[0] + CARD[0] * k, c[1] + CARD[1] * k];
+                    let (a, b) = (frame_from_window(s, [0.0, 0.0]), frame_from_window(s, [s.0 as f32, s.1 as f32]));
+                    assert!(c[0] >= a[0] && c[1] >= a[1] && end[0] <= b[0] && end[1] <= b[1], "{s:?} {p}% {at:?}: {c:?}");
+                    assert!(f[0] < c[0] || f[0] > end[0] || f[1] < c[1] || f[1] > end[1], "{s:?} {p}% {at:?}: under the pointer");
+                }
+            }
+        }
+    }
 }

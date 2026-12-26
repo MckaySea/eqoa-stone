@@ -2719,6 +2719,7 @@ impl WndOptions {
             }
             .to_string());
         }
+        if let Some(n) = stone_note(self.item) { return Some(n) }
         match CATEGORIES[c].note {
             Note::Movement => (self.item == PLAYERS_PASS).then(|| "Always on in Heroic Raids".to_string()),
             Note::Reads => Some(touch_note(self.item, &crate::settings::client().touch_opts(), crate::touch::drawn_here).unwrap_or_else(crate::input::reads)),
@@ -4552,12 +4553,13 @@ fn volume_step(v: F<Ee>, d: i32) -> F<Ee> {
 fn slider_unit(item: i32) -> &'static str {
     match item {
         CURSOR_SIZE => " px",
-        HUD_SCALE | NAMEPLATE_SCALE | CHAT_WIDTH | CHAT_OPACITY | SPELL_BAR_SIZE | SPELL_BAR_OPACITY | HOTKEY_LABEL | 370..=373 | 36 | 37 | WEATHER | MAX_BRIGHTNESS | SATURATION => "%",
+        HOVER_CARD | HUD_SCALE | NAMEPLATE_SCALE | CHAT_WIDTH | CHAT_OPACITY | SPELL_BAR_SIZE | SPELL_BAR_OPACITY | HOTKEY_LABEL | 370..=373 | 36 | 37 | WEATHER | MAX_BRIGHTNESS | SATURATION => "%",
         _ => "",
     }
 }
 
 fn slider_at(item: i32) -> Option<(f32, Option<u16>)> {
+    if let Some(s) = stone_slider(item) { return Some(s) }
     let c = crate::settings::client();
     let at = |v: f32, lo: f32, hi: f32| (v - lo) / (hi - lo);
     Some(match item {
@@ -7218,7 +7220,7 @@ mod tests {
             };
             let mut hud = vec![
                 ("HUD Layout", vec!["Move HUD", "Save HUD Layout", "Load HUD Layout", "Reset HUD Layout"]),
-                ("Size & Sharpness", vec!["HUD Size", "HUD Art Filter", "Text Filter"]),
+                ("Size & Sharpness", if pc { vec!["HUD Size", "Hover Card Size", "HUD Art Filter", "Text Filter"] } else { vec!["HUD Size", "HUD Art Filter", "Text Filter"] }),
                 ("Action Bars", bars),
                 ("Status Windows", if pc { vec!["Buff Window", "Buff Timers", "Blood Count", "Stat Window", "Stat Maximums", "Point Popups", "Faction Tracker", "Faction Tracker Style"] } else { vec!["Buff Window", "Buff Timers", "Blood Count", "Stat Window", "Stat Maximums", "Point Popups", "Faction Tracker", "Faction Tracker Style", "Bar Counts"] }),
                 ("Group & Raid", vec!["Power Bars", "Health Numbers", "Group Buffs", "Pet Buffs", "Raid List"]),

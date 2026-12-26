@@ -50,6 +50,9 @@ pub(crate) const LOOT_AT_MOUSE: i32 = 522;
 /// Loot Notices: Pop-up Notices' for loot alone.
 pub(crate) const LOOT_NOTICES: i32 = 523;
 
+/// Hover Card Size (`skin::world::card_scale`).
+pub(crate) const HOVER_CARD: i32 = 524;
+
 /// Channel Tabs' item, the PC interface's (`chat::CHANNEL_TABS`).
 pub(crate) const CHANNEL_TABS: i32 = 517;
 
@@ -479,6 +482,7 @@ const STONE_ITEMS: &[(i32, &str)] = &[
     (LOW_HEALTH_SOUND, "Low Health Sound"),
     (SPELL_CUES, "Spell Slot Cues"),
     (SMOOTH_BARS, "Smooth Health Bars"),
+    (HOVER_CARD, "Hover Card Size"),
     (HUD_HANDLES, "Drag to Move & Resize"),
     (POPUPS, "Pop-up Windows"),
     (LOOT_AT_MOUSE, "Loot at the Mouse"),
@@ -490,6 +494,9 @@ const STONE_ITEMS: &[(i32, &str)] = &[
 /// The PC interface's look and its warnings (`extras`): a page of its own, after
 /// Size & Sharpness.
 const LOOK: Category = Category { name: "Look & Alerts", items: &[THEME, ACCENT, NOTICES, LOW_HEALTH, LOW_HEALTH_SOUND, SPELL_CUES, SMOOTH_BARS, HUD_HANDLES, POPUPS], note: Note::None, folder: F_HUD };
+
+/// Size & Sharpness' rows with the hover card's.
+const SIZES: &[i32] = &{ const N: usize = page_of("Size & Sharpness").len() + 1; with::<N>(page_of("Size & Sharpness"), 40, &[HOVER_CARD]) };
 
 /// Casting & Targeting's rows with its two.
 const AUTO_CAST_STONE: &[i32] = &{ const N: usize = AUTO_CAST_PAGE.len() + 2; with::<N>(AUTO_CAST_PAGE, MOUSEOVER_CAST, &[ALLY_TARGET, SELF_CAST]) };
@@ -513,6 +520,8 @@ pub(super) const STONE_CATEGORIES: [Category; ALL_CATEGORIES.len() + 1] = {
         let mut c = ALL_CATEGORIES[i];
         if same(c.name, "Loot & Inventory") {
             c.items = LOOT_INVENTORY;
+        } else if same(c.name, "Size & Sharpness") {
+            c.items = SIZES;
         } else if same(c.name, "Casting & Targeting") {
             c.items = AUTO_CAST_STONE;
         } else if same(c.name, "Chat Tabs") {
@@ -584,6 +593,7 @@ pub(super) fn stone_page(name: &str, pc: bool) -> Option<&'static [i32]> {
     Some(match name {
         "Look & Alerts" if !pc => &[],
         "Loot & Inventory" if !pc => LOOT_INVENTORY_PAD,
+        "Size & Sharpness" if !pc => page_of("Size & Sharpness"),
         "Chat Tabs" if !pc => page_of("Chat Tabs"),
         _ if pc && !cfg!(test) => return shown_page(name),
         _ => return None,
@@ -625,6 +635,10 @@ pub(super) fn stone_step(item: i32, d: i32, c: &mut crate::settings::StoneOption
         LOW_HEALTH_SOUND => c.low_health_sound = !c.low_health_sound,
         SPELL_CUES => c.spell_cues = !c.spell_cues,
         SMOOTH_BARS => c.smooth_bars = !c.smooth_bars,
+        HOVER_CARD => {
+            let [least, most] = crate::settings::HOVER_CARD.map(i32::from);
+            c.hover_card = (c.hover_card as i32 + 5 * d.signum()).clamp(least, most) as u8;
+        }
         HUD_HANDLES => c.hud_handles = !c.hud_handles,
         POPUPS => c.popups = !c.popups,
         LOOT_AT_MOUSE => c.loot_at_mouse = !c.loot_at_mouse,
@@ -634,6 +648,13 @@ pub(super) fn stone_step(item: i32, d: i32, c: &mut crate::settings::StoneOption
         _ => return false,
     }
     true
+}
+
+/// Row `item`'s slider, percent of a size, if it is one of its own.
+pub(super) fn stone_slider(item: i32) -> Option<(f32, Option<u16>)> {
+    let [least, most] = crate::settings::HOVER_CARD.map(f32::from);
+    let v = crate::settings::client().hover_card;
+    (item == HOVER_CARD).then(|| ((v as f32 - least) / (most - least), Some(v as u16)))
 }
 
 /// What row `item` says it is at, if it is one of its own.
@@ -659,6 +680,11 @@ pub(super) fn stone_value(vui: &Vui, item: i32) -> Option<Vec<u16>> {
     })
 }
 
+/// What is said of row `item` while it is chosen, if it is one of its own.
+pub(super) fn stone_note(item: i32) -> Option<String> {
+    (item == HOVER_CARD).then(|| "100% fits your screen".to_string())
+}
+
 /// What the Chat Tabs page says under its rows in the PC interface.
 pub(super) fn stone_chat_note(item: i32) -> Option<String> {
     if item == CHANNEL_TABS {
@@ -682,6 +708,30 @@ mod pop_tests {
         assert!(STONE_ITEMS.iter().all(|r| official_row_shown(r.0)), "its own are all there");
         let page = shown_page("Status Windows").expect("a page less a row");
         assert!(page.contains(&STAT_WINDOW) && !page.contains(&STAT_MAXES));
+    }
+
+    /// Hover Card Size slides from 50 to 200 by fives, stops at its ends, and is put back
+    /// with the rest.
+    #[test]
+    fn the_hover_cards_size_slides() {
+        crate::settings::testing::reset(false);
+        crate::settings::set_ui_mode(true).unwrap();
+        let (vui, mut o, mut w) = (vui(), GameOptions::default(), WndOptions::default());
+        w.begin_pop(&o);
+        let now = || crate::settings::client().hover_card;
+        let (mut cues, mut ups) = (Vec::new(), Vec::new());
+        assert!(matches!(w.line_of(&vui, &o, HOVER_CARD).control, Control::Slide(_, s) if s == "100%"));
+        w.step_pop(&mut o, HOVER_CARD, -1, &mut cues, &mut ups);
+        assert_eq!(now(), 95);
+        w.slide_pop(&vui, &mut o, HOVER_CARD, 1.0, &mut cues, &mut ups);
+        assert_eq!(now(), 200);
+        w.step_pop(&mut o, HOVER_CARD, 1, &mut cues, &mut ups);
+        assert_eq!(now(), 200);
+        w.slide_pop(&vui, &mut o, HOVER_CARD, 0.0, &mut cues, &mut ups);
+        assert_eq!((now(), w.note_pop(HOVER_CARD).as_deref()), (50, Some("100% fits your screen")));
+        w.undo_pop(&mut o, &mut ups);
+        assert_eq!(now(), 100);
+        crate::settings::testing::reset(false);
     }
 
     /// Every setting of the full window is in the pop-up once, under a name, and in no

@@ -7,6 +7,9 @@ pub const CHAT_WIDTH_MOST: [u8; 2] = [40, 200];
 
 pub const CHAT_ROWS_MOST: u8 = 30;
 
+/// The least and most Hover Card Size can be, percent.
+pub const HOVER_CARD: [u8; 2] = [50, 200];
+
 /// Ally Target, in the PC interface (`allyplay`).
 pub fn ally_target() -> bool {
     pc_mode() && client().ally_target
@@ -58,6 +61,9 @@ pub struct StoneOptions {
     pub spell_cues: bool,
     /// Smooth Health Bars: what a health bar just lost fades off it.
     pub smooth_bars: bool,
+    /// Hover Card Size: the card at the pointer over a creature (`skin::world`), percent
+    /// of the size fitted to the screen.
+    pub hover_card: u8,
     /// Ally Target (`allyplay`): with an enemy targeted a teammate picked is whom
     /// heals and buffs go to, the enemy still the target.
     pub ally_target: bool,
@@ -81,6 +87,7 @@ impl Default for StoneOptions {
             low_health_sound: false,
             spell_cues: true,
             smooth_bars: true,
+            hover_card: 100,
             ally_target: true,
             self_cast: true,
         }
@@ -139,6 +146,9 @@ impl StoneOptions {
         if self.low_health != d.low_health {
             s.push_str(&format!("low_health={}\n", self.low_health));
         }
+        if self.hover_card != d.hover_card {
+            s.push_str(&format!("hover_card={}\n", self.hover_card));
+        }
     }
 
     /// Takes the line `k=v` if it is one of its own; one that does not read
@@ -166,6 +176,10 @@ impl StoneOptions {
             }
             "low_health" => {
                 self.low_health = v.parse().ok().filter(|n| crate::extras::vitals::STEPS.contains(n)).unwrap_or(self.low_health);
+                return true;
+            }
+            "hover_card" => {
+                self.hover_card = v.parse().ok().filter(|n| (HOVER_CARD[0]..=HOVER_CARD[1]).contains(n)).unwrap_or(self.hover_card);
                 return true;
             }
             _ => return false,
@@ -226,12 +240,12 @@ mod tests {
         let all = StoneOptions {
             chat_channels: false, hud_handles: false, popups: false, loot_at_mouse: false, accent: crate::extras::look::Accent::default().step(1),
             theme: crate::skin::stone::Theme::Slate, notices: false, loot_notices: false, low_health: crate::extras::vitals::step(30, 1), low_health_sound: true, spell_cues: false,
-            smooth_bars: false, ally_target: false, self_cast: false,
+            smooth_bars: false, hover_card: 145, ally_target: false, self_cast: false,
         };
         let c = ClientOptions { stone: all, ..Default::default() };
         assert_eq!(ClientOptions::from_text(&c.to_text()).stone, all);
         let mut d = StoneOptions::default();
-        assert!(!d.read("lod", "off") && d.read("theme", "nothing") && d.read("notices", "maybe"));
+        assert!(!d.read("lod", "off") && d.read("theme", "nothing") && d.read("notices", "maybe") && d.read("hover_card", "9"));
         assert_eq!(d, StoneOptions::default(), "a line that does not read leaves it");
     }
 }
