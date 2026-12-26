@@ -30,7 +30,7 @@ use std::time::Duration;
 /// Where the newest release is. GitHub sends `latest` on to it.
 pub const FEED: &str = match option_env!("STONE_FEED") {
     Some(f) => f,
-    None => "https://github.com/MckaySea/eqoa-stone-ui/releases/latest/download/",
+    None => "https://github.com/MckaySea/eqoa-stone/releases/latest/download/",
 };
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const EXE: &str = "eqoa.exe";

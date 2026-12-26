@@ -12,7 +12,7 @@
 set -euo pipefail
 build=$1
 prev=${2:-}
-notes=UPDATE-NOTES.md
+notes=UPDATE-NOTES.txt
 max=40
 repo="https://github.com/${GITHUB_REPOSITORY:-DabDavis/eqoa-rust-client-vanilla}"
 

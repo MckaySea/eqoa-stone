@@ -23,7 +23,8 @@ import subprocess
 import sys
 import tempfile
 
-# (paths where the Stone UI's file always stays as it is)
+# (paths where the Stone UI's file always stays as it is; so do all .md files: the one
+# README is its own, and theirs are not taken)
 OURS_ALWAYS = (".github/", "stone/", "crates/eqoa/src/stone/")
 NOW = "stone/official.txt"
 HUNK = re.compile(r"^<{7} [^\n]*\n(.*?)^\|{7} [^\n]*\n(.*?)^={7}\n(.*?)^>{7} [^\n]*\n", re.S | re.M)
@@ -102,7 +103,7 @@ def main():
     said, trouble = [], []
     # what is always the Stone UI's own
     for path in sorted(set((git("diff", "--name-only", "HEAD") + git("diff", "--name-only", "--diff-filter=U")).split("\n"))):
-        if path.startswith(OURS_ALWAYS):
+        if path.startswith(OURS_ALWAYS) or path.endswith(".md"):
             if git("ls-tree", "HEAD", "--", path).strip():
                 git("checkout", "HEAD", "--", path)
             else:

@@ -75,7 +75,7 @@ foreach ($f in Get-ChildItem -Recurse -File $box) {
 $z.Dispose()
 Remove-Item -Recurse -Force $box
 # the source this very build is from (the licence asks for it)
-git archive --format=zip --prefix=eqoa-stone-ui/ -o "$out\EQOA-Stone-UI-Source.zip" HEAD
+git archive --format=zip --prefix=eqoa-stone/ -o "$out\EQOA-Stone-UI-Source.zip" HEAD
 if ($LASTEXITCODE -ne 0) { throw 'the source could not be packed' }
 
 $sum = { param($f) (Get-FileHash -Algorithm SHA256 "$out\$f").Hash.ToLower() }

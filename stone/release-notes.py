@@ -16,9 +16,9 @@ def sections(text):
     return re.findall(r"^## .*?(?=^## |\Z)", text, re.S | re.M)
 
 
-with open("stone/NOTES.md", encoding="utf8") as f:
+with open("stone/NOTES.txt", encoding="utf8") as f:
     now = sections(f.read())
-had = set(sections(git("show", f"{before}:stone/NOTES.md"))) if before else set()
+had = set(sections(git("show", f"{before}:stone/NOTES.txt"))) if before else set()
 new = [s.strip() for s in now if s not in had] if before else [now[0].strip()]
 with open("stone/official.txt", encoding="utf8") as f:
     official = f.read().split(maxsplit=2)

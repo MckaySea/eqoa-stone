@@ -241,7 +241,7 @@ pub const NOTES_FILE: &str = "update-notes.md";
 /// This build's own update notes, as they were when it was built: the
 /// sections the release's have and these lack are what is new.
 #[cfg(not(target_arch = "wasm32"))]
-const OWN_NOTES: &str = include_str!("../../../UPDATE-NOTES.md");
+const OWN_NOTES: &str = include_str!("../../../UPDATE-NOTES.txt");
 
 /// A section of the update notes: `## <date> · <title>` and its bullets (a
 /// bullet's wrapped lines joined), as plain text (`plain`).

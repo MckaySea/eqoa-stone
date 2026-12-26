@@ -19,5 +19,5 @@ The PC interface is the Stone UI's. Please do not report its problems to them.
 
 It is free software under the GNU Affero General Public License, version 3 or later
 (LICENSE.txt). Its complete source is EQOA-Stone-UI-Source.zip on the same release page:
-  https://github.com/MckaySea/eqoa-stone-ui/releases
+  https://github.com/MckaySea/eqoa-stone/releases
 This build is commit {commit}.

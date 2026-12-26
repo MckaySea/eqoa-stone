@@ -45,7 +45,7 @@ cargo run --release -q -p webicons -- "$STAGE"
 cp web/fxview.html "$STAGE/fxview.html"
 # the update notes: an open page of an older build shows the sections this
 # build's have and its own lack, with its Reload notice (main.js)
-cp UPDATE-NOTES.md "$STAGE/update-notes.md"
+cp UPDATE-NOTES.txt "$STAGE/update-notes.md"
 # the commit, with a + when tracked files differ from it
 COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo none)"
 git diff --quiet HEAD 2>/dev/null || COMMIT="$COMMIT+"
