@@ -9,6 +9,7 @@ use crate::extras::field::{Did, Field, Typed};
 use crate::extras::marks::Mark;
 use crate::extras::palette::{Entry, To};
 use crate::extras::shelf::{Shelf, keys};
+use crate::extras::temper::Temper;
 use crate::extras::toast::Kind;
 use crate::extras::{canvas::Canvas, finder, vitals};
 use crate::mouse::Click;
@@ -769,9 +770,39 @@ impl Play {
         e.creature.as_ref().is_some_and(|c| (c.p256 == 0 && c.npc_flags & 0b1011 == 0) || self.is_dueling(e.id))
     }
 
+    /// What the target's face says of its kind, kept (`temper`): while it stands
+    /// unhurt, as one that is fighting the player shows the red face whatever it is.
+    fn step_temper(&mut self) {
+        self.extras.tempers.at_level(self.dump.player.level as i64);
+        let Some(face) = self.target_info else { return };
+        let Some(e) = self.entities.slots.iter().flatten().find(|e| e.id == self.target) else { return };
+        let Some(c) = e.creature.as_ref().filter(|c| c.p256 < 2 && c.p263 == 0 && e.p19 == 255) else { return };
+        self.extras.tempers.saw(&c.name, c.level, e.world as i64, Temper::of(face, self.rings.con));
+    }
+
+    /// Whether a creature attacks on sight, where that is known: the target's by its
+    /// face, another's by its kind. None of a player, a pet or a corpse.
+    pub fn temper(&self, e: &net::entity::Entity) -> Option<Temper> {
+        let c = e.creature.as_ref().filter(|c| c.p256 < 2 && e.p19 != 0 && e.p18 & 2 == 0)?;
+        match self.target_info.filter(|_| e.id == self.target) {
+            Some(face) => Some(Temper::of(face, self.rings.con)),
+            None => self.extras.tempers.get(&c.name, c.level, e.world as i64),
+        }
+    }
+
+    /// A name plate's colour, by its creature's temper: the PC interface's, and never
+    /// over the colours chosen in Accessibility.
+    pub(super) fn temper_plate(&self, e: &net::entity::Entity, color: [f32; 4]) -> [f32; 4] {
+        if !crate::settings::pc_mode() || crate::accessibility::current().color(crate::accessibility::Ink::Npc).is_some() {
+            return color;
+        }
+        self.temper(e).map_or(color, Temper::plate)
+    }
+
     /// The low health glow's own step: the health now, and the sound of its
     /// coming under the limit.
     pub(super) fn step_low_health(&mut self) {
+        self.step_temper();
         let now = self.session.now() as i64;
         let (hp, max) = (self.stats.stat[7], self.stats.stat[8]);
         let just = self.extras.vitals.low(if self.is_dead() { 0 } else { hp }, max, now);
@@ -794,7 +825,7 @@ impl Play {
         let Some(mut c) = Canvas::new(r) else { return };
         if !page && !crate::hideui::hidden() {
             // clear of the target's frame
-            self.extras.toasts.draw(&mut c, 66.0);
+            self.extras.toasts.draw(&mut c, 70.0);
         }
         if let Some(m) = self.extras.menu.as_mut() {
             m.draw(&mut c);

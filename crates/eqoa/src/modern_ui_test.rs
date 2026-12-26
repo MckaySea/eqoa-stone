@@ -3,7 +3,7 @@
 //! as `offline_hud_test`'s fixtures; `EQOA_ONLY=<name>` takes one.
 
 use super::*;
-use crate::extras::{marks, toast::Kind};
+use crate::extras::{marks, temper::Temper, toast::Kind};
 
 const SIZE: (u32, u32) = (2560, 1369);
 
@@ -1279,6 +1279,90 @@ fn the_combat_mods_by_hand() {
 /// What the player has on the target is under its frame as long as it lasts, the
 /// ally's card under that; with the frame at the screen's foot it is over it, and the
 /// frame stays where it was put.
+/// What attacks on sight, in the world: a red name, a white one, a friend's green and one
+/// not looked at yet, with the target's frame, and the mouse on another.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_what_attacks_png() {
+    const WOLF: u32 = 0x30F8_E15A;
+    const BEAR: u32 = 0x1517_DBC3;
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    for f in ["CHAR.ESF"] {
+        if lib.file_named(f).is_none() {
+            lib.add(f, esf::Container::open(crate::disc(None).unwrap().read(f).unwrap()).unwrap());
+        }
+    }
+    let scene = src.scene(&lib);
+    let (w, _, _) = src.walker(&mut lib, &scene).expect("offline world walker");
+    let (at, eye) = (glam::Vec3::from(w.cam.walk.phys.position.to_array()), glam::Vec3::from(w.eye_position()));
+    let fwd = glam::Vec3::new(at.x - eye.x, 0.0, at.z - eye.z).normalize();
+    let side = fwd.cross(glam::Vec3::Y);
+    for (name, face, con, target, hover) in [("attacks", 0, 1, 0x200, None), ("low", 0, 5, 0x200, None), ("neutral", 2, 3, 0x202, None), ("friend", 4, 2, 0x203, None), ("hover", 0, 1, 0x203, Some((1200.0, 570.0))), ("hover-unknown", 0, 1, 0x203, Some((1880.0, 540.0)))] {
+        let mut p = build();
+        p.group = Default::default();
+        p.pet_id = u32::MAX;
+        p.session.quest_progress.clear();
+        let mob = |id: u32, name: &str, model: u32, x: f32, z: f32| {
+            let pos = (at + side * x + fwd * z).to_array();
+            net::entity::Entity { id, kind: net::entity::TYPE_CREATURE, p18: 1, p19: 255, model, drawn_model: model, scale: 1.0, pos, actor_pos: pos, creature: Some(net::entity::Creature { name: name.into(), level: 34, ..Default::default() }), ..Default::default() }
+        };
+        for (slot, e) in [mob(0x200, "Dread Wolf", WOLF, -3.4, 5.0), mob(0x201, "Dread Wolf", WOLF, -0.9, 9.0), mob(0x202, "Forest Bear", BEAR, 1.6, 6.5), mob(0x203, "Old Bear", BEAR, 4.0, 7.5), mob(0x204, "Strange Wolf", WOLF, 6.0, 9.0)].into_iter().enumerate() {
+            p.entities.slots[slot + 1] = Some(e);
+        }
+        p.target = target;
+        p.target_info = Some(if hover.is_some() { 4 } else { face });
+        p.rings.con = Some(con);
+        let world = p.player.world;
+        p.extras.tempers.at_level(p.dump.player.level as i64);
+        for (n, t) in [("Dread Wolf", 0), ("Forest Bear", 2), ("Old Bear", 4)] {
+            p.extras.tempers.saw(n, 34, world, Temper::of(t, Some(1)));
+        }
+        p.pointer = hover;
+        take(&mut lib, &src, &out, &format!("temper-{name}"), 1500, p);
+    }
+}
+
+/// What the target's face says is its kind's: the others of its name and level have it,
+/// a creature in a fight says nothing of its kind, a player and a corpse have none, and
+/// the player's next level forgets it.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn what_attacks_by_hand() {
+    let mut d = Desk::new();
+    let one = |d: &Desk, id: u32| d.p.entities.slots.iter().flatten().find(|e| e.id == id).cloned().unwrap();
+    let foe = d.p.target;
+    let slot = d.p.entities.slots.iter().position(|e| e.as_ref().is_some_and(|e| e.id == foe)).unwrap();
+    let mut other = one(&d, foe);
+    (other.id, other.p19) = (0x700, 255);
+    d.p.entities.slots[10] = Some(other);
+    d.frames(2);
+    assert_eq!((d.p.temper(&one(&d, foe)), d.p.temper(&one(&d, 0x700))), (None, None), "not told yet");
+    // hurt: its own face, and nothing of the others
+    (d.p.target_info, d.p.rings.con) = (Some(0), Some(2));
+    d.frames(1);
+    assert_eq!((d.p.temper(&one(&d, foe)), d.p.temper(&one(&d, 0x700))), (Some(Temper::Aggressive), None));
+    d.p.entities.slots[slot].as_mut().unwrap().p19 = 255;
+    d.frames(1);
+    assert_eq!(d.p.temper(&one(&d, 0x700)), Some(Temper::Aggressive), "one of its kind");
+    let plate = [0.2, 0.3, 0.4, 1.0];
+    assert_eq!(d.p.temper_plate(&one(&d, 0x700), plate), Temper::Aggressive.plate());
+    assert_eq!(d.p.temper_plate(&one(&d, 0x300), plate), plate, "a player's name as it was");
+    let mut dead = one(&d, 0x700);
+    dead.p19 = 0;
+    assert_eq!(d.p.temper(&dead), None);
+    crate::settings::set_ui_mode(false).unwrap();
+    assert_eq!(d.p.temper_plate(&one(&d, 0x700), plate), plate, "the Controller interface's as it was");
+    crate::settings::set_ui_mode(true).unwrap();
+    d.p.target_info = None;
+    d.p.dump.player.level += 1;
+    d.frames(1);
+    assert_eq!(d.p.temper(&one(&d, 0x700)), None, "another level");
+    crate::settings::testing::reset(false);
+    crate::hudlayout::testing_reset();
+}
+
 #[test]
 #[ignore = "manual offline GPU interaction test: requires local disc"]
 fn the_targets_harms_by_hand() {

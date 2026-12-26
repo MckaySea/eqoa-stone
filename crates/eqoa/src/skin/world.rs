@@ -4,6 +4,7 @@
 //! what floats over it is.
 
 use super::paint::{self, raw};
+use crate::extras::temper::Temper;
 use crate::play::Play;
 use crate::walker::Walker;
 use glam::Mat4;
@@ -33,7 +34,7 @@ pub fn bracket_rect(view_proj: Mat4, size: (u32, u32), pos: [f32; 3]) -> Option<
 /// the mouse buttons do. `x`/`y` are the pointer's frame point; the card
 /// flips to the pointer's left or above near the frame's edges.
 #[allow(clippy::too_many_arguments)]
-fn hover_card(out: &mut Vec<render::ui::Quad>, ui: &Ui, font: usize, white: usize, e: &net::entity::Entity, pointer: [f32; 2], self_pos: [f32; 3], target: bool) {
+fn hover_card(out: &mut Vec<render::ui::Quad>, ui: &Ui, font: usize, white: usize, e: &net::entity::Entity, pointer: [f32; 2], self_pos: [f32; 3], target: bool, temper: Option<Temper>) {
     let Some(c) = e.creature.as_ref() else { return };
     let kind = if e.p18 & 2 != 0 || e.p19 == 0 {
         3
@@ -81,12 +82,18 @@ fn hover_card(out: &mut Vec<render::ui::Quad>, ui: &Ui, font: usize, white: usiz
         Some(t) => format!("{t}  {kind_name}"),
         None => kind_name.to_string(),
     };
+    // whether it attacks who comes near; one it can be asked of, how to know
+    let (left, ink) = match temper {
+        Some(t) => (t.word().to_string(), t.color()),
+        None if kind == 2 && !target && c.npc_flags & 0x80 == 0 => ("Click to see if it attacks".to_string(), paint::DIM),
+        None => (left, paint::WHITE),
+    };
     let hint = match kind {
         3 => "Right-click: loot",
         2 => "Right-click: talk",
         _ => "Right-click: inspect",
     };
-    raw::text(out, ui, font, x + 9.0, y + 39.0, 0.64, paint::WHITE, &left);
+    raw::text(out, ui, font, x + 9.0, y + 39.0, 0.64, ink, &left);
     let hw = paint::width(ui, font, 0.58, hint);
     if paint::width(ui, font, 0.64, &left) + hw + 12.0 < w - 12.0 {
         raw::text_right(out, ui, font, x + w - 7.0, y + 39.8, 0.58, paint::DIM, hint);
@@ -138,7 +145,7 @@ pub fn world(play: &mut Play, walker: &Walker, ui: &mut Ui, view_proj: Mat4, siz
                 raw::brackets(&mut out, white, r, 5.0, 1.4, paint::HOVER);
             }
         }
-        hover_card(&mut out, ui, font, white, e, p, self_pos, Some(e.id) == target_id);
+        hover_card(&mut out, ui, font, white, e, p, self_pos, Some(e.id) == target_id, play.temper(e));
     }
     ui.quads.extend(out);
 }

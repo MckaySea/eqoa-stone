@@ -103,13 +103,20 @@ mod tests {
     use super::world::bracket_rect;
     use glam::Mat4;
 
-    /// `con_color` separates the server's cons: red for the high ones, gold
-    /// for even and for no word yet, green for the low ones.
+    /// The target's face as the game's box has it (`Hud::draw_target`'s icons): 0 and 1
+    /// attack, 2 and 3 do not, 4 to 6 are friends. (The frame had them the wrong way
+    /// round: what attacks in a friend's green.)
     #[test]
-    fn con_colors_follow_the_disposition() {
-        assert_eq!(con_color(Some(5)), paint::FOE);
-        assert_eq!(con_color(Some(3)), [1.0, 0.72, 0.30, 1.0]);
-        assert_eq!(con_color(Some(0)), paint::FRIEND);
+    fn the_targets_colour_is_its_faces() {
+        for f in [0, 1] {
+            assert_eq!(con_color(Some(f)), paint::FOE);
+        }
+        for f in [2, 3] {
+            assert_eq!(con_color(Some(f)), paint::WHITE);
+        }
+        for f in 4..=6 {
+            assert_eq!(con_color(Some(f)), paint::FRIEND);
+        }
         assert_eq!(con_color(None), paint::GOLD);
     }
 
@@ -117,7 +124,7 @@ mod tests {
     /// it, none over another, and each is timed to the second while it matters.
     #[test]
     fn the_targets_effects_stand_in_rows_under_its_frame() {
-        let frame = [20.0, 348.0, 194.0, 40.0];
+        let frame = [20.0, 348.0, 194.0, super::unit::TARGET_H];
         assert!(target_fx_cells(frame, 0, false).is_empty());
         for n in 1..=13 {
             let c = target_fx_cells(frame, n, false);

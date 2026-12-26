@@ -5,22 +5,18 @@
 //! drawn without the disc's font/white texture stay stock.
 
 use super::paint::*;
+use crate::extras::temper::Temper;
 use crate::extras::vitals::{Whose, trail};
 use crate::hud::{Hud, HudState, Pick, TARGET_AT};
 use crate::ui::{icon_id, UiRaster};
 use render::ui::Quad;
 use std::sync::Mutex;
 
-/// The target's disposition colour (`target_info`, the con the server sent):
-/// red for the hard cons, gold for the even ones, green for the easy ones,
-/// gold while the server has not said.
+/// The colour of the target's face (`target_info`: 0 the angriest, 6 an ally), as the
+/// game's own box draws it: red for one that attacks, white, and green for a friend; gold
+/// while the server has not said.
 pub fn con_color(info: Option<u8>) -> [f32; 4] {
-    match info {
-        Some(4..=6) => FOE,
-        Some(2 | 3) => [1.0, 0.72, 0.30, 1.0],
-        Some(_) => FRIEND,
-        None => GOLD,
-    }
+    info.map_or(GOLD, |f| Temper::of(f, None).color())
 }
 
 /// A bar's reading: the actual numbers and the whole percent, the values
@@ -289,16 +285,53 @@ fn target_fx(hud: &mut Hud, r: &mut UiRaster, s: &HudState, frame: [f32; 4], fon
     }
 }
 
-/// The target frame: name, level, a con-coloured stripe and a large health bar
-/// with its percentage centred in it, and what the player has on it under that.
+/// The target's frame's height: its name, its health and its temper.
+pub(super) const TARGET_H: f32 = 53.0;
+
+/// A face as the game's target box has one, round `at`, `d` across: scowling, plain or
+/// smiling.
+fn face(r: &mut UiRaster, white: usize, [x, y]: [f32; 2], d: f32, t: Temper) {
+    use super::shape::Shape;
+    let color = t.color();
+    shape(r, white, Shape::Round, [x - 0.7, y - 0.7, d + 1.4, d + 1.4], d / 2.0 + 0.7, [0.0, 0.0, 0.0, 0.75]);
+    shape(r, white, Shape::Round, [x, y, d, d], d / 2.0, color);
+    let ink = [0.07, 0.05, 0.04, 1.0];
+    let mut line = |a: [f32; 2], b: [f32; 2]| {
+        let (a, b) = ([x + a[0] * d, y + a[1] * d], [x + b[0] * d, y + b[1] * d]);
+        let half = 0.055 * d;
+        r.ui.push(Quad { tex: white, blend: 3, pos: [[a[0], a[1] - half], [b[0], b[1] - half], [b[0], b[1] + half], [a[0], a[1] + half]], uv: [[0.5, 0.5]; 4], color: ink, clip: None });
+    };
+    // the mouth's middle against its ends, and the brows' slant
+    let (mouth, brow) = match t {
+        Temper::Aggressive | Temper::Low => (-0.10, 0.10),
+        Temper::Neutral => (0.0, 0.0),
+        Temper::Friendly => (0.12, 0.0),
+    };
+    let base = 0.71 - mouth / 2.0;
+    line([0.27, base], [0.42, base + mouth]);
+    line([0.42, base + mouth], [0.58, base + mouth]);
+    line([0.58, base + mouth], [0.73, base]);
+    if brow != 0.0 {
+        line([0.20, 0.26], [0.42, 0.26 + brow]);
+        line([0.80, 0.26], [0.58, 0.26 + brow]);
+    }
+    for ex in [0.33, 0.67] {
+        let w = 0.15 * d;
+        shape(r, white, Shape::Round, [x + ex * d - w / 2.0, y + 0.43 * d - w / 2.0, w, w], w / 2.0, ink);
+    }
+}
+
+/// The target frame: name, level, a stripe in its temper's colour and a large health
+/// bar with its percentage centred in it, whether it attacks on sight, and what the
+/// player has on it under that.
 pub fn target(hud: &mut Hud, r: &mut UiRaster, s: &HudState) -> bool {
     if !crate::settings::pc_mode() {
         return false;
     }
     let Some((font, white, _)) = fonts(r) else { return false };
     let Some(name) = s.target_name.as_deref() else { return true };
-    let (x, y, w, h) = (TARGET_AT[0] as f32, TARGET_AT[1] as f32, 194.0, 40.0);
-    let con = con_color(s.target_info);
+    let (x, y, w, h) = (TARGET_AT[0] as f32, TARGET_AT[1] as f32, 194.0, TARGET_H);
+    let con = s.target_info.map_or_else(|| con_color(None), |f| Temper::of(f, s.target_con).color());
     panel(r, white, x, y, w, h);
     stripe(r, white, x, y, h, con);
     let lvl = s.target_level.map(|l| format!("Lv {l}"));
@@ -319,6 +352,11 @@ pub fn target(hud: &mut Hud, r: &mut UiRaster, s: &HudState) -> bool {
     bar_trail(r, white, x + 9.0, y + 21.0, w - 18.0, 14.0, frac, trail(Whose::Target(s.target), frac, s.time_ms), if hp == 0 { DIM } else { FOE });
     let pct = format!("{}%", crate::hud::health_percent(hp));
     bar_text(r, font, x + 9.0, y + 21.0, w - 18.0, 14.0, 0.62, WHITE, &pct);
+    if let Some(t) = s.target_info.filter(|_| hp > 0).map(|f| Temper::of(f, s.target_con)) {
+        face(r, white, [x + 9.5, y + 37.4], 9.6, t);
+        text(r, font, x + 22.5, y + 35.6, 0.66, t.color(), t.word());
+        text_right(r, font, x + w - 9.0, y + 36.3, 0.58, DIM, t.note());
+    }
     target_fx(hud, r, s, [x, y, w, h], font, white);
     true
 }

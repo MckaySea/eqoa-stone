@@ -20,6 +20,7 @@ pub mod mods;
 pub mod palette;
 pub mod places;
 pub mod shelf;
+pub mod temper;
 pub mod toast;
 pub mod vitals;
 
@@ -28,6 +29,8 @@ pub mod vitals;
 pub struct Extras {
     pub toasts: toast::Toasts,
     pub vitals: vitals::Vitals,
+    /// Which creatures attack on sight.
+    pub tempers: temper::Known,
     pub palette: palette::Palette,
     pub menu: Option<actions::Menu>,
     /// The pointer (frame points), for what floats.

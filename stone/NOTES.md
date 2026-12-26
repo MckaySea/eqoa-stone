@@ -2,6 +2,20 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-25 · See which monsters attack on sight
+
+PC interface only.
+
+- The target's frame now shows whether it attacks: a red scowling face and "Aggressive", a white
+  one and "Neutral", or a green one and "Friendly", as the server says of it.
+- An aggressive monster far below your level says that it leaves you alone.
+- Names over heads show it too: red attacks on sight, white does not, green is a friend. The server
+  only tells of a monster you target, so click one and the others with its name and level are
+  marked as well. A name still in gold is one you have not checked yet.
+- Point at a monster and its card says the same.
+- Fixed: the target's name had these colours the wrong way round, green for what attacks and red
+  for a friend.
+
 ## 2026-12-25 · A login screen for mouse and keyboard
 
 PC interface only.

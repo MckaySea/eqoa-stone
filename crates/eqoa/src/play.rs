@@ -6872,6 +6872,7 @@ impl Play {
             // an icon over its head, from a server that sends them (a boss's rat)
             let over = self.session.npc_overhead_of(e.id);
             let (color, name) = self.displayed_plate(c, &vision);
+            let color = self.temper_plate(e, color);
             out.push(Plate { at, color, name, tag: self.merc_tag(c), mark, debuffs, over });
         }
         // Own Name Plate (Heirloom petition 3081): the player's own, drawn as
