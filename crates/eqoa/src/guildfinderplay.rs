@@ -67,6 +67,7 @@ impl Play {
     /// 0x7E7D: a part of the list, kept; one to show opens the window over play
     /// (the answer to /guilds typed).
     pub(super) fn guild_list_data(&mut self, data: &[u8]) {
+        self.guilds_heard(); // Stone UI (hook)
         match self.guild_list.data.recv(data) {
             Some(true) if matches!(self.mode, 0 | MODE) => self.guild_list_window(),
             Some(_) => {}

@@ -33,6 +33,11 @@ pub const FACTIONS: char = '\u{2}';
 
 pub const EXPERIENCE: char = '\u{3}';
 
+pub use bartip::Rest;
+
+/// The guild list's mode (`guildfinderplay`), for its pop-up.
+pub const GUILD_LIST: i32 = guildfinderplay::MODE;
+
 /// Not a start menu's: the character's own window (`floats`), or the inventory
 /// where the windows are full pages.
 pub const CHARACTER: u32 = 0x020F_00C0;

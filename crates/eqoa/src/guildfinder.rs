@@ -21,7 +21,7 @@ use net::stream::{Reader, Writer};
 use vi::ui::{Raster, UI_COLORS, Vui, Window, wide};
 
 /// The window's title and the start menu's entry.
-pub const TITLE: &str = "Guild List";
+pub const TITLE: &str = "Find a Guild"; // Stone UI (hook): the roster is the "Guild List"
 
 /// The start menu's message for the entry (`startmenu::StartData::set_guild_list`):
 /// the client's own.

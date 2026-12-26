@@ -381,6 +381,7 @@ impl Play {
     /// to open ability tab"): none while one is pressed or held, nor after a
     /// finger.
     pub(super) fn draw_gem_tooltip(&self, vui: &Vui, r: &mut crate::ui::UiRaster<'_>, size: (u32, u32)) {
+        if crate::settings::pc_mode() { return; } // Stone UI (hook): its own card (`floats/bartip.rs`)
         let Some((gem, at)) = self.described_gem(size) else { return };
         let (anchor, vertical) = (r.ui.anchor, r.ui.vertical);
         (r.ui.anchor, r.ui.vertical) = (Anchor::Middle, Vertical::Middle);

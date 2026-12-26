@@ -516,6 +516,7 @@ impl Play {
                     Some(Win::Auction) => self.floats.house.go(t),
                     Some(Win::Find) => self.floats.find.go(t),
                     Some(Win::Xp) => self.floats.xp.go(t),
+                    Some(Win::Guilds) => self.floats.guilds.go(t),
                     _ => (self.floats.book.tab, self.floats.book.top) = (t, 0),
                 }
                 tick(self);
@@ -614,6 +615,7 @@ impl Play {
             Act::Drops(d) => self.drops_act(d),
             Act::Chart(d) => self.chart_act(d),
             Act::Xp(d) => self.xp_act(d),
+            Act::Guild(d) => self.guilds_act(d),
             Act::Shop(d) => self.shop_act(d),
             Act::Swap(d) => self.swap_act(d),
             Act::Escape(d) => self.escape_act(d),
@@ -622,6 +624,13 @@ impl Play {
             Act::Head(n) if hit.win == Some(Win::Factions) => {
                 self.floats.standings.sort_by(n);
                 tick(self);
+            }
+            Act::Head(n) if hit.win == Some(Win::Guilds) => {
+                // (who applied stand in the server's order)
+                if self.floats.guilds.tab == 0 {
+                    self.floats.guilds.sort_by(n);
+                    tick(self);
+                }
             }
             Act::Head(n) if hit.win == Some(Win::Auction) => {
                 self.floats.house.sort_by(n);
@@ -713,6 +722,7 @@ impl Play {
             Win::Drops => self.floats.drops.top = top,
             Win::Map => self.floats.chart.top = top,
             Win::Xp => self.floats.xp.top = top,
+            Win::Guilds => self.floats.guilds.top = top,
             // its list's, or that of what is said beside it
             Win::Find if shown.is_some_and(|s| Self::beside_list(&s, from)) => self.floats.find.read_top = top,
             Win::Find => self.floats.find.top = top,
@@ -812,6 +822,13 @@ impl Play {
                     self.floats.clicked = Some((now, h.act));
                 }
             }
+            Act::Guild(crate::floats::guilds::Do::One(_)) => {
+                if twice {
+                    self.guilds_act(crate::floats::guilds::Do::Message);
+                } else {
+                    self.floats.clicked = Some((now, h.act));
+                }
+            }
             Act::Person(_) => {
                 if let (true, Some(w)) = (twice, h.win) {
                     self.do_deed(w, Deed::Message);
@@ -853,6 +870,11 @@ impl Play {
                 self.floats.house.choose(id);
                 if let Some(who) = self.floats.house.lot_by(id).map(|l| l.it.seller.clone()) {
                     self.open_player_menu(&who, None, f);
+                }
+            }
+            Act::Guild(crate::floats::guilds::Do::One(n)) => {
+                if let Some(name) = self.guilds_one(n) {
+                    self.open_player_menu(&name, None, f);
                 }
             }
             Act::Person(n) => {
@@ -922,6 +944,7 @@ impl Play {
             }
             Win::Menu => self.floats.escape.scroll(-by),
             Win::Xp => self.floats.xp.scroll(-by),
+            Win::Guilds => self.floats.guilds.scroll(-by),
             // over a level or the share it turns that
             Win::Group if matches!(self.floats.hit(f).map(|h| h.act), Some(Act::Level(_) | Act::Step(..))) => {
                 if let Some(Act::Level(n) | Act::Step(n, _)) = self.floats.hit(f).map(|h| h.act) {
@@ -1060,6 +1083,7 @@ impl Play {
                 self.find_act(crate::floats::find::Do::Waypoint);
                 return true;
             }
+            Win::Guilds => return self.guilds_key(down, along),
             Win::Factions if along != 0 => {
                 let to = 1 - self.floats.standings.sort.min(1);
                 self.floats.standings.sort_by(to);
@@ -1273,6 +1297,7 @@ impl Play {
                 }
             }
             Answer::Deed(w, d, id) => self.deed_done(w, d, id),
+            Answer::TurnDown(id) => self.guilds_turned_down(id),
             Answer::Bid(..) | Answer::PutUp(..) => self.house_yes(a),
             Answer::Buy(id, all) => {
                 let now = self.session.now() as i64;
@@ -1438,6 +1463,8 @@ impl Play {
             (Win::Friends, Deed::Add) => self.open_edit(0x0B04_0000, 24, 86, true),
             (Win::Ignore, Deed::Add) => self.open_edit(0x0B05_3001, 24, 67, true),
             (Win::Guild, Deed::Recruit) => self.guild_action(0x0B05_1000, 0),
+            (Win::Guild, Deed::Find) => self.open_guilds(false),
+            (Win::Guild, Deed::Applicants) => self.open_guilds(true),
             (Win::Who, Deed::Refresh) => {
                 let req = if self.search_mode {
                     self.who.pending = true;
@@ -1786,7 +1813,7 @@ impl Play {
             }
             Act::Ability(id) => {
                 let a = self.abilities.get(&id)?;
-                let mut lines: Vec<_> = crate::spellbook::stats_text(vui, a).split('\n').skip(1).map(|l| (l.trim().to_string(), DIM)).collect();
+                let mut lines = crate::floats::book::facts(vui, a, None);
                 if let Some(w) = crate::floats::book::place(a) {
                     lines.push((w, GOLD));
                 }
@@ -1891,6 +1918,7 @@ impl Play {
                 Win::Group if lists[&w].is_empty() => String::new(),
                 Win::Group => format!("{} found", lists[&w].len()),
                 Win::Bank => fl.vault.name.clone(),
+                Win::Guilds if fl.guilds.tab == 0 && !self.guild_list.data.guilds.is_empty() => format!("{} looking", self.guild_list.data.guilds.len()),
                 w if w.people() => {
                     let v = &lists[&w];
                     match w {
@@ -1900,6 +1928,20 @@ impl Play {
                 }
                 _ => String::new(),
             };
+            if w == Win::Guild {
+                // someone in no guild has only a guild to find; an officer, who has applied
+                let (offered, member) = (self.session.guild_list, self.guild.in_guild);
+                let mut without = Vec::new();
+                if !offered || member {
+                    without.push(Deed::Find);
+                }
+                if offered && !member {
+                    without.extend([Deed::Message, Deed::Invite, Deed::Promote, Deed::Demote, Deed::Remove, Deed::Recruit]);
+                }
+                let r = fl.people.entry(w).or_default();
+                r.without = without;
+                r.applied = (offered && self.guild_officer()).then(|| self.guild_list.data.applicants.len());
+            }
             let mut hits = std::mem::take(&mut fl.hits);
             {
                 let title = match w {
@@ -2043,6 +2085,7 @@ impl Play {
                         let word = |id: i32| vui.words.get(id, vui.language).trim_end_matches('\0').to_string();
                         fl.training.draw(&mut pane, &self.trainer_data(), &word);
                     }
+                    Win::Guilds => fl.guilds.draw(&mut pane, &crate::floats::guilds::Said { list: &self.guild_list.data, offered: self.session.guild_list, now: clock }),
                     Win::Xp => fl.xp.draw(&mut pane, &self.extras.xp, clock, crate::settings::client().xp_tracker),
                     Win::Factions => fl.standings.draw(&mut pane, self.faction_follow.name(), now),
                     Win::Mastery => fl.mastery.draw(&mut pane, &self.cm, &crate::floats::mastery::Said { tabs: &tabs, level: pl.level as i32, running: self.cm_wnd.running() }),
@@ -2239,6 +2282,17 @@ fn draw_tip(c: &mut Canvas, t: &Tip, p: [f32; 2], of: [f32; 4], [x0, y0, x1, y1]
     };
     let y = (p[1] - 20.0).min(y1 - 6.0 - laid.h).max(y0 + 4.0);
     paint_tip(c, t, &laid, x, y);
+}
+
+/// `t` with its foot at `foot`, its middle over `x`; under `under` where the screen has no
+/// room for it over that.
+pub(super) fn tip_over(r: &mut UiRaster, t: &Tip, x: f32, foot: f32, under: f32, [x0, y0, x1, y1]: [f32; 4]) {
+    let Some(mut c) = Canvas::new(r) else { return };
+    let (over, below) = (foot - y0 - 4.0, y1 - 4.0 - under);
+    let laid = lay_tip(&c, t, over.max(below), 0, false);
+    let y = if laid.h <= over || over >= below { (foot - laid.h).max(y0 + 4.0) } else { under };
+    let x = (x - TIP_W / 2.0).clamp(x0 + 4.0, (x1 - 4.0 - TIP_W).max(x0 + 4.0));
+    paint_tip(&mut c, t, &laid, x, y);
 }
 
 /// `t` as it was laid out, its corner at `x`, `y`.

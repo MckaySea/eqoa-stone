@@ -379,8 +379,7 @@ impl SpellBook {
         self.desc.clear();
         self.whole.clear();
         let Some(a) = self.rows.get(self.sel.max(0) as usize).filter(|_| self.sel >= 0).and_then(|r| abilities.get(&r.id)) else { return };
-        let s = stats_text(vui, a);
-        self.text = wide(&s);
+        self.text = wide(&ability_header(vui, a));
         self.desc = wide(&a.desc);
         self.whole = format!("{}\n \n{}", a.name, a.desc);
     }

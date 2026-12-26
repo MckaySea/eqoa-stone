@@ -172,6 +172,9 @@ impl Play {
             self.cues.push(Cue::Ui(11));
             return true;
         }
+        if self.mode == 0 && self.guilds_typed(k) {
+            return true;
+        }
         if self.mode == 0 && self.floats.typing_in() == Some(crate::floats::Win::Find) {
             let name = match k {
                 Typed::Up => "up",

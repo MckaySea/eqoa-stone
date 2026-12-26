@@ -31,12 +31,15 @@ pub enum Typed {
     Other,
 }
 
+/// The letters it takes, where it does not say otherwise.
 const MOST: usize = 24;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Field {
     pub text: String,
     pub active: bool,
+    /// how many letters it takes; 0: `MOST`
+    pub most: usize,
     /// Where it was drawn (x0 y0 x1 y1), for a click.
     pub at: [f32; 4],
 }
@@ -48,9 +51,10 @@ impl Field {
         }
         match k {
             Typed::Text(t) => {
+                let most = if self.most == 0 { MOST } else { self.most };
                 let before = self.text.len();
                 for c in t.chars().filter(|c| !c.is_control()) {
-                    if self.text.chars().count() < MOST && !(self.text.is_empty() && c == ' ') {
+                    if self.text.chars().count() < most && !(self.text.is_empty() && c == ' ') {
                         self.text.push(c);
                     }
                 }
@@ -73,7 +77,7 @@ impl Field {
 
     /// The words let go, as the window opens.
     pub fn clear(&mut self) {
-        *self = Field { at: self.at, ..Default::default() };
+        *self = Field { at: self.at, most: self.most, ..Default::default() };
     }
 
     /// Whether `name` holds the words typed (any case, each word anywhere).

@@ -2,44 +2,38 @@
 
 use super::*;
 
-/// An ability's name and its figures, a line each (`AddScope`, `AddEquipReq`,
-/// `AddRecords`).
-pub(crate) fn stats_text(vui: &Vui, a: &Ability) -> String {
-    let word = |id: i32| vui.words.get(id, vui.language).to_string();
-    let mut s = format!("{}\n", a.name);
-    // AddScope
-    let scope = TARGET_WORDS.iter().rev().find(|t| t.1 == a.scope).map_or_else(|| a.scope.to_string(), |t| word(t.0));
-    s += &format!("{}: {scope} ", word(465));
-    s += &format!("{}: {} ", word(463), a.cast_time);
-    s += "\n";
-    s += &format!("{}: {} ", word(464), a.cooldown);
-    s += &format!("{}: {} ", word(466), a.power_cost);
-    s += "\n";
-    // AddEquipReq
-    s += &format!("{}: ", word(467));
-    if a.equip_req == 0 {
-        s += &format!("{} ", word(302));
-    } else if a.equip_req & 0xFF == 255 {
-        s += &format!("{} ", word(471));
-    } else {
-        for i in 0..8 {
-            if (a.equip_req >> i) & 1 != 0
-                && let Some(w) = WEAPON_WORDS.iter().rev().find(|w| w.1 == i)
-            {
-                s += &format!("{} ", word(w.0));
+/// A word of the game's written in capitals, as a word in a line is; a short name with a
+/// number in it (1HS) as it stands.
+fn eased(s: &str) -> String {
+    let s = s.trim_end_matches('\0').trim();
+    s.split(' ')
+        .map(|w| {
+            if w.contains(|c: char| c.is_ascii_digit()) {
+                return w.to_string();
             }
-        }
+            let mut c = w.chars();
+            c.next().map_or(String::new(), |f| f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase())
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Whom an ability is used on (`AddScope`).
+pub(crate) fn target_word(vui: &Vui, a: &Ability) -> String {
+    TARGET_WORDS.iter().rev().find(|t| t.1 == a.scope).map_or_else(|| a.scope.to_string(), |t| eased(vui.words.get(t.0, vui.language)))
+}
+
+/// The weapons one of which an ability needs in the hand (`AddEquipReq`): none where it
+/// needs none.
+pub(crate) fn weapon_words(vui: &Vui, a: &Ability) -> Option<String> {
+    if a.equip_req == 0 {
+        return None;
     }
-    s += "\n";
-    s += &format!("{}: {} ", word(503), a.level);
-    s += &format!("{}: {:.1}", word(457), a.range);
-    s += "\n";
-    // AddRecords
-    if !a.parts.is_empty() {
-        s += &format!("{}: ", word(468));
-        s += &a.parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ");
+    if a.equip_req & 0xFF == 255 {
+        return Some("Any weapon".into());
     }
-    s
+    let v: Vec<String> = (0..8).filter(|i| (a.equip_req >> i) & 1 != 0).filter_map(|i| WEAPON_WORDS.iter().rev().find(|w| w.1 == i)).map(|w| eased(vui.words.get(w.0, vui.language))).collect();
+    (!v.is_empty()).then(|| v.join(", "))
 }
 
 impl SpellBook {

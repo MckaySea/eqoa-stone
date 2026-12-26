@@ -2107,7 +2107,7 @@ pub(crate) mod tests {
             assert_eq!(m[..before.len()], before[..]);
             assert_eq!(*m.last().unwrap(), (-1, msg), "last");
         }
-        assert_eq!(d.menus.labels.get(&(msg, 0)).map(|l| String::from_utf16_lossy(&l.text)), Some("Guild List".into()));
+        assert_eq!(d.menus.labels.get(&(msg, 0)).map(|l| String::from_utf16_lossy(&l.text)), Some(crate::guildfinder::TITLE.into()));
         for (bank, x) in [(false, 0), (false, 2), (true, 0), (true, 2)] {
             d.pick(bank, x);
             let root = &d.menus.list[d.menu.main.menu];

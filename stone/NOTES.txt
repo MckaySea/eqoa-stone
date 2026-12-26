@@ -2,6 +2,36 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-26 · Find a Guild
+
+PC interface only. On servers that keep a guild list.
+
+- Find a Guild shows who is looking for members: how many they are, how many are online, and the
+  notice they put up. Search it, sort it by any heading, and apply with a click. A tick marks the
+  guilds you applied to, and you can take an application back.
+- Officers get a second tab: who applied, with Accept, Turn Down and Message, and your own guild's
+  notice, which you write right there. Untick Taking applications to come off the list.
+- Open it from the menu (Escape, Community, Guild), from your guild window, or type /guilds.
+
+## 2026-12-26 · What your spells do, on the bars
+
+PC interface only.
+
+- Rest the mouse on an ability on your bars to see what it does: its cast and recast time, power,
+  range, key, and the whole description. It also says why you can't use it right now: out of range,
+  not enough power, or how long until it is ready.
+- It waits a moment before it comes up, and gets out of the way when you click.
+- The same card in the Abilities window is easier to read.
+
+## 2026-12-26 · From the official client
+
+- Tab takes the nearest enemy up or down a hill again, not a farther one on your own level.
+- A town keeps its good or evil color when you zoom the map in close.
+- The ratwere and golem forms can wave, bow, point and cheer.
+- The game recovers from a graphics problem seen on some AMD cards, and stops cleanly instead of
+  crashing when it can't.
+- On a controller, the d-pad no longer goes two ways at once on the spell bars.
+
 ## 2026-12-26 · XP tracker
 
 PC interface only.

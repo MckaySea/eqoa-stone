@@ -27,14 +27,14 @@ const LINE: f32 = 13.0;
 const IN: f32 = 9.0;
 
 /// The inks, of the parchment's and of the flat theme's.
-struct Inks {
-    name: [f32; 4],
-    words: [f32; 4],
-    faint: [f32; 4],
-    done: [f32; 4],
+pub(super) struct Inks {
+    pub(super) name: [f32; 4],
+    pub(super) words: [f32; 4],
+    pub(super) faint: [f32; 4],
+    pub(super) done: [f32; 4],
 }
 
-fn inks() -> Inks {
+pub(super) fn inks() -> Inks {
     if crate::skin::stone::on() {
         Inks { name: [0.46, 0.09, 0.05, 1.0], words: [0.15, 0.10, 0.05, 1.0], faint: [0.38, 0.28, 0.16, 1.0], done: [0.10, 0.33, 0.12, 1.0] }
     } else {

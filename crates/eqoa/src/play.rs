@@ -65,6 +65,10 @@ mod floatsplay;
 mod houseplay;
 #[path = "floats/findplay.rs"]
 mod findplay;
+#[path = "floats/bartip.rs"]
+mod bartip;
+#[path = "floats/guildsplay.rs"]
+mod guildsplay;
 #[path = "extras/xpplay.rs"]
 mod xpplay;
 #[path = "floats/chartplay.rs"]
@@ -14254,7 +14258,7 @@ impl Play {
                     let screen = crate::hudlayout::screen_x(r.ui, &m);
                     let m = crate::hudlayout::seal(r.ui, m);
                     self.hud_menus.draw_name(vui, &mut r, now as i64, false, Some(screen), &name);
-                    if pc { self.hud_menus.draw_hover_name(vui, &mut r, Some(screen), &name); }
+                    if pc && !self.extras.rest.up { self.hud_menus.draw_hover_name(vui, &mut r, Some(screen), &name); }
                     if let Some(t) = &held_text { self.hud_menus.draw_held(vui, &mut r, t, Some(screen)); }
                     crate::hudlayout::end(r.ui, m);
                     if utility == crate::hudmenu::UtilityLayout::UpperLeft {
@@ -14354,6 +14358,7 @@ impl Play {
                 self.draw_floats(vui, &mut r, now as i64);
                 self.draw_icon_tip(&mut r);
             }
+            self.draw_bar_tip(vui, &mut r, now as i64);
             self.draw_extras(&mut r, now as i64);
             self.draw_cursor_gem(vui, &mut r, size);
             self.hud_cursor.draw(&mut r);

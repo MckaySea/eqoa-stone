@@ -31,6 +31,8 @@ pub mod xp;
 pub struct Extras {
     pub toasts: toast::Toasts,
     pub vitals: vitals::Vitals,
+    /// The card over the bars (`floats/bartip.rs`).
+    pub rest: crate::play::Rest,
     /// How the player's experience goes.
     pub xp: xp::Tracker,
     /// Which creatures attack on sight.

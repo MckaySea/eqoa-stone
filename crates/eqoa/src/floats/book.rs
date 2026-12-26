@@ -37,6 +37,46 @@ pub fn list(all: &BTreeMap<i64, Ability>, tab: usize, field: &Field) -> Vec<i64>
     v.into_iter().map(|a| a.id).collect()
 }
 
+/// So many seconds, short: two of its parts at most.
+pub fn time(s: i64) -> String {
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    match (h, m, s) {
+        (0, 0, s) => format!("{s} sec"),
+        (0, m, 0) => format!("{m} min"),
+        (0, m, s) => format!("{m}m {s}s"),
+        (h, 0, _) => format!("{h} hr"),
+        (h, m, _) => format!("{h}h {m}m"),
+    }
+}
+
+/// What a card says of an ability under its name, its figures two to a line (`tip_lines`);
+/// `key`: the one that uses it. (The game's own words for its target and its weapons.)
+pub fn facts(vui: &vi::ui::Vui, a: &Ability, key: Option<&str>) -> Vec<(String, [f32; 4])> {
+    let mut f = vec![
+        ("Cast", if a.cast_time > 0 { time(a.cast_time) } else { "Instant".into() }),
+        ("Recast", if a.cooldown > 0 { time(a.cooldown) } else { "None".into() }),
+        ("Power", if a.power_cost > 0 { a.power_cost.to_string() } else { "None".into() }),
+    ];
+    if a.range > 0.0 {
+        f.push(("Range", if a.range.fract() == 0.0 { format!("{:.0}", a.range) } else { format!("{:.1}", a.range) }));
+    }
+    f.push(("Level", a.level.to_string()));
+    if let Some(k) = key {
+        f.push(("Key", k.to_string()));
+    }
+    f.push(("Affects", crate::spellbook::target_word(vui, a)));
+    let mut lines: Vec<(String, [f32; 4])> = f.chunks(2).map(|c| (c.iter().map(|(n, v)| format!("{n}: {v}")).collect::<Vec<_>>().join("\t") + if c.len() == 1 { "\t" } else { "" }, WHITE)).collect();
+    // (a line of its own; one longer than the card is broken over as many as it takes)
+    let mut more = |n: &str, v: String| lines.push((format!("{n}: {v}") + if v.chars().count() < 24 { "\t" } else { "" }, WHITE));
+    if let Some(w) = crate::spellbook::weapon_words(vui, a) {
+        more("Needs", w);
+    }
+    if !a.parts.is_empty() {
+        more("Uses", a.parts.iter().map(|p| p.name.trim()).collect::<Vec<_>>().join(", "));
+    }
+    lines
+}
+
 /// Where a memorized one is, said.
 pub fn place(a: &Ability) -> Option<String> {
     (a.valid != 0 && a.slot >= 0).then(|| format!("Bar {} slot {}", a.slot / 10 + 1, a.slot % 10 + 1))

@@ -2904,3 +2904,294 @@ fn the_xp_tracker_by_hand() {
     crate::settings::testing::reset(false);
     crate::hudlayout::testing_reset();
 }
+
+/// A list of guilds as a server sends it, the player's `standing` with it.
+fn guild_list(standing: u8, applicants: bool) -> Vec<u8> {
+    use crate::guildfinder::{Applicant, Guild, Head, tests::part};
+    let g = |id: u32, name: &str, members: i64, online: i64, leader: &str, message: &str, applied: bool| Guild { id, name: name.into(), members, online, leader: leader.into(), message: message.into(), applied };
+    let guilds = [
+        g(1, "Knights of Tunaria", 48, 11, "Vaelstor", "Friendly guild for all levels. We raid on Friday and Sunday nights, and there is always someone to group with. Healers very welcome! Send a tell to Vaelstor or Mirelda if you have a question.", false),
+        g(2, "Ember and Ash", 22, 4, "Sorinthe", "Old players back for another go", true),
+        g(3, "The Quiet Few", 6, 1, "Isolde", "", false),
+        g(4, "Wardens of the Long Dark Below Qeynos", 131, 27, "Thornwick", "Endgame raiding, level 55 and up", false),
+        g(5, "Halas Trading Company", 17, 0, "Halvor", "Crafters, come talk to us in Halas", false),
+        g(6, "Freeport Irregulars", 9, 3, "Edrulian", "PvP and trouble", false),
+        g(7, "Moonlit Path", 34, 6, "Aelwyn", "Role play guild, all races", false),
+    ];
+    let a = |id: u32, name: &str, level: i64, class: &str, race: &str, online: bool, ago: &str| Applicant { id, name: name.into(), level, class: class.into(), race: race.into(), online, ago: ago.into() };
+    let who = [a(70, "Brannoch", 34, "Paladin", "Human", true, "2 hours ago"), a(71, "Liriel", 12, "Enchanter", "Dark Elf", false, "yesterday"), a(72, "Snagglefoot", 60, "Shadowknight", "Troll", true, "3 days ago")];
+    let head = Head { standing, own: if standing > 0 { "The Quiet Few".into() } else { String::new() }, message: if applicants { "Small guild, good people. Casual nights, no drama.".into() } else { String::new() }, closed: false };
+    part(1 | 2, &head, &guilds, if applicants { &who } else { &[] })
+}
+
+/// Find a Guild and the bars' card for the eye.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_guilds_png() {
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    let slate = crate::skin::stone::Theme::Slate;
+    let base = |standing: u8, applicants: bool| {
+        let mut p = build();
+        p.session.guild_list = true;
+        p.guild_list_data(&guild_list(standing, applicants));
+        p.floats.raise(Win::Guilds);
+        p.floats.place(Win::Guilds);
+        p
+    };
+    let sized = |p: &mut Play, size: [f32; 2]| {
+        p.floats.places.insert(Win::Guilds, crate::floats::Place { at: [0.46, 0.30], percent: 100, size: Some(size) });
+    };
+    for (name, theme) in [("", kept.theme), ("-slate", slate)] {
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        let mut shot = |n: &str, p: Play| take(&mut lib, &src, &out, &format!("guilds-{n}{name}"), 1500, p);
+        let mut p = base(0, false);
+        p.floats.guilds.guild = Some(1);
+        shot("browse", p);
+        let mut p = base(0, false);
+        p.floats.guilds.guild = Some(2);
+        p.extras.float_at = Some([250.0, 170.0]);
+        shot("applied", p);
+        let mut p = base(1 | 2, true);
+        p.floats.guilds.go(1);
+        shot("ours", p);
+        let mut p = base(1 | 2, false);
+        p.floats.guilds.go(1);
+        shot("ours-empty", p);
+        let mut p = base(1 | 2, true);
+        p.floats.guilds.go(1);
+        p.guilds_act(crate::floats::guilds::Do::Edit);
+        p.floats.guilds.note.text = "Small guild, good people. Casual nights, no drama. We are looking for a healer and anyone who likes to run the old dungeons slowly and look at everything on the way there. Tells to ".into();
+        shot("write", p);
+        let mut p = base(1, false);
+        sized(&mut p, Win::Guilds.least());
+        shot("small", p);
+        let mut p = base(1 | 2, true);
+        p.floats.guilds.go(1);
+        sized(&mut p, Win::Guilds.least());
+        shot("small-ours", p);
+        let mut p = base(0, false);
+        sized(&mut p, [640.0, 330.0]);
+        p.floats.guilds.guild = Some(4);
+        shot("wide", p);
+        let mut p = build();
+        p.floats.raise(Win::Guilds);
+        shot("none", p);
+        let mut p = build();
+        p.session.guild_list = true;
+        p.floats.raise(Win::Guild);
+        shot("guildless", p);
+        for (n, some) in [("officer", true), ("officer-none", false)] {
+            let mut p = build();
+            p.session.guild_list = true;
+            p.guild_list_data(&guild_list(1 | 2, some));
+            let me = p.dump.player.id as i32;
+            p.guild.in_guild = true;
+            for (id, name, class, level, rank, online) in [(me, "Tarin", 0, 35, 2, true), (9001, "Isolde", 5, 60, 3, true), (9002, "Edrulian", 3, 22, 0, false), (9003, "Mirelda", 9, 41, 1, true)] {
+                p.guild.members.insert(id, crate::guild::Member { id, name: name.into(), class, race: 0, level, rank, online });
+            }
+            p.floats.raise(Win::Guild);
+            p.floats.people.entry(Win::Guild).or_default().chosen = Some("Mirelda".into());
+            shot(n, p);
+        }
+        // the menu's way to it, and an ability's card in the abilities' window
+        let mut p = build();
+        p.session.guild_list = true;
+        p.floats.raise(Win::Menu);
+        shot("menu", p);
+        let mut p = build();
+        for a in p.abilities.values_mut() {
+            a.desc = "Calls a bolt of fire down on one enemy.".into();
+        }
+        p.floats.raise(Win::Abilities);
+        p.extras.float_at = Some([250.0, 230.0]);
+        shot("book", p);
+        // the card over the bars
+        for (n, at) in [("tip", [1155.0, 1097.0]), ("tip-side", [905.0, 1320.0])] {
+            let mut p = build();
+            for a in p.abilities.values_mut() {
+                a.desc = "Calls a bolt of fire down on one enemy, burning it for heavy damage and a little more over the next eighteen seconds.".into();
+                (a.range, a.equip_req) = (30.0, if n == "tip" { 0 } else { 0b1011 });
+                if n != "tip" {
+                    (a.cast_time, a.cooldown) = (3, 90);
+                    a.parts = vec![net::dump::AbilityPart { name: "Bone Chips".into(), ..Default::default() }];
+                }
+            }
+            p.spell_hover(Some(at), SIZE);
+            shot(n, p);
+        }
+    }
+    crate::settings::testing::reset(false);
+}
+
+/// Find a Guild by hand: the game's own page is taken for it, a guild picked, applied to
+/// and taken back; an officer's applicants let in, turned down once that is sure, and
+/// written to; the notice typed, let go of and kept; the keys, and the guild's window's way
+/// to it; without the pop-ups it is the page.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn find_a_guild_by_hand() {
+    use crate::floats::{Act, guilds::Do};
+    use crate::guildfinder::{FinderUp, MSG_GUILD_LIST};
+    let mut d = Desk::new();
+    let at = |d: &Desk, a: Act| -> [f32; 2] { mid(d.p.floats.hits.iter().rev().find(|h| h.win == Some(Win::Guilds) && h.act == a).unwrap_or_else(|| panic!("{a:?} is not there")).rect) };
+    let there = |d: &Desk, a: Act| d.p.floats.hits.iter().any(|h| h.win == Some(Win::Guilds) && h.act == a);
+    let sent = |d: &Desk| d.p.session.record.as_deref().and_then(|r| r.last()).map(|(_, m)| m.clone());
+    let own = |d: &mut Desk, d2: Do| {
+        let p = at(d, Act::Guild(d2));
+        d.click(p, false);
+        d.frames(2);
+    };
+    d.p.session.conn = fixture_play().session.conn;
+    d.p.session.record = Some(Vec::new());
+    // not on this server: nothing comes of the entry
+    d.p.guild_list_action(MSG_GUILD_LIST);
+    d.frames(2);
+    assert!(!d.p.floats.is_open(Win::Guilds) && d.p.mode == 0);
+    d.p.session.guild_list = true;
+    d.p.guild_list_action(MSG_GUILD_LIST);
+    d.frames(3);
+    assert!(d.p.floats.is_open(Win::Guilds) && d.p.mode == 0, "a window, and play goes on");
+    assert_eq!(sent(&d), FinderUp::Refresh.ask(), "the list asked for");
+    d.p.guild_list_data(&guild_list(0, false));
+    d.frames(2);
+    assert_eq!(d.p.floats.guilds.guild, Some(4), "the liveliest is read first");
+    assert!(!there(&d, Act::Tab(1)), "no officer's tab");
+    // sorted by the members, the fewest first, then a row picked and applied to
+    for _ in 0..2 {
+        let head = at(&d, Act::Head(1));
+        d.click(head, false);
+        d.frames(2);
+    }
+    assert_eq!(d.p.floats.guilds.shown[0], 3);
+    own(&mut d, Do::Pick(0));
+    assert_eq!(d.p.floats.guilds.guild, Some(3));
+    own(&mut d, Do::Apply);
+    assert_eq!(sent(&d), FinderUp::Apply(3).ask());
+    assert!(!there(&d, Act::Guild(Do::Apply)), "once, until it is answered");
+    d.p.guild_list_data(&guild_list(0, false));
+    d.frames(2);
+    assert!(there(&d, Act::Guild(Do::Apply)));
+    // found by a word of its notice; that one was applied to
+    let line = at(&d, Act::Field);
+    d.click(line, false);
+    d.typed("another go");
+    d.frames(2);
+    assert_eq!(d.p.floats.guilds.shown, [2]);
+    own(&mut d, Do::TakeBack);
+    assert_eq!(sent(&d), FinderUp::Unapply(2).ask());
+    d.p.floats.guilds.field.clear();
+    // an officer's: their own tab, someone let in, someone turned down
+    d.p.guild_list_data(&guild_list(1 | 2, true));
+    d.frames(2);
+    let tab = at(&d, Act::Tab(1));
+    d.click(tab, false);
+    d.frames(2);
+    assert_eq!(d.p.floats.guilds.one, Some(70));
+    own(&mut d, Do::Accept);
+    assert_eq!(sent(&d), FinderUp::Accept(70).ask());
+    d.p.guild_list_data(&guild_list(1 | 2, true));
+    d.frames(2);
+    own(&mut d, Do::One(1));
+    assert!(!there(&d, Act::Guild(Do::Message)), "not on: no message");
+    own(&mut d, Do::TurnDown);
+    assert!(d.p.floats.ask.is_some() && sent(&d) == FinderUp::Accept(70).ask(), "asked first");
+    let yes = mid(d.p.floats.hits.iter().find(|h| h.win.is_none() && h.act == Act::Answer(0)).unwrap().rect);
+    d.click(yes, false);
+    d.frames(2);
+    assert_eq!(sent(&d), FinderUp::Decline(71).ask());
+    d.p.guild_list_data(&guild_list(1 | 2, true));
+    d.frames(2);
+    // the notice: typed and let go of, typed and kept
+    own(&mut d, Do::Edit);
+    d.typed(" Hi");
+    assert!(d.p.floats.guilds.note.text.ends_with("no drama. Hi"), "{}", d.p.floats.guilds.note.text);
+    assert!(d.key(crate::extras::field::Typed::Escape));
+    d.frames(2);
+    assert!(!d.p.floats.guilds.editing && d.p.floats.is_open(Win::Guilds), "Escape leaves the notice, not the window");
+    own(&mut d, Do::Edit);
+    assert!(!there(&d, Act::Guild(Do::Save)), "nothing changed, nothing to keep");
+    d.typed(" Hi");
+    d.frames(2);
+    own(&mut d, Do::Save);
+    assert_eq!(sent(&d), FinderUp::Message("Small guild, good people. Casual nights, no drama. Hi".into()).ask());
+    d.p.guild_list_data(&guild_list(1 | 2, true));
+    d.frames(2);
+    own(&mut d, Do::Open);
+    assert_eq!(sent(&d), FinderUp::Open(false).ask());
+    d.p.guild_list_data(&guild_list(1 | 2, true));
+    d.frames(2);
+    // the keys
+    assert!(d.p.floats_key("down") && d.p.floats.guilds.one == Some(72));
+    assert!(d.p.floats_key("tab") && d.p.floats.guilds.tab == 0);
+    assert!(!d.p.floats_key("enter"), "in a guild: nothing to apply to, and nothing taken back by it");
+    assert!(d.p.floats_escape() && !d.p.floats.is_open(Win::Guilds));
+    // out of the guild's window
+    d.p.floats.raise(Win::Guild);
+    d.frames(2);
+    let find = mid(d.p.floats.hits.iter().find(|h| h.act == Act::Deed(crate::floats::roster::Deed::Find)).expect("a way to it for someone in no guild").rect);
+    d.click(find, false);
+    d.frames(3);
+    assert!(d.p.floats.is_open(Win::Guilds) && d.p.mode == 0);
+    d.p.close_float(Win::Guilds);
+    // an officer's way, straight to who applied
+    let me = d.p.dump.player.id as i32;
+    d.p.guild.in_guild = true;
+    d.p.guild.members.insert(me, crate::guild::Member { id: me, name: "Tarin".into(), class: 0, race: 0, level: 35, rank: 2, online: true });
+    d.frames(2);
+    let applicants = mid(d.p.floats.hits.iter().find(|h| h.act == Act::Deed(crate::floats::roster::Deed::Applicants)).expect("an officer's button").rect);
+    d.click(applicants, false);
+    d.p.guild_list_data(&guild_list(1 | 2, true));
+    d.frames(3);
+    assert!(d.p.floats.is_open(Win::Guilds) && d.p.floats.guilds.tab == 1);
+    d.p.close_float(Win::Guilds);
+    // the page, without the pop-ups
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.popups = false));
+    d.p.guild_list_action(MSG_GUILD_LIST);
+    d.frames(2);
+    assert!(d.p.guild_list_owns() && !d.p.floats.is_open(Win::Guilds));
+    crate::settings::testing::reset(false);
+}
+
+/// The card over the bars by hand: it comes when the mouse rests on an ability, not at
+/// once and not for one under a window, and goes when it is clicked.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_bars_card_by_hand() {
+    let mut d = Desk::new();
+    d.frames(2);
+    let gem = [1155.0, 1097.0];
+    let hover = |d: &mut Desk, at: [f32; 2]| d.p.spell_hover(Some(at), SIZE);
+    hover(&mut d, gem);
+    d.frames(1);
+    assert!(!d.p.extras.rest.up, "not as the mouse goes by");
+    d.wait(300);
+    d.frames(1);
+    assert!(d.p.extras.rest.up);
+    // a window over the bar has the mouse
+    d.p.floats.raise(Win::Character);
+    d.p.floats.place(Win::Character);
+    d.p.floats.places.insert(Win::Character, crate::floats::Place { at: [0.45, 0.95], percent: 100, size: None });
+    d.frames(2);
+    assert!(d.p.floats.covers(render::ui::frame_from_window(SIZE, gem)));
+    d.wait(300);
+    d.frames(1);
+    assert!(!d.p.extras.rest.up, "nothing of what is under a window");
+    d.p.close_float(Win::Character);
+    d.wait(300);
+    d.frames(1);
+    d.wait(300);
+    d.frames(1);
+    assert!(d.p.extras.rest.up);
+    let now = d.p.session.now();
+    assert!(d.p.spell_gem_press(gem, SIZE, now));
+    d.frames(1);
+    assert!(!d.p.extras.rest.up);
+    d.p.spell_gem_release(gem, SIZE, now + 50, None);
+    d.wait(400);
+    d.frames(1);
+    assert!(!d.p.extras.rest.up, "just used: out of the way");
+    crate::settings::testing::reset(false);
+}

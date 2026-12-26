@@ -22,6 +22,9 @@ pub enum Deed {
     Add,
     Recruit,
     Refresh,
+    /// Find a Guild, and on it who has applied to the player's own (`guilds`)
+    Find,
+    Applicants,
 }
 
 impl Deed {
@@ -38,12 +41,14 @@ impl Deed {
             Deed::Add => "Add a Friend",
             Deed::Recruit => "Recruit",
             Deed::Refresh => "Refresh",
+            Deed::Find => crate::guildfinder::TITLE,
+            Deed::Applicants => "Applicants",
         }
     }
 
     /// Done to a row, not to the list.
     pub fn needs_one(self) -> bool {
-        !matches!(self, Deed::Add | Deed::Recruit | Deed::Refresh)
+        !matches!(self, Deed::Add | Deed::Recruit | Deed::Refresh | Deed::Find | Deed::Applicants)
     }
 }
 
@@ -52,7 +57,7 @@ pub fn deeds(w: Win) -> &'static [Deed] {
     match w {
         Win::Friends => &[Deed::Message, Deed::Invite, Deed::Remove, Deed::Add],
         Win::Ignore => &[Deed::Remove, Deed::Add],
-        Win::Guild => &[Deed::Message, Deed::Invite, Deed::Promote, Deed::Demote, Deed::Remove, Deed::Recruit],
+        Win::Guild => &[Deed::Message, Deed::Invite, Deed::Promote, Deed::Demote, Deed::Remove, Deed::Recruit, Deed::Find],
         Win::Who => &[Deed::Message, Deed::Invite, Deed::Befriend, Deed::Refresh],
         Win::Group => &[Deed::Message, Deed::Invite, Deed::Befriend],
         _ => &[],
@@ -94,11 +99,16 @@ pub struct Roster {
     pub chosen: Option<String>,
     /// as drawn
     pub lines: Vec<Line>,
+    /// buttons there is no use for now: not drawn
+    pub without: Vec<Deed>,
+    /// an officer's way to who has applied to the guild, how many where that is known: a
+    /// button beside the search, as the foot is full
+    pub applied: Option<usize>,
 }
 
 impl Default for Roster {
     fn default() -> Self {
-        Roster { field: Field::default(), top: 0, most: 0, sort: 0, down: false, chosen: None, lines: Vec::new() }
+        Roster { field: Field::default(), top: 0, most: 0, sort: 0, down: false, chosen: None, lines: Vec::new(), without: Vec::new(), applied: None }
     }
 }
 
@@ -148,7 +158,14 @@ impl Roster {
         let mut y = 0.0;
         // what the group search finds is narrowed by what is asked for
         if w != Win::Group {
-            p.field(&mut self.field, [0.0, 0.0, p.w, LINE], "Search by name", now);
+            let mut room = p.w;
+            if let Some(n) = self.applied {
+                let word = if n > 0 { format!("Applicants ({n})") } else { Deed::Applicants.word(w).to_string() };
+                let bw = p.width(0.55, &word) + 16.0;
+                room -= bw + 4.0;
+                p.button([room + 4.0, 0.0, bw, LINE], &word, n > 0, Act::Deed(Deed::Applicants));
+            }
+            p.field(&mut self.field, [0.0, 0.0, room, LINE], "Search by name", now);
             y = LINE + 4.0;
         }
         if !above.is_empty() {
@@ -207,7 +224,7 @@ impl Roster {
         p.scroll(p.w - 5.5, y0, list_h, rows, n, self.top);
         // what may be done, and what is done to the list at the right
         let may = |d: Deed| !d.needs_one() || self.one().is_some_and(|l| l.may.contains(&d));
-        let of = |one: bool| deeds(w).iter().filter(|d| d.needs_one() == one).map(|&d| (d.word(w).to_string(), false, may(d).then_some(Act::Deed(d)))).collect::<Vec<_>>();
+        let of = |one: bool| deeds(w).iter().filter(|d| d.needs_one() == one && !self.without.contains(d)).map(|&d| (d.word(w).to_string(), false, may(d).then_some(Act::Deed(d)))).collect::<Vec<_>>();
         p.buttons(foot, &of(true), &of(false));
     }
 
