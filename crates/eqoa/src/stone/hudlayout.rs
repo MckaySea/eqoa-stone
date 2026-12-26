@@ -8,8 +8,8 @@ pub(super) const SIZE_LEAST: u16 = 40;
 pub(super) const SIZE_MOST: u16 = 300;
 
 /// Each piece: the official ones, and after the chat's own windows a channel's.
-pub const PIECES: [Piece; THEIR_PIECES.len() + CHANNELS.len()] = {
-    let mut out = [Piece::Player; THEIR_PIECES.len() + CHANNELS.len()];
+pub const PIECES: [Piece; THEIR_PIECES.len() + CHANNELS.len() + 1] = {
+    let mut out = [Piece::Player; THEIR_PIECES.len() + CHANNELS.len() + 1];
     let (mut i, mut j) = (0, 0);
     while i < THEIR_PIECES.len() {
         out[j] = THEIR_PIECES[i];
@@ -24,6 +24,7 @@ pub const PIECES: [Piece; THEIR_PIECES.len() + CHANNELS.len()] = {
         }
         i += 1;
     }
+    out[j] = Piece::Xp;
     out
 };
 
@@ -37,6 +38,9 @@ impl Piece {
 
     /// A channel's window's name in `hud.opt`.
     pub(super) fn stone_key(self) -> &'static str {
+        if self == Piece::Xp {
+            return "xp";
+        }
         self.stone_tab().map_or("", |t| ["chat4", "chat5", "chat6", "chat7", "chat8", "chat9", "chat10"][t - 4])
     }
 
@@ -44,6 +48,9 @@ impl Piece {
     pub(super) fn stone_label(self) -> Option<&'static str> {
         if self == Piece::Settings {
             return Some("Icon Bar");
+        }
+        if self == Piece::Xp {
+            return Some("XP Tracker");
         }
         self.stone_tab().map(|t| ["Say Chat", "Party Chat", "Guild Chat", "Tells", "Shouts", "Combat Log", "System Chat"][t - 4])
     }

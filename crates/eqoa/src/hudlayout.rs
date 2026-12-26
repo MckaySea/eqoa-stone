@@ -38,6 +38,8 @@ use std::cell::RefCell;
 pub enum Piece {
     /// a channel's tab in a window of its own (`chat::CHANNEL_TABS`; the Stone UI's, a hook)
     Chat4, Chat5, Chat6, Chat7, Chat8, Chat9, Chat10,
+    /// the experience tracker (the Stone UI's, a hook)
+    Xp,
     /// the portrait's frame, the compass, the health, power and experience gauges
     Player,
     /// the group's bars, or a raid's list

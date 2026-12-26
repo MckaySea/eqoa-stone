@@ -64,6 +64,8 @@ pub struct StoneOptions {
     /// Hover Card Size: the card at the pointer over a creature (`skin::world`), percent
     /// of the size fitted to the screen.
     pub hover_card: u8,
+    /// XP Tracker (`extras::xp`): its piece on the HUD.
+    pub xp_tracker: bool,
     /// Ally Target (`allyplay`): with an enemy targeted a teammate picked is whom
     /// heals and buffs go to, the enemy still the target.
     pub ally_target: bool,
@@ -88,6 +90,7 @@ impl Default for StoneOptions {
             spell_cues: true,
             smooth_bars: true,
             hover_card: 100,
+            xp_tracker: true,
             ally_target: true,
             self_cast: true,
         }
@@ -130,6 +133,7 @@ impl StoneOptions {
             ("low_health_sound", self.low_health_sound, d.low_health_sound),
             ("spell_cues", self.spell_cues, d.spell_cues),
             ("smooth_bars", self.smooth_bars, d.smooth_bars),
+            ("xp_tracker", self.xp_tracker, d.xp_tracker),
             ("self_cast", self.self_cast, d.self_cast),
             ("ally_target", self.ally_target, d.ally_target),
         ] {
@@ -164,6 +168,7 @@ impl StoneOptions {
             "low_health_sound" => &mut self.low_health_sound,
             "spell_cues" => &mut self.spell_cues,
             "smooth_bars" => &mut self.smooth_bars,
+            "xp_tracker" => &mut self.xp_tracker,
             "self_cast" => &mut self.self_cast,
             "ally_target" => &mut self.ally_target,
             "theme" => {
@@ -240,7 +245,7 @@ mod tests {
         let all = StoneOptions {
             chat_channels: false, hud_handles: false, popups: false, loot_at_mouse: false, accent: crate::extras::look::Accent::default().step(1),
             theme: crate::skin::stone::Theme::Slate, notices: false, loot_notices: false, low_health: crate::extras::vitals::step(30, 1), low_health_sound: true, spell_cues: false,
-            smooth_bars: false, hover_card: 145, ally_target: false, self_cast: false,
+            smooth_bars: false, hover_card: 145, xp_tracker: false, ally_target: false, self_cast: false,
         };
         let c = ClientOptions { stone: all, ..Default::default() };
         assert_eq!(ClientOptions::from_text(&c.to_text()).stone, all);

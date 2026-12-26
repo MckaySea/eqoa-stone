@@ -265,6 +265,7 @@ pub const ROWS: &[Row] = &[
     row("win_slot9", "Window: Auction House", &[], Pad::KeysOnly, WINDOW_HELP),
     row("win_slot10", "Window: Class Mastery", &[], Pad::KeysOnly, WINDOW_HELP),
     row("win_slot11", "Window: Factions", &[], Pad::KeysOnly, WINDOW_HELP),
+    row("win_slot12", "Window: Experience", &[], Pad::KeysOnly, WINDOW_HELP),
     row("controls", "Controls", &["f1"], Pad::None, "This page, from play."),
 ];
 
@@ -2444,7 +2445,7 @@ mod tests {
     #[test]
     fn a_bars_slot_takes_a_key() {
         let slots: Vec<usize> = (0..ROWS.len()).filter(|&k| bar_slot(k).is_some()).collect();
-        assert_eq!(slots.len(), 64, "forty spell slots, eight items, four sets, bare hands and eleven windows");
+        assert_eq!(slots.len(), 65, "forty spell slots, eight items, four sets, bare hands and twelve windows");
         assert_eq!(bar_slot(row_named("win_slot8").unwrap()), Some((crate::hudmenu::WINDOWS_BAR, 7)));
         assert_eq!(bar_slot(row_named("items_slot1").unwrap()), Some((crate::hudmenu::ITEMS_BAR, 0)));
         assert_eq!(bar_slot(row_named("items_slot4").unwrap()), Some((crate::hudmenu::ITEMS_BAR, 3)));

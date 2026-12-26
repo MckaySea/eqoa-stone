@@ -17,7 +17,8 @@ use crate::sound::Cue;
 
 /// The commands Quick Search offers: what each is called, the line it types and
 /// the words it is known by.
-const COMMANDS: [(&str, &str, &str); 8] = [
+const COMMANDS: [(&str, &str, &str); 9] = [
+    ("Welcome Guide", "/welcome", "first time setup tutorial help theme look size keys"),
     ("Move HUD", "/hud", "layout arrange unlock lock interface"),
     ("DPS Meter", "/dps", "damage meter"),
     ("Stat Window", "/stats", "stats resists"),
@@ -98,13 +99,28 @@ impl Play {
     /// The keyboard is in a search field or Quick Search: its letters are no
     /// binding's.
     pub fn extras_typing(&mut self) -> bool {
-        self.extras.palette.open || finder::up().is_some() || self.floats.count.is_some() || self.field().is_some_and(|f| f.active)
+        self.extras.welcome.is_some() || self.extras.palette.open || finder::up().is_some() || self.floats.count.is_some() || self.field().is_some_and(|f| f.active)
     }
 
     /// A key pressed: true when one of the extras took it. `held`: Ctrl.
     pub fn extras_key(&mut self, k: &Typed, held: bool) -> bool {
         if !crate::settings::pc_mode() || self.hud.is_none() {
             return false;
+        }
+        if let Some(w) = self.extras.welcome.as_mut() {
+            if !held {
+                match k {
+                    Typed::Text(s) => s.chars().filter(char::is_ascii).for_each(|c| w.key(c as i32)),
+                    Typed::Backspace => w.key(8),
+                    Typed::Escape => w.key(27),
+                    Typed::Enter => w.key(13),
+                    Typed::Up => w.key(19),
+                    Typed::Down => w.key(20),
+                    Typed::Tab => w.key(9),
+                    Typed::Other => {}
+                }
+            }
+            return true;
         }
         if self.extras.palette.open {
             if held {
@@ -283,6 +299,7 @@ impl Play {
                 3 => "friends buddies",
                 6 => "lfg looking for group",
                 7 => "paper doll gear equipment worn stats armor",
+                11 => "xp exp tracker level rate per hour spots camps kills leveling",
                 _ => "",
             };
             out.push(Entry { label: name.into(), place: "Window".into(), also, key, to: To::Window(n) });
@@ -602,6 +619,10 @@ impl Play {
         if !crate::settings::pc_mode() {
             return false;
         }
+        // (its presses are `welcome_press`'s)
+        if self.extras.welcome.is_some() {
+            return true;
+        }
         if self.extras.palette.open {
             if let Some(to) = self.extras.palette.click(f) {
                 self.leave_palette(to);
@@ -632,6 +653,9 @@ impl Play {
                 return true;
             }
         }
+        if !matches!(c, Click::Right(..)) && self.xp_click(f) {
+            return true;
+        }
         if !matches!(c, Click::Right(..)) || self.mode != 0 || self.search.open || crate::hideui::hidden() || self.links.carded(f) {
             return false;
         }
@@ -656,6 +680,9 @@ impl Play {
         self.extras.pointer = f;
         self.floats_hover(f);
         self.extras.palette.hover(f);
+        if let Some(w) = self.extras.welcome.as_mut() {
+            w.hover(f);
+        }
         finder::hover(f);
         if let Some(m) = self.extras.menu.as_mut() {
             m.hover(f);
@@ -669,7 +696,7 @@ impl Play {
 
     /// Something of the extras is over the world and has the pointer.
     pub(super) fn extras_over(&self) -> bool {
-        self.extras.palette.open || self.extras.menu.is_some() || finder::up().is_some()
+        self.extras.welcome.is_some() || self.extras.palette.open || self.extras.menu.is_some() || finder::up().is_some()
     }
 
     /// The left button down on the two-sided page at frame point `f`.
@@ -803,6 +830,7 @@ impl Play {
     /// coming under the limit.
     pub(super) fn step_low_health(&mut self) {
         self.step_temper();
+        self.step_xp();
         let now = self.session.now() as i64;
         let (hp, max) = (self.stats.stat[7], self.stats.stat[8]);
         let just = self.extras.vitals.low(if self.is_dead() { 0 } else { hp }, max, now);
@@ -835,5 +863,37 @@ impl Play {
         if !self.map.open {
             finder::draw(&mut c);
         }
+        if let Some(w) = self.extras.welcome.as_mut() {
+            self.cues.extend(w.cues.drain(..).map(Cue::Ui));
+            if w.left.is_some() || self.mode != 0 || page || self.map.open {
+                self.extras.welcome = None;
+            } else {
+                w.draw(&mut c, now);
+            }
+        }
+    }
+
+    // ---- the welcome (`welcome`) ----------------------------------------------
+
+    /// The welcome up again: its look, its sizes, how it fights and the keys.
+    pub(super) fn open_welcome(&mut self) {
+        if !crate::settings::pc_mode() || self.mode != 0 {
+            return;
+        }
+        (self.extras.menu, self.extras.palette.open) = (None, false);
+        self.extras.welcome = Some(Box::new(crate::extras::welcome::Welcome::again()));
+        self.cues.push(Cue::Ui(13));
+    }
+
+    pub(super) fn welcome_press(&mut self, f: [f32; 2]) -> bool {
+        self.extras.welcome.as_mut().map(|w| w.press(f)).is_some()
+    }
+
+    pub(super) fn welcome_drag(&mut self, f: [f32; 2]) -> bool {
+        self.extras.welcome.as_mut().map(|w| w.drag(f)).is_some()
+    }
+
+    pub(super) fn welcome_release(&mut self) -> bool {
+        self.extras.welcome.as_mut().map(|w| w.release()).is_some()
     }
 }

@@ -52,6 +52,14 @@ pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
 }
 
+/// What `f` draws in stone or not (`stone`), whichever the skin is: a theme shown beside
+/// the other.
+pub fn as_if(stone: bool, f: impl FnOnce()) {
+    let was = ON.swap(stone, Ordering::Relaxed);
+    f();
+    ON.store(was, Ordering::Relaxed);
+}
+
 /// Taken from the options, before a frame is drawn (`UiAssets::poll`).
 pub fn sync() -> bool {
     let on = crate::settings::pc_mode() && crate::settings::client().theme == Theme::Stone;

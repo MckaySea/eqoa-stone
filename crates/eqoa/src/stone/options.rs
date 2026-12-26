@@ -52,6 +52,7 @@ pub(crate) const LOOT_NOTICES: i32 = 523;
 
 /// Hover Card Size (`skin::world::card_scale`).
 pub(crate) const HOVER_CARD: i32 = 524;
+pub(crate) const XP_TRACKER: i32 = 525;
 
 /// Channel Tabs' item, the PC interface's (`chat::CHANNEL_TABS`).
 pub(crate) const CHANNEL_TABS: i32 = 517;
@@ -483,6 +484,7 @@ const STONE_ITEMS: &[(i32, &str)] = &[
     (SPELL_CUES, "Spell Slot Cues"),
     (SMOOTH_BARS, "Smooth Health Bars"),
     (HOVER_CARD, "Hover Card Size"),
+    (XP_TRACKER, "XP Tracker"),
     (HUD_HANDLES, "Drag to Move & Resize"),
     (POPUPS, "Pop-up Windows"),
     (LOOT_AT_MOUSE, "Loot at the Mouse"),
@@ -497,6 +499,9 @@ const LOOK: Category = Category { name: "Look & Alerts", items: &[THEME, ACCENT,
 
 /// Size & Sharpness' rows with the hover card's.
 const SIZES: &[i32] = &{ const N: usize = page_of("Size & Sharpness").len() + 1; with::<N>(page_of("Size & Sharpness"), 40, &[HOVER_CARD]) };
+
+/// Status Windows' rows with the experience tracker's.
+const STATUS: &[i32] = &{ const N: usize = page_of("Status Windows").len() + 1; with::<N>(page_of("Status Windows"), FACTION_TRACK, &[XP_TRACKER]) };
 
 /// Casting & Targeting's rows with its two.
 const AUTO_CAST_STONE: &[i32] = &{ const N: usize = AUTO_CAST_PAGE.len() + 2; with::<N>(AUTO_CAST_PAGE, MOUSEOVER_CAST, &[ALLY_TARGET, SELF_CAST]) };
@@ -522,6 +527,8 @@ pub(super) const STONE_CATEGORIES: [Category; ALL_CATEGORIES.len() + 1] = {
             c.items = LOOT_INVENTORY;
         } else if same(c.name, "Size & Sharpness") {
             c.items = SIZES;
+        } else if same(c.name, "Status Windows") {
+            c.items = STATUS;
         } else if same(c.name, "Casting & Targeting") {
             c.items = AUTO_CAST_STONE;
         } else if same(c.name, "Chat Tabs") {
@@ -635,6 +642,7 @@ pub(super) fn stone_step(item: i32, d: i32, c: &mut crate::settings::StoneOption
         LOW_HEALTH_SOUND => c.low_health_sound = !c.low_health_sound,
         SPELL_CUES => c.spell_cues = !c.spell_cues,
         SMOOTH_BARS => c.smooth_bars = !c.smooth_bars,
+        XP_TRACKER => c.xp_tracker = !c.xp_tracker,
         HOVER_CARD => {
             let [least, most] = crate::settings::HOVER_CARD.map(i32::from);
             c.hover_card = (c.hover_card as i32 + 5 * d.signum()).clamp(least, most) as u8;
@@ -670,6 +678,7 @@ pub(super) fn stone_value(vui: &Vui, item: i32) -> Option<Vec<u16>> {
         LOW_HEALTH_SOUND => on_off(c.low_health_sound),
         SPELL_CUES => on_off(c.spell_cues),
         SMOOTH_BARS => on_off(c.smooth_bars),
+        XP_TRACKER => on_off(c.xp_tracker),
         HUD_HANDLES => on_off(c.hud_handles),
         POPUPS => on_off(c.popups),
         LOOT_AT_MOUSE => on_off(c.loot_at_mouse),

@@ -16,6 +16,13 @@ impl Pregame {
         self.enter(Stage::Station, 0);
     }
 
+    /// The title's menu, as it is past the licence.
+    #[cfg(test)]
+    pub fn testing_title(&mut self) {
+        self.stage = Stage::Setup;
+        self.setup.focus = Some(setup::Focus::Title);
+    }
+
     #[cfg(test)]
     pub fn testing_page(&mut self, name: &str) {
         self.station.testing_page(name);

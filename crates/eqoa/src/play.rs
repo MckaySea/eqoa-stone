@@ -63,6 +63,8 @@ mod floatsplay;
 mod houseplay;
 #[path = "floats/findplay.rs"]
 mod findplay;
+#[path = "extras/xpplay.rs"]
+mod xpplay;
 #[path = "floats/chartplay.rs"]
 mod chartplay;
 #[path = "floats/lootplay.rs"]
@@ -9025,6 +9027,8 @@ impl Play {
             "/assist" if rest.trim().is_empty() => self.do_action(0x0B0E_0006, 0),
             "/assist" => self.start_macro(&wide),
             // the HUD's layout (`hudlayout`), the client's own
+            // the Stone UI's (a hook)
+            "/welcome" => self.open_welcome(),
             "/hud" => {
                 let line = crate::hudlayout::command(&rest);
                 self.add_chat(line, [1.0; 4]);
@@ -12452,10 +12456,11 @@ impl Play {
     /// 0x0020: `m_player`'s level and experience (the dump's), a rise
     /// heard as the game's level-up sound.
     fn level_exp(&mut self, level: i64, exp: i64) {
+        let took = self.heard_xp(level, exp);
         if self.dump.player.level < level {
             self.cues.push(crate::sound::Cue::Ui(16));
             if self.dump.player.level > 0 {
-                self.notice(crate::extras::toast::Kind::Level, "Level up", &format!("You are now level {level}"));
+                self.notice(crate::extras::toast::Kind::Level, "Level up", &format!("You are now level {level}{took}"));
             }
         }
         self.dump.player.level = level;
@@ -13938,6 +13943,7 @@ impl Play {
                 self.run_rolls(vui, &mut r);
                 crate::hudlayout::end(r.ui, mark);
             }
+            self.draw_xp(&mut r);
             // the item links' windows (`itemlink`), at the top middle
             let side = crate::ui::Layout::side(&r);
             self.run_links(vui, &mut r, side);
@@ -14671,6 +14677,7 @@ impl Play {
     pub fn hud_press(&mut self, at: [f32; 2], size: (u32, u32)) -> bool {
         use crate::hudlayout::{Beyond, Button, Press};
         let f = render::ui::frame_from_window(size, at);
+        if self.welcome_press(f) { return true; }
         // the pop-up windows (`floats`), over the HUD
         if !self.extras_over() && self.floats_press(f) { return true; }
         if (self.links.stone.on || matches!(self.mode, 0 | 33 | 38) && !self.search.open && !crate::hideui::hidden()) && self.links.press(f) { return true; }
@@ -14709,6 +14716,7 @@ impl Play {
     /// with it. False with none dragged.
     pub fn hud_drag(&mut self, at: [f32; 2], size: (u32, u32)) -> bool {
         let f = render::ui::frame_from_window(size, at);
+        if self.welcome_drag(f) { return true; }
         if self.floats_drag(f, size) { return true; }
         if self.links.drag(f) { return true; }
         if self.bar_drag(at, size) { return true; }
@@ -14826,7 +14834,7 @@ impl Play {
 
     /// The press let go: a dragged piece stays, kept. False with none.
     pub fn hud_release(&mut self) -> bool {
-        self.floats_release() || self.bar_release() || self.links.release() || self.pc_windows.release() || self.shelf_release() || self.dyepick_release() || crate::hudlayout::release() || self.raid_drag_release()
+        self.welcome_release() || self.floats_release() || self.bar_release() || self.links.release() || self.pc_windows.release() || self.shelf_release() || self.dyepick_release() || crate::hudlayout::release() || self.raid_drag_release()
     }
 
     /// The meter cleared, and the server told to drop the fight under way.

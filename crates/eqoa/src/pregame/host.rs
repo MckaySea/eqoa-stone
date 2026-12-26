@@ -75,6 +75,8 @@ pub struct Host {
     gears: Option<Option<(crate::loading::Gears, Vec<render::GpuModel>)>>,
     /// the sound device's frames (`sound_frame`)
     sound_frames: Frames,
+    /// a player's first time (the Stone UI's, a hook)
+    welcome: Option<Box<crate::extras::welcome::Welcome>>,
 }
 
 impl Host {
@@ -93,6 +95,7 @@ impl Host {
             world: None,
             gears: None,
             sound_frames: Frames::default(),
+            welcome: crate::extras::welcome::due().then(|| Box::new(crate::extras::welcome::Welcome::first())),
         }
     }
 
@@ -179,12 +182,14 @@ impl Host {
 
     /// A key the window took (the game's code).
     pub fn key(&mut self, key: i32, down: bool) {
+        if self.welcome_key(key, down) { return; }
         self.pre.key(key, down);
     }
 
     /// A click at frame point `p`: the keys the window under it asks for,
     /// pressed now and let go on the next frame.
     pub fn click(&mut self, p: [f32; 2]) {
+        if self.welcome_click(p) { return; }
         for k in self.pre.point(p) {
             if k == crate::pointer::MOVED {
                 continue;
@@ -205,17 +210,20 @@ impl Host {
     /// press took dragged (character select's scroll bar thumb). True when
     /// something was.
     pub fn drag_to(&mut self, p: [f32; 2]) -> bool {
+        if self.welcome_drag(p) { return true; }
         self.pre.drag_to(p)
     }
 
     /// The mouse's left button let go (or the pointer gone off the window).
     pub fn release(&mut self) -> bool {
+        if self.welcome_release() { return true; }
         self.pre.release()
     }
 
     /// The mouse wheel's `lines` (up positive) or a finger's drag of `dy`
     /// frame pixels: the window up scrolls (`Pregame::scroll`).
     pub fn scroll(&mut self, lines: f32, dy: f32) {
+        if self.welcome_up() { return; }
         self.pre.scroll(lines, dy);
     }
 
@@ -325,6 +333,7 @@ impl Host {
                 } else {
                     let gpu = crate::play::Gpu { renderer: &mut *renderer, device, queue };
                     self.pre.frame(now, game_frame, &mut r, &mut cues, &mut music, Some(gpu));
+                    draw_welcome(&mut self.welcome, self.pre.quiet(), &mut r, now, &mut cues);
                 }
             }
             ui.end();
@@ -750,3 +759,9 @@ mod tests {
         assert!(per_frame_drawn <= 25, "control, once a frame drawn: {per_frame_drawn} ms");
     }
 }
+
+// Stone UI (hook)
+#[path = "../stone/pregame_host.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

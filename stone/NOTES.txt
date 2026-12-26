@@ -2,6 +2,27 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-26 · XP tracker
+
+PC interface only.
+
+- A small panel over your quick slots shows how long until your next level, how much of a level you
+  make an hour, and how many kills are left. The lighter part of its bar is what you gained this session.
+  It comes up with your first XP, stops its clock when you take a break, and moves and resizes like
+  the rest of the screen.
+- Click it, or press Shift+X, for the whole story: your pace over the last hour, this session's
+  totals, and three lists. Places ranks where you level fastest (click one for a waypoint), Monsters
+  what each kill is worth, and Levels how long each one took you.
+- The lists are kept for each character. Start Over counts the session afresh and keeps them.
+- Turn the panel off in Settings, HUD, Status Windows: XP Tracker.
+
+## 2026-12-26 · A welcome for new players
+
+- The first time someone starts the game it helps them set up: mouse and keyboard or controller,
+  the look and color, the size of everything, how combat works, and a keyboard that shows what each
+  key does. It takes a minute, can be skipped, and does not come up again.
+- To see it again type /welcome, or press Ctrl+Space and pick Welcome Guide.
+
 ## 2026-12-26 · Items linked in chat
 
 PC interface only.

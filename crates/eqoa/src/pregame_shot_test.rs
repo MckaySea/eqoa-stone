@@ -72,6 +72,38 @@ fn offline_pregame_png() {
             break;
         }
     }
+    // a player's first time: the welcome over the title, gone through with the mouse, and the
+    // title as it was after it
+    host.pre.testing_title();
+    *host.testing_welcome() = Some(Box::new(crate::extras::welcome::Welcome::first()));
+    run(&mut host, 20, Some("welcome-0"));
+    let at = |host: &mut Host, what: &str| host.testing_welcome().as_ref().expect("the welcome is up").testing_at(what);
+    for step in 1..=5 {
+        if step == 2 {
+            let p = at(&mut host, "slate");
+            host.click(p);
+            host.release();
+            assert_eq!(crate::settings::client().theme, crate::skin::stone::Theme::Slate);
+        }
+        if step == 3 {
+            let (was, p) = (crate::settings::client().hud_scale, at(&mut host, "size"));
+            host.click(p);
+            host.drag_to([p[0] - 1.0, p[1]]);
+            host.release();
+            assert!(crate::settings::client().hud_scale > was);
+        }
+        run(&mut host, 6, Some(&format!("welcome-{step}b")));
+        // the title under it hears nothing
+        let p = at(&mut host, "next");
+        host.click(p);
+        host.release();
+        run(&mut host, 6, None);
+        assert_eq!(host.testing_welcome().is_some(), step < 5, "step {step}");
+    }
+    assert!(crate::settings::store_read("welcome.opt").is_some() && crate::settings::store_read("client.opt").is_some());
+    run(&mut host, 10, Some("welcome-after"));
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
     host.pre.testing_station();
     run(&mut host, 300, Some("station"));
     // the login filled in by the keys, the pointer on its button; a new account; a message

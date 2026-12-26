@@ -11,7 +11,7 @@ pub(super) fn official_mail_icon() -> bool {
 /// The windows a key opens straight from play and closes again (`open_window`):
 /// the letter, with Ctrl in the PC interface; the window's name; and the start
 /// menu's message for it (0: the inventory's own, the item menu).
-pub const SHORTCUTS: [(char, &str, u32); 11] = [
+pub const SHORTCUTS: [(char, &str, u32); 12] = [
     ('B', "Inventory", 0x0200_0000),
     ('I', "Abilities", 0x0801_0000),
     ('J', "Quests", 0x0B0A_0000),
@@ -23,12 +23,15 @@ pub const SHORTCUTS: [(char, &str, u32); 11] = [
     ('P', "Auction House", 0xA801_0000),
     (MASTERY, "Class Mastery", 0x0208_0000),
     (FACTIONS, "Factions", 0xAA00_0001),
+    (EXPERIENCE, "Experience", 0xAA00_0002),
 ];
 
-/// The two of `SHORTCUTS` with no letter to go with Ctrl: what stands for theirs.
+/// The three of `SHORTCUTS` with no letter to go with Ctrl: what stands for theirs.
 pub const MASTERY: char = '\u{1}';
 
 pub const FACTIONS: char = '\u{2}';
+
+pub const EXPERIENCE: char = '\u{3}';
 
 /// Not a start menu's: the character's own window (`floats`), or the inventory
 /// where the windows are full pages.
@@ -148,6 +151,11 @@ impl Play {
         if letter == 'P' && !self.has_auctions() {
             self.add_chat("There is no auction house here.".to_string(), [1.0, 0.25, 0.25, 1.0]);
             self.cues.push(crate::sound::Cue::Ui(9));
+            return true;
+        }
+        // the experience, where the windows are full pages: told in the chat
+        if letter == EXPERIENCE && !self.floats_on() {
+            self.tell_xp();
             return true;
         }
         // as a pop-up, or that one away (`floats`)

@@ -23,16 +23,22 @@ pub mod shelf;
 pub mod temper;
 pub mod toast;
 pub mod vitals;
+pub mod welcome;
+pub mod xp;
 
 /// The extras' state, in `Play::extras`.
 #[derive(Default)]
 pub struct Extras {
     pub toasts: toast::Toasts,
     pub vitals: vitals::Vitals,
+    /// How the player's experience goes.
+    pub xp: xp::Tracker,
     /// Which creatures attack on sight.
     pub tempers: temper::Known,
     pub palette: palette::Palette,
     pub menu: Option<actions::Menu>,
+    /// The welcome, brought up again.
+    pub welcome: Option<Box<welcome::Welcome>>,
     /// The pointer (frame points), for what floats.
     pub pointer: Option<[f32; 2]>,
     /// The junk on its way to the merchant (`extrasplay`).

@@ -35,6 +35,7 @@ pub mod standings;
 pub mod swap;
 pub mod training;
 pub mod vault;
+pub mod xp;
 
 use std::collections::BTreeMap;
 
@@ -64,9 +65,10 @@ pub enum Win {
     Find,
     Drops,
     Map,
+    Xp,
 }
 
-pub const WINS: [Win; 22] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Menu, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops, Win::Map];
+pub const WINS: [Win; 23] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Menu, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops, Win::Map, Win::Xp];
 
 impl Win {
     fn key(self) -> &'static str {
@@ -93,6 +95,7 @@ impl Win {
             Win::Find => "find",
             Win::Drops => "drops",
             Win::Map => "map",
+            Win::Xp => "xp",
         }
     }
 
@@ -120,6 +123,7 @@ impl Win {
             Win::Find => "Find",
             Win::Drops => "Drops",
             Win::Map => "Map",
+            Win::Xp => "Experience",
         }
     }
 
@@ -160,6 +164,7 @@ impl Win {
             'P' => Win::Auction,
             crate::play::MASTERY => Win::Mastery,
             crate::play::FACTIONS => Win::Factions,
+            crate::play::EXPERIENCE => Win::Xp,
             _ => return None,
         })
     }
@@ -209,6 +214,7 @@ impl Win {
             Win::Find => ([478.0, 286.0], true),
             Win::Drops => ([292.0, 288.0], true),
             Win::Map => (chart::ROOM, true),
+            Win::Xp => ([430.0, 262.0], true),
         }
     }
 
@@ -226,6 +232,7 @@ impl Win {
             Win::Find => [392.0, 170.0],
             Win::Drops => [276.0, 204.0],
             Win::Map => chart::LEAST,
+            Win::Xp => [390.0, 226.0],
             Win::Bank => [262.0, 116.0],
             Win::Menu => [300.0, 190.0],
             Win::Options => [370.0, 214.0],
@@ -258,6 +265,7 @@ impl Win {
             Win::Drops => [0.70, 0.46],
             // under the target's frame
             Win::Map => [0.42, 0.43],
+            Win::Xp => [0.50, 0.40],
         }
     }
 }
@@ -379,6 +387,8 @@ pub enum Act {
     Drops(drops::Do),
     /// the map's own
     Chart(chart::Do),
+    /// the experience tracker's
+    Xp(xp::Do),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -531,6 +541,7 @@ pub struct Floats {
     pub find: find::Find,
     pub drops: drops::Drops,
     pub chart: chart::Chart,
+    pub xp: xp::XpWnd,
     /// what the server has shown of items last looked over
     pub looked: i64,
     /// how many, asked over them

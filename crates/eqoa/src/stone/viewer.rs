@@ -6,7 +6,7 @@ impl App {
     /// The pointer moved before the world: the login's form lights what is under it.
     pub(super) fn host_hover(&mut self) {
         if let (Some(h), Some(g)) = (self.host.as_mut(), self.gfx.as_ref()) {
-            h.pre.hover(render::ui::frame_from_window((g.config.width, g.config.height), [self.cursor.0 as f32, self.cursor.1 as f32]));
+            h.hover(render::ui::frame_from_window((g.config.width, g.config.height), [self.cursor.0 as f32, self.cursor.1 as f32]));
         }
     }
 

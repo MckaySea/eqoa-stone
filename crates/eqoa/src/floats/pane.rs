@@ -77,7 +77,7 @@ pub fn cross(c: &mut Canvas, close: [f32; 4], k: f32, lit: bool) {
 
 /// A line that fades out to both sides, a small cut stone in its middle where
 /// `stud`.
-fn flourish(c: &mut Canvas, x0: f32, x1: f32, y: f32, k: f32, ink: [f32; 4], left: bool) {
+pub fn flourish(c: &mut Canvas, x0: f32, x1: f32, y: f32, k: f32, ink: [f32; 4], left: bool) {
     let w = x1 - x0;
     if w < 10.0 * k {
         return;

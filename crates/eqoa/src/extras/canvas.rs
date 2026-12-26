@@ -115,6 +115,29 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// A rounded piece of plain colour, whatever the theme makes such pieces of.
+    pub fn raw_round(&mut self, at: [f32; 4], round: f32, c: [f32; 4]) {
+        let color = [c[0], c[1], c[2], c[3] * self.alpha];
+        for (pos, uv) in shape::quads(Shape::Round, at, round) {
+            self.ui.push_whole(Quad { tex: self.white, blend: 3, pos, uv, color, clip: Some(WHOLE) });
+        }
+    }
+
+    /// Words in this very colour, whatever the theme makes of the skin's.
+    pub fn raw_text(&mut self, x: f32, y: f32, scale: f32, c: [f32; 4], s: &str) {
+        self.put(self.font, x, y, scale, c, s);
+    }
+
+    /// A gauge as the HUD's are, `frac` of it full.
+    pub fn gauge(&mut self, [x, y, w, h]: [f32; 4], frac: f32, c: [f32; 4]) {
+        let mut out = Vec::new();
+        crate::skin::paint::raw::bar(&mut out, self.white, x, y, w, h, frac, c);
+        for mut q in out {
+            q.color[3] *= self.alpha;
+            self.ui.push_whole(q);
+        }
+    }
+
     fn put(&mut self, font: usize, x: f32, y: f32, scale: f32, c: [f32; 4], s: &str) {
         let color = [c[0], c[1], c[2], c[3] * self.alpha];
         for q in self.ui.text_quads(font, x, y, scale, color, &wide(s)) {

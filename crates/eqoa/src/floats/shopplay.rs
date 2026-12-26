@@ -464,7 +464,11 @@ impl Play {
         // a menu's own entries, then each menu in it under its name
         fn open(menus: &crate::client_image::Menus, m: usize, trail: &str, depth: usize, entry: &dyn Fn(&crate::client_image::MenuEntry) -> Option<Entry>, out: &mut Vec<Section>) {
             let Some(menu) = menus.list.get(m).filter(|_| depth < 6) else { return };
-            let own: Vec<Entry> = menu.entries.iter().filter(|e| e.msg != 0).filter_map(entry).collect();
+            let mut own: Vec<Entry> = menu.entries.iter().filter(|e| e.msg != 0).filter_map(entry).collect();
+            // the experience tracker's, after the factions'
+            if let (Some(i), Some(n)) = (own.iter().position(|e| e.msg == 0xAA00_0001), super::SHORTCUTS.iter().position(|s| s.0 == super::EXPERIENCE)) {
+                own.insert(i + 1, Entry { text: super::SHORTCUTS[n].1.into(), dim: false, key: super::window_key_name(n), msg: super::SHORTCUTS[n].2, id: 0 });
+            }
             if !own.is_empty() {
                 out.push(Section { title: trail.to_string(), entries: own });
             }

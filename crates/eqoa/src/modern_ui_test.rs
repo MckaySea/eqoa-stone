@@ -2716,3 +2716,146 @@ fn offline_linked_items_png() {
     }
     crate::settings::testing::reset(false);
 }
+
+/// The welcome's steps for the eye, in both themes.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_welcome_png() {
+    use crate::extras::welcome::Welcome;
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    for (name, step, key, theme) in [("play", 0, None, kept.theme), ("look", 1, None, kept.theme), ("size", 2, None, kept.theme), ("combat", 3, None, kept.theme), ("keys", 4, None, kept.theme), ("keys-b", 4, Some("b"), kept.theme), ("look-slate", 1, None, crate::skin::stone::Theme::Slate), ("keys-slate", 4, Some("tab"), crate::skin::stone::Theme::Slate)] {
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        let mut p = build();
+        p.extras.welcome = Some(Box::new(Welcome::testing(step, key)));
+        take(&mut lib, &src, &out, &format!("welcome-{name}"), 1500, p);
+    }
+    crate::settings::testing::reset(false);
+}
+
+/// The experience tracker for the eye: its piece on the HUD, its window's lists, small and
+/// large, in both themes.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_xp_png() {
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    let slate = crate::skin::stone::Theme::Slate;
+    let going = |set: &dyn Fn(&mut Play)| {
+        let mut p = build();
+        let (level, now) = (p.dump.player.level as i64, p.session.now() as i64);
+        p.extras.xp.testing((p.player.server_id as i64, "Tarin"), level, now);
+        (p.dump.player.level, p.dump.player.exp) = (p.extras.xp.level(), p.extras.xp.exp());
+        set(&mut p);
+        p
+    };
+    let wnd = |p: &mut Play, tab: usize| {
+        p.floats.raise(Win::Xp);
+        p.floats.xp.go(tab);
+    };
+    for (name, theme) in [("", kept.theme), ("-slate", slate)] {
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        let mut shot = |n: &str, p: Play| take(&mut lib, &src, &out, &format!("xp-{n}{name}"), 1500, p);
+        shot("hud", going(&|_| {}));
+        shot("spots", going(&|p| {
+            wnd(p, 0);
+            p.extras.float_at = Some([420.0, 150.0]);
+        }));
+        shot("foes", going(&|p| {
+            wnd(p, 1);
+            p.extras.float_at = Some([420.0, 150.0]);
+        }));
+        shot("levels", going(&|p| {
+            wnd(p, 2);
+            p.extras.float_at = Some([250.0, 235.0]);
+        }));
+        shot("small", going(&|p| {
+            wnd(p, 0);
+            p.floats.place(Win::Xp);
+            p.floats.places.insert(Win::Xp, crate::floats::Place { at: [0.5, 0.4], percent: 100, size: Some(Win::Xp.least()) });
+        }));
+        shot("wide", going(&|p| {
+            wnd(p, 0);
+            p.floats.place(Win::Xp);
+            p.floats.places.insert(Win::Xp, crate::floats::Place { at: [0.5, 0.4], percent: 100, size: Some([620.0, 330.0]) });
+        }));
+        shot("new", {
+            let mut p = build();
+            wnd(&mut p, 0);
+            p
+        });
+    }
+    crate::settings::testing::reset(false);
+}
+
+/// The experience tracker by hand: what the server says with a monster dead beside the
+/// player is its, the piece comes and opens the window, its lists and buttons do what they
+/// say, and the key does it too.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_xp_tracker_by_hand() {
+    use crate::extras::xp::need;
+    use crate::floats::{Act, xp::Do};
+    use crate::hudlayout::{Piece, drawn};
+    let mut d = Desk::new();
+    let at = |d: &Desk, a: Act| -> [f32; 2] { mid(d.p.floats.hits.iter().find(|h| h.win == Some(Win::Xp) && h.act == a).unwrap_or_else(|| panic!("{a:?} is not there")).rect) };
+    d.frames(3);
+    assert!(drawn(Piece::Xp).is_none(), "nothing yet, no piece");
+    let level = d.p.dump.player.level as i64;
+    d.p.level_exp(level, 1000);
+    d.frames(1);
+    let start = d.p.extras.xp.xp;
+    // the gnoll falls, and what it was worth comes
+    let me = d.p.last_pos;
+    {
+        let e = d.p.entities.slots[1].as_mut().unwrap();
+        (e.p19, e.actor_pos) = (0, me);
+    }
+    d.p.level_exp(level, 1000 + need(level) / 40);
+    d.frames(3);
+    let t = &d.p.extras.xp;
+    assert_eq!((t.kills, t.xp - start, t.foes[0].name.as_str()), (1, need(level) / 40, "Gnoll Scout"));
+    let piece = drawn(Piece::Xp).expect("its piece is up");
+    // a click on it, and another
+    d.click(mid(piece), false);
+    d.frames(2);
+    assert!(d.p.floats.is_open(Win::Xp));
+    d.p.floats.places.insert(Win::Xp, crate::floats::Place { at: [0.3, 0.3], percent: 100, size: None });
+    d.frames(2);
+    for n in [1, 2, 0] {
+        let tab = at(&d, Act::Tab(n));
+        d.click(tab, false);
+        d.frames(2);
+        assert_eq!(d.p.floats.xp.tab, n);
+    }
+    let spot = at(&d, Act::Xp(Do::Spot(0)));
+    let world = d.p.extras.xp.spots[0].world;
+    d.click(spot, false);
+    d.frames(2);
+    assert!(d.p.map.waypoint(world).is_some(), "a waypoint at the place");
+    let show = at(&d, Act::Xp(Do::Show));
+    d.click(show, false);
+    d.frames(2);
+    assert!(!crate::settings::client().xp_tracker && drawn(Piece::Xp).is_none());
+    d.click(show, false);
+    d.frames(2);
+    assert!(crate::settings::client().xp_tracker && drawn(Piece::Xp).is_some());
+    let over = at(&d, Act::Xp(Do::Reset));
+    d.click(over, false);
+    d.frames(2);
+    assert_eq!((d.p.extras.xp.xp, d.p.extras.xp.spots.len()), (0, 1));
+    // its key, there and back
+    let n = SHORTCUTS.iter().position(|s| s.0 == crate::play::EXPERIENCE).unwrap();
+    assert!(d.p.open_window(n) && !d.p.floats.is_open(Win::Xp));
+    assert!(d.p.open_window(n) && d.p.floats.is_open(Win::Xp));
+    assert!(d.p.floats_escape() && !d.p.floats.is_open(Win::Xp));
+    // without the pop-ups it is told in the chat
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.popups = false));
+    assert!(d.p.open_window(n) && !d.p.floats.is_open(Win::Xp) && d.p.mode == 0);
+    crate::settings::testing::reset(false);
+    crate::hudlayout::testing_reset();
+}

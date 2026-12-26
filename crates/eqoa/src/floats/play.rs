@@ -515,6 +515,7 @@ impl Play {
                     Some(Win::Mastery) => self.floats.mastery.go(t),
                     Some(Win::Auction) => self.floats.house.go(t),
                     Some(Win::Find) => self.floats.find.go(t),
+                    Some(Win::Xp) => self.floats.xp.go(t),
                     _ => (self.floats.book.tab, self.floats.book.top) = (t, 0),
                 }
                 tick(self);
@@ -612,6 +613,7 @@ impl Play {
             Act::Find(d) => self.find_act(d),
             Act::Drops(d) => self.drops_act(d),
             Act::Chart(d) => self.chart_act(d),
+            Act::Xp(d) => self.xp_act(d),
             Act::Shop(d) => self.shop_act(d),
             Act::Swap(d) => self.swap_act(d),
             Act::Escape(d) => self.escape_act(d),
@@ -710,6 +712,7 @@ impl Play {
             Win::Loot => self.floats.loot.top = top,
             Win::Drops => self.floats.drops.top = top,
             Win::Map => self.floats.chart.top = top,
+            Win::Xp => self.floats.xp.top = top,
             // its list's, or that of what is said beside it
             Win::Find if shown.is_some_and(|s| Self::beside_list(&s, from)) => self.floats.find.read_top = top,
             Win::Find => self.floats.find.top = top,
@@ -918,6 +921,7 @@ impl Play {
                 }
             }
             Win::Menu => self.floats.escape.scroll(-by),
+            Win::Xp => self.floats.xp.scroll(-by),
             // over a level or the share it turns that
             Win::Group if matches!(self.floats.hit(f).map(|h| h.act), Some(Act::Level(_) | Act::Step(..))) => {
                 if let Some(Act::Level(n) | Act::Step(n, _)) = self.floats.hit(f).map(|h| h.act) {
@@ -1796,6 +1800,7 @@ impl Play {
             Act::House(d) => self.house_tip(vui, d),
             Act::Drops(d) => self.drops_tip(vui, d),
             Act::Chart(d) => self.chart_tip(d),
+            Act::Xp(d) => self.xp_tip(d),
             Act::Find(d) => self.find_tip(vui, d),
             Act::Train(d) => self.train_tip(vui, d),
             // where someone the group search found is
@@ -2038,6 +2043,7 @@ impl Play {
                         let word = |id: i32| vui.words.get(id, vui.language).trim_end_matches('\0').to_string();
                         fl.training.draw(&mut pane, &self.trainer_data(), &word);
                     }
+                    Win::Xp => fl.xp.draw(&mut pane, &self.extras.xp, clock, crate::settings::client().xp_tracker),
                     Win::Factions => fl.standings.draw(&mut pane, self.faction_follow.name(), now),
                     Win::Mastery => fl.mastery.draw(&mut pane, &self.cm, &crate::floats::mastery::Said { tabs: &tabs, level: pl.level as i32, running: self.cm_wnd.running() }),
                     _ => {}
