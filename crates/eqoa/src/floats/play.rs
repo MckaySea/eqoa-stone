@@ -96,6 +96,10 @@ impl Play {
             Win::Drops => {
                 self.mobwnd.close();
             }
+            Win::Map => {
+                self.floats.chart.quests = false;
+                self.map.close_window();
+            }
             Win::Trade => {
                 if self.npcw.trade_state.with != u32::MAX {
                     self.trade_cancel();
@@ -134,7 +138,7 @@ impl Play {
         Some(self.toggle_float(w))
     }
 
-    fn float_covered(&self, w: Win) -> bool {
+    pub(super) fn float_covered(&self, w: Win) -> bool {
         let Some(k) = self.floats.shown.iter().position(|s| s.win == w) else { return false };
         let a = self.floats.shown[k].rect;
         self.floats.shown[k + 1..].iter().any(|s| s.rect[0] < a[2] && a[0] < s.rect[2] && s.rect[1] < a[3] && a[1] < s.rect[3])
@@ -334,7 +338,7 @@ impl Play {
         };
         State {
             open: ICONS.map(|i| match i {
-                Icon::Map => self.map.open,
+                Icon::Map => self.map.open || self.floats.is_open(Win::Map),
                 Icon::Settings => self.mode == 34 || self.floats.is_open(Win::Options),
                 Icon::Menu => self.mode == 13 || self.floats.is_open(Win::Menu),
                 i => i.float().is_some_and(|w| self.floats.is_open(w)),
@@ -607,6 +611,7 @@ impl Play {
             Act::Loot(d) if !matches!(d, crate::floats::loot::Do::Take(_)) || hit.rect[3] - hit.rect[1] < 20.0 => self.loot_act(d),
             Act::Find(d) => self.find_act(d),
             Act::Drops(d) => self.drops_act(d),
+            Act::Chart(d) => self.chart_act(d),
             Act::Shop(d) => self.shop_act(d),
             Act::Swap(d) => self.swap_act(d),
             Act::Escape(d) => self.escape_act(d),
@@ -704,6 +709,7 @@ impl Play {
             Win::Bank => self.floats.vault.top = top,
             Win::Loot => self.floats.loot.top = top,
             Win::Drops => self.floats.drops.top = top,
+            Win::Map => self.floats.chart.top = top,
             // its list's, or that of what is said beside it
             Win::Find if shown.is_some_and(|s| Self::beside_list(&s, from)) => self.floats.find.read_top = top,
             Win::Find => self.floats.find.top = top,
@@ -733,6 +739,7 @@ impl Play {
                 self.floats.pull(f, [-w, -t, 640.0 + w, 448.0 + t]);
             }
             Act::Scroll(..) => self.scroll_to(f),
+            Act::Chart(crate::floats::chart::Do::Sheet) => self.map.sheet_drag(f),
             Act::Turn => self.floats.doll.turn = h.start + (f[0] - h.from[0]) * 0.022 / h.shown.map_or(1.0, |s| s.k),
             Act::Item(i) | Act::Slot(_, Some(i)) if self.floats.carry.is_none() => {
                 self.floats.carry = self.dump.inventory.items.get(i).map(|it| Carry::Item(it.inv_index));
@@ -790,6 +797,7 @@ impl Play {
                 self.cues.push(Cue::Ui(11));
             }
             Act::Ware(i) => self.buy(i, true),
+            Act::Chart(crate::floats::chart::Do::Sheet) => self.chart_click(h.from),
             Act::Loot(d @ crate::floats::loot::Do::Take(_)) if h.shown.is_some() => self.loot_act(d),
             Act::Vault(i) => {
                 let stack = self.dump.bank.items.items.get(i).is_some_and(|it| it.quantity > 1);
@@ -893,6 +901,14 @@ impl Play {
                 _ if self.floats.drops.sift.open.is_some() => {}
                 _ => self.floats.drops.scroll(-by),
             },
+            Win::Map => {
+                let s = self.floats.shown.iter().find(|s| s.win == w).copied();
+                match self.floats.hit(f).map(|h| h.act) {
+                    Some(Act::Chart(crate::floats::chart::Do::Level(_) | crate::floats::chart::Do::Camps)) => self.chart_act(crate::floats::chart::Do::Level(by)),
+                    _ if s.is_some_and(|s| self.floats.chart.on_list(&s, f)) => self.floats.chart.scroll(-2 * by),
+                    _ => self.map.sheet_wheel(Some(f), lines),
+                }
+            }
             Win::Find => {
                 if self.floats.shown.iter().find(|s| s.win == w).is_some_and(|s| Self::beside_list(s, f)) {
                     self.floats.find.read(-3 * by);
@@ -956,6 +972,10 @@ impl Play {
         let Some(&w) = self.floats.open.last() else { return false };
         // out of what is over its list first
         if w == Win::Drops && self.floats.drops.sift.open.take().is_some() {
+            self.cues.push(Cue::Ui(8));
+            return true;
+        }
+        if w == Win::Map && std::mem::take(&mut self.floats.chart.quests) {
             self.cues.push(Cue::Ui(8));
             return true;
         }
@@ -1580,6 +1600,10 @@ impl Play {
 
     /// The player's own body for the character window (`portrait`), while it is up.
     pub(super) fn frame_doll(&mut self, lib: &esf::Library, g: &mut super::Gpu, now: i64, step: bool) {
+        self.adopt_map();
+        if let Some(ui) = g.renderer.ui.as_mut().filter(|_| self.map.stone.on) {
+            self.map.stone.ready(ui, g.device);
+        }
         if !self.floats.is_open(Win::Character) || !self.floats_shown() {
             if !self.floats.is_open(Win::Character) {
                 self.floats.portrait.rest();
@@ -1712,6 +1736,7 @@ impl Play {
             }
             Act::House(d) => self.house_tip(vui, d),
             Act::Drops(d) => self.drops_tip(vui, d),
+            Act::Chart(d) => self.chart_tip(d),
             Act::Find(d) => self.find_tip(vui, d),
             Act::Train(d) => self.train_tip(vui, d),
             // where someone the group search found is
@@ -1734,6 +1759,7 @@ impl Play {
         self.floats.shown.clear();
         if !self.floats_shown() {
             (self.floats.menu, self.floats.picker, self.floats.carry, self.floats.hold) = (None, None, None, None);
+            self.chart_drawn(None, None);
             return;
         }
         let live = self.floats_live();
@@ -1758,6 +1784,9 @@ impl Play {
             self.floats.escape.set(rows);
         }
         let lent: Vec<u32> = if self.floats.is_open(Win::Trade) { self.npcw.trade_state.mine.iter().map(|o| o.item.inv_index).filter(|&id| crate::inventory::find(&self.npcw.trade_state.inv, id).is_none()).collect() } else { Vec::new() };
+        let places: Vec<(String, bool, bool)> = if self.floats.is_open(Win::Map) && self.floats.chart.places { self.chart_places() } else { Vec::new() };
+        let filters = self.map.has_quest_list().then(crate::floats::chart::filters);
+        let mut sheet = None;
         let mut fl = std::mem::take(&mut self.floats);
         let Some(mut c) = Canvas::new(r) else {
             self.floats = fl;
@@ -1812,6 +1841,7 @@ impl Play {
                     Win::Trade => format!("Trade with {}", self.trade_name()),
                     Win::Loot if !fl.loot.name.is_empty() => fl.loot.name.clone(),
                     Win::Drops => self.mobwnd.said().map_or_else(String::new, |s| s.0.to_string()),
+                    Win::Map if !self.map.stone.said.title.is_empty() => self.map.stone.said.title.clone(),
                     w => w.title().to_string(),
                 };
                 let mut pane = Pane::window(&mut c, &mut hits, s, &title, &note, front == Some(w), p);
@@ -1906,6 +1936,24 @@ impl Play {
                         let said = crate::floats::settings::Said { groups: &crate::options::groups(), sections: &sections, changed: self.options_wnd.changed_pop(&self.options), note: &about, binds: &binds, waiting, now };
                         fl.settings.draw(&mut pane, &said);
                     }
+                    Win::Map => {
+                        let size = self.hud_size;
+                        let said = crate::floats::chart::Said {
+                            said: &self.map.stone.said,
+                            picture: &|px| self.map.stone.picture(px),
+                            snap: &|r| crate::floats::chart::snapped(size, r),
+                            places: &places,
+                            markers: crate::settings::map_markers(),
+                            towns: crate::settings::map_towns(),
+                            filters: filters.clone(),
+                            camps: self.map.camp_level,
+                            level: pl.level as u8,
+                            waypoint: self.map.sheet_world().is_some_and(|(w, _)| self.map.waypoint(w).is_some()),
+                            following: self.map.following(),
+                            group: self.group.in_group && self.group.count() > 1,
+                        };
+                        sheet = Some(fl.chart.draw(&mut pane, &said));
+                    }
                     Win::Find => fl.find.draw(&mut pane, &me, &|it| self.lines_of(vui, it), now),
                     Win::Drops => {
                         let (_, answer) = self.mobwnd.said().unwrap_or_default();
@@ -1940,6 +1988,7 @@ impl Play {
         // what is over them: said, carried, asked
         let p = self.floats.pointer.filter(|_| live);
         let hit = p.and_then(|p| self.floats.hit(p)).filter(|_| !shield && self.floats.carry.is_none());
+        self.chart_drawn(sheet, hit);
         let tip = self.float_tip(vui, hit);
         self.floats.tip = tip.clone();
         if let (Some(t), Some(p)) = (tip, p) {

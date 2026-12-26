@@ -662,10 +662,15 @@ pub fn draw_lines_card(ui: &mut Ui, assets: &crate::ui::UiAssets, vui: &vi::ui::
     }
     let x = x.clamp(win[0][0] + edge, (win[1][0] - edge - w).max(win[0][0] + edge));
     let y = (p[1] - h / 2.0).clamp(win[0][1] + edge, (win[1][1] - edge - h).max(win[0][1] + edge));
+    let stone = super::stone_ui::card_back(ui, white, [x, y, w, h]);
+    if !stone {
     rect(ui, white, [x - 1.0, y - 1.0, x + w + 1.0, y + h + 1.0], OUTLINE);
     rect(ui, white, [x, y, x + w, y + h], CARD_BACK);
+    }
     let mut r = assets.raster(ui);
+    if !stone {
     vui.stretch_blit_ex(&mut r, 61, [x.round() as i32, y.round() as i32], [w.round() as i32, h.round() as i32], 3, 0.75);
+    }
     for (k, (text, color)) in lines.iter().enumerate() {
         let at = [(x + pad).round() as i32, (y + pad + (k as i32 * line) as f32).round() as i32];
         vui.draw_string_ex(&mut r, &vi::ui::wide(text), at[0], at[1], *color, true);

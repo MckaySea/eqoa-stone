@@ -46,6 +46,10 @@ pub(super) fn hover_right(level: i32, dist: f32) -> String {
     }
 }
 
+/// The player's frame's height: the name's own line, the foot of a g and a p in it, over
+/// the three bars.
+const PLAYER_H: f32 = 67.0;
+
 /// The player frame: a compact compass plate at the stock compass's place and
 /// a unit frame beside it (name, level, health, power, experience). The bars
 /// carry their readings centred in them: health and power as the stat
@@ -56,7 +60,7 @@ pub fn player(hud: &mut Hud, r: &mut UiRaster, s: &HudState) -> bool {
         return false;
     }
     let Some((font, white, _)) = fonts(r) else { return false };
-    hud.note(r, [10, 13, 202, 80], Pick::Me);
+    hud.note(r, [10, 13, 202, 83], Pick::Me);
     // the compass is on the minimap's corner in the Stone theme, and the
     // class's emblem in its place (`emblem`)
     if super::stone::on() && s.minimap && s.self_class.is_some() {
@@ -64,7 +68,7 @@ pub fn player(hud: &mut Hud, r: &mut UiRaster, s: &HudState) -> bool {
     } else {
         compass(hud, r, s, white, None);
     }
-    let (x, y, w, h) = (62.0, 14.0, 138.0, 64.0);
+    let (x, y, w, h) = (62.0, 14.0, 138.0, PLAYER_H);
     panel(r, white, x, y, w, h);
     if s.ally.is_some() && s.ally == s.self_id {
         rim(r, white, x, y, w, h, super::paint::FRIEND);
@@ -76,12 +80,12 @@ pub fn player(hud: &mut Hud, r: &mut UiRaster, s: &HudState) -> bool {
     if !name.is_empty() {
         let shown = fit(&r.ui, face, 0.86, name, w - 16.0 - lw);
         if super::stone::on() {
-            super::paint::name(r, x + 8.0, y + 3.4, 0.86, GOLD, &shown);
+            super::paint::name(r, x + 8.0, y + 2.7, 0.84, GOLD, &shown);
         } else {
             text(r, font, x + 7.0, y + 2.5, 0.86, WHITE, &shown);
         }
     }
-    text_right(r, font, x + w - 8.0, y + 3.6, 0.78, if super::stone::on() { WHITE } else { GOLD }, &lvl);
+    text_right(r, font, x + w - 8.0, y + 4.2, 0.74, if super::stone::on() { WHITE } else { GOLD }, &lvl);
     let (bx, bw) = (x + 7.0, w - 14.0);
     // health: the stat channel's numbers when they have arrived (`skin`),
     // else the entity's health of 255 as the stock gauge reads it
@@ -92,22 +96,22 @@ pub fn player(hud: &mut Hud, r: &mut UiRaster, s: &HudState) -> bool {
         let hp = s.self_hp.clamp(0, 255) as u8;
         (hp as f32 / 255.0, format!("{}%", crate::hud::health_percent(hp)))
     };
-    bar_trail(r, white, bx, y + 21.0, bw, 15.0, hp_frac, trail(Whose::Me, hp_frac, s.time_ms), super::stone::health(HP));
-    bar_text(r, font, bx, y + 21.0, bw, 15.0, 0.62, WHITE, &hp_label);
+    bar_trail(r, white, bx, y + 23.4, bw, 13.4, hp_frac, trail(Whose::Me, hp_frac, s.time_ms), super::stone::health(HP));
+    bar_text(r, font, bx, y + 23.4, bw, 13.4, 0.62, WHITE, &hp_label);
     let mf = if s.max_power > 0 { s.power.clamp(0, s.max_power) as f32 / s.max_power as f32 } else { 0.0 };
-    bar(r, white, bx, y + 38.0, bw, 13.0, mf, MP);
+    bar(r, white, bx, y + 38.6, bw, 12.0, mf, MP);
     let ptxt = value_label(s.power, s.max_power);
-    bar_text(r, font, bx, y + 38.0, bw, 13.0, 0.58, WHITE, &ptxt);
+    bar_text(r, font, bx, y + 38.6, bw, 12.0, 0.58, WHITE, &ptxt);
     let (v, _) = crate::hud::exp_gauges(s.level, s.exp);
-    bar(r, white, bx, y + 53.0, bw, 9.0, v, XP);
-    bar_text(r, font, bx, y + 53.0, bw, 9.0, 0.5, WHITE, &exp_label(v));
+    bar(r, white, bx, y + 52.2, bw, 9.4, v, XP);
+    bar_text(r, font, bx, y + 52.2, bw, 9.4, 0.5, WHITE, &exp_label(v));
     true
 }
 
 /// A class's emblem in the frame beside the player's, off the UI's sheet
 /// (`startmenu::class_emblem`).
 fn emblem(r: &mut UiRaster, white: usize, class: Option<i32>) {
-    let (x, y, w, h) = (12.0, 14.0, 47.0, 64.0);
+    let (x, y, w, h) = (12.0, 14.0, 47.0, PLAYER_H);
     panel(r, white, x, y, w, h);
     if let Some(at) = class.and_then(class_emblem) {
         crest(r, at, [x + w / 2.0, y + h / 2.0], [w - 7.0, h - 12.0]);
@@ -286,7 +290,7 @@ fn target_fx(hud: &mut Hud, r: &mut UiRaster, s: &HudState, frame: [f32; 4], fon
 }
 
 /// The target's frame's height: its name, its health and its temper.
-pub(super) const TARGET_H: f32 = 53.0;
+pub(super) const TARGET_H: f32 = 58.0;
 
 /// A face as the game's target box has one, round `at`, `d` across: scowling, plain or
 /// smiling.
@@ -338,24 +342,24 @@ pub fn target(hud: &mut Hud, r: &mut UiRaster, s: &HudState) -> bool {
     let lw = lvl.as_deref().map_or(0.0, |l| width(&r.ui, font, 0.78, l) + 6.0);
     if super::stone::on() {
         // the con's colour in the name itself
-        let shown = fit(&r.ui, name_face(r, font), 0.84, name, w - 20.0 - lw);
-        super::paint::name(r, x + 9.0, y + 3.4, 0.84, if con == GOLD { WHITE } else { con }, &shown);
+        let shown = fit(&r.ui, name_face(r, font), 0.82, name, w - 20.0 - lw);
+        super::paint::name(r, x + 9.0, y + 3.0, 0.82, if con == GOLD { WHITE } else { con }, &shown);
     } else {
         let shown = fit(&r.ui, font, 0.86, name, w - 20.0 - lw);
         text(r, font, x + 9.0, y + 2.5, 0.86, WHITE, &shown);
     }
     if let Some(l) = lvl.as_deref() {
-        text_right(r, font, x + w - 8.0, y + 3.6, 0.78, GOLD, l);
+        text_right(r, font, x + w - 9.0, y + 4.2, 0.74, GOLD, l);
     }
     let hp = s.target_hp.clamp(0, 255) as u8;
     let frac = s.target_hp as f32 / 255.0;
-    bar_trail(r, white, x + 9.0, y + 21.0, w - 18.0, 14.0, frac, trail(Whose::Target(s.target), frac, s.time_ms), if hp == 0 { DIM } else { FOE });
+    bar_trail(r, white, x + 9.0, y + 24.0, w - 18.0, 13.0, frac, trail(Whose::Target(s.target), frac, s.time_ms), if hp == 0 { DIM } else { FOE });
     let pct = format!("{}%", crate::hud::health_percent(hp));
-    bar_text(r, font, x + 9.0, y + 21.0, w - 18.0, 14.0, 0.62, WHITE, &pct);
+    bar_text(r, font, x + 9.0, y + 24.0, w - 18.0, 13.0, 0.62, WHITE, &pct);
     if let Some(t) = s.target_info.filter(|_| hp > 0).map(|f| Temper::of(f, s.target_con)) {
-        face(r, white, [x + 9.5, y + 37.4], 9.6, t);
-        text(r, font, x + 22.5, y + 35.6, 0.66, t.color(), t.word());
-        text_right(r, font, x + w - 9.0, y + 36.3, 0.58, DIM, t.note());
+        face(r, white, [x + 9.5, y + 41.0], 9.4, t);
+        text(r, font, x + 22.5, y + 38.9, 0.62, t.color(), t.word());
+        text_right(r, font, x + w - 9.0, y + 39.6, 0.56, DIM, t.note());
     }
     target_fx(hud, r, s, [x, y, w, h], font, white);
     true

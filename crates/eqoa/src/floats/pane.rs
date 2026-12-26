@@ -247,6 +247,17 @@ impl<'a, 'b> Pane<'a, 'b> {
         self.c.ui.push_whole(render::ui::Quad { tex, blend: 3, pos: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], uv: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], color: [1.0; 4], clip: None });
     }
 
+    /// `at` in the frame's own points, corner to corner.
+    pub fn placed(&self, at: [f32; 4]) -> [f32; 4] {
+        let [x, y, w, h] = self.m(at);
+        [x, y, x + w, y + h]
+    }
+
+    /// The first `uv` of texture `tex` over `at`, the frame's own points corner to corner.
+    pub fn sheet(&mut self, tex: usize, [x0, y0, x1, y1]: [f32; 4], [u, v]: [f32; 2]) {
+        self.c.ui.push_whole(render::ui::Quad { tex, blend: 3, pos: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], uv: [[0.0, 0.0], [u, 0.0], [u, v], [0.0, v]], color: [1.0; 4], clip: None });
+    }
+
     pub fn width(&self, scale: f32, s: &str) -> f32 {
         self.c.width(scale, s)
     }

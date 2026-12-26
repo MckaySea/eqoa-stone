@@ -63,6 +63,8 @@ mod floatsplay;
 mod houseplay;
 #[path = "floats/findplay.rs"]
 mod findplay;
+#[path = "floats/chartplay.rs"]
+mod chartplay;
 #[path = "floats/lootplay.rs"]
 mod lootplay;
 #[path = "floats/settingsplay.rs"]
@@ -13208,7 +13210,7 @@ impl Play {
             quest_marks: quest_marks_of(&self.session, &self.guide, guide_on),
             quest_filters: self.session.quest_marks_offer && self.session.quest_marks_filters && !self.guide_forced,
         };
-        self.map.frame(&cx);
+        self.map.stone_frame(&cx);
         // the minimap where the quick menus are, not under Hide UI
         if self.minimap_up() && !crate::hideui::hidden() {
             let mv = self.mini_view();

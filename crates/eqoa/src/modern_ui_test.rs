@@ -1099,6 +1099,9 @@ struct Desk {
     r: render::Renderer,
     w: crate::walker::Walker,
     now: i64,
+    lib: esf::Library,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
 }
 
 impl Desk {
@@ -1118,9 +1121,19 @@ impl Desk {
         p.attach_ui(&mut r, &device, &queue, render::TARGET_FORMAT, &lib);
         let scene = source.scene(&lib);
         let (w, _, _) = source.walker(&mut lib, &scene).expect("offline world walker");
-        let mut d = Desk { p, r, w, now: 1000 };
+        let mut d = Desk { p, r, w, now: 1000, lib, device, queue };
         d.frames(4);
         d
+    }
+    /// As `frames`, the map's own work with them, as the viewer has them.
+    fn maps(&mut self, n: usize) {
+        for _ in 0..n {
+            self.now += 40;
+            let mut g = Gpu { renderer: &mut self.r, device: &self.device, queue: &self.queue };
+            self.p.frame_doll(&self.lib, &mut g, self.now, true);
+            self.p.hud(self.r.ui.as_mut().expect("disc UI"), &self.w, self.now, glam::Mat4::IDENTITY, SIZE, true);
+            self.p.map_frame(&self.w, &self.lib, &self.device, &self.queue, render::TARGET_FORMAT, SIZE, 0.04, [0.0; 4]);
+        }
     }
     /// The player walks to `by` from where they are: the walk's own place, as a player's
     /// is (`Play::player`'s stays where the server last put them).
@@ -1301,6 +1314,7 @@ fn offline_what_attacks_png() {
     let side = fwd.cross(glam::Vec3::Y);
     for (name, face, con, target, hover) in [("attacks", 0, 1, 0x200, None), ("low", 0, 5, 0x200, None), ("neutral", 2, 3, 0x202, None), ("friend", 4, 2, 0x203, None), ("hover", 0, 1, 0x203, Some((1200.0, 570.0))), ("hover-unknown", 0, 1, 0x203, Some((1880.0, 540.0)))] {
         let mut p = build();
+        p.dump.player.name = "Tarynjopy".into();
         p.group = Default::default();
         p.pet_id = u32::MAX;
         p.session.quest_progress.clear();
@@ -1308,7 +1322,7 @@ fn offline_what_attacks_png() {
             let pos = (at + side * x + fwd * z).to_array();
             net::entity::Entity { id, kind: net::entity::TYPE_CREATURE, p18: 1, p19: 255, model, drawn_model: model, scale: 1.0, pos, actor_pos: pos, creature: Some(net::entity::Creature { name: name.into(), level: 34, ..Default::default() }), ..Default::default() }
         };
-        for (slot, e) in [mob(0x200, "Dread Wolf", WOLF, -3.4, 5.0), mob(0x201, "Dread Wolf", WOLF, -0.9, 9.0), mob(0x202, "Forest Bear", BEAR, 1.6, 6.5), mob(0x203, "Old Bear", BEAR, 4.0, 7.5), mob(0x204, "Strange Wolf", WOLF, 6.0, 9.0)].into_iter().enumerate() {
+        for (slot, e) in [mob(0x200, "goblin novice", WOLF, -3.4, 5.0), mob(0x201, "goblin novice", WOLF, -0.9, 9.0), mob(0x202, "Forest Bear", BEAR, 1.6, 6.5), mob(0x203, "Grizzly pygmy", BEAR, 4.0, 7.5), mob(0x204, "Strange Wolf", WOLF, 6.0, 9.0)].into_iter().enumerate() {
             p.entities.slots[slot + 1] = Some(e);
         }
         p.target = target;
@@ -1316,12 +1330,145 @@ fn offline_what_attacks_png() {
         p.rings.con = Some(con);
         let world = p.player.world;
         p.extras.tempers.at_level(p.dump.player.level as i64);
-        for (n, t) in [("Dread Wolf", 0), ("Forest Bear", 2), ("Old Bear", 4)] {
+        for (n, t) in [("goblin novice", 0), ("Forest Bear", 2), ("Grizzly pygmy", 4)] {
             p.extras.tempers.saw(n, 34, world, Temper::of(t, Some(1)));
         }
         p.pointer = hover;
         take(&mut lib, &src, &out, &format!("temper-{name}"), 1500, p);
     }
+}
+
+/// The map in its window: as it opens, its list of places with the pointer on the world
+/// drawn far, small beside the bags, and in the flat theme.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_map_window_png() {
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let stone = crate::settings::client();
+    let up = |set: &dyn Fn(&mut Play)| {
+        let mut p = build();
+        p.map.budget = Some(std::time::Duration::from_millis(60));
+        p.map.show();
+        set(&mut p);
+        p
+    };
+    let mut shot = |name: &str, p: Play| take(&mut lib, &src, &out, &format!("map-{name}"), 3000, p);
+    shot("open", up(&|p| p.extras.float_at = Some([274.9, 230.7])));
+    shot("places", up(&|p| {
+        p.floats.chart.places = true;
+        p.map.camp_level = Some(16);
+        p.map.zoom_for_test(9);
+        p.extras.float_at = Some([398.0, 210.0]);
+    }));
+    shot("bags", up(&|p| {
+        p.floats.raise(Win::Bags);
+        p.floats.place(Win::Map);
+        p.floats.places.insert(Win::Map, crate::floats::Place { at: [0.2, 0.3], percent: 100, size: Some([392.0, 200.0]) });
+    }));
+    crate::settings::set_client(stone.clone().stone_with(|s| s.theme = crate::skin::stone::Theme::Slate));
+    shot("slate", up(&|_| {}));
+    crate::settings::set_client(stone);
+    crate::settings::testing::reset(false);
+}
+
+/// The map's window by hand: M's page is taken for it and play goes on; dragged, turned
+/// nearer, a waypoint clicked and cleared, a town picked, its own ticks; M again and
+/// Escape put it away; without the pop-ups it is the full page.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_map_in_a_window_by_hand() {
+    use crate::floats::{Act, chart::Do};
+    let mut d = Desk::new();
+    d.p.map.budget = Some(std::time::Duration::from_millis(40));
+    let at = |d: &Desk, a: Do| -> [f32; 2] {
+        let h = d.p.floats.hits.iter().find(|h| h.win == Some(Win::Map) && h.act == Act::Chart(a)).unwrap_or_else(|| panic!("{a:?} is not there"));
+        [(h.rect[0] + h.rect[2]) / 2.0, (h.rect[1] + h.rect[3]) / 2.0]
+    };
+    d.p.map.show();
+    d.maps(6);
+    assert!(d.p.floats.is_open(Win::Map) && !d.p.map.open && d.p.map.stone.on, "a window, and no page");
+    assert!(d.p.look_free() && d.p.minimap_up(), "play goes on, the minimap with it");
+    assert!(!d.p.map.stone.said.title.is_empty() && d.p.map.stone.picture((10, 10)).is_some(), "drawn: {:?}", d.p.map.stone.said);
+    // dragged
+    let was = d.p.map.view_for_test();
+    let mid = at(&d, Do::Sheet);
+    d.drag(mid, [mid[0] + 40.0, mid[1] + 10.0]);
+    d.maps(2);
+    let now = d.p.map.view_for_test();
+    assert!(now.center[0] < was.center[0] && !d.p.map.following(), "{was:?} -> {now:?}");
+    let world = d.p.map.sheet_world().unwrap().0;
+    assert_eq!(d.p.map.waypoint(world), None, "a drag is no click");
+    // the wheel over it, its buttons
+    assert!(d.p.floats_wheel(mid, 2.0, false));
+    d.maps(2);
+    let near = d.p.map.view_for_test();
+    assert!(near.scale < now.scale);
+    let out = at(&d, Do::Zoom(-1));
+    d.click(out, false);
+    d.maps(2);
+    assert!(d.p.map.view_for_test().scale > near.scale);
+    let here = at(&d, Do::Here);
+    d.click(here, false);
+    d.maps(2);
+    assert!(d.p.map.following());
+    // a waypoint where it is clicked, and cleared
+    let spot = [mid[0] + 63.0, mid[1] + 41.0];
+    d.click(spot, false);
+    d.maps(2);
+    assert!(d.p.map.waypoint(world).is_some());
+    let clear = at(&d, Do::Clear);
+    d.click(clear, false);
+    d.maps(2);
+    assert_eq!(d.p.map.waypoint(world), None);
+    assert!(!d.p.floats.hits.iter().any(|h| h.act == Act::Chart(Do::Clear)), "nothing to clear, no button");
+    // its ticks
+    let (m, t) = (crate::settings::map_markers(), crate::settings::map_towns());
+    for a in [Do::Markers, Do::Towns] {
+        let p = at(&d, a);
+        d.click(p, false);
+        d.maps(1);
+    }
+    assert_eq!((crate::settings::map_markers(), crate::settings::map_towns()), (!m, !t));
+    let camps = at(&d, Do::Camps);
+    d.click(camps, false);
+    d.maps(1);
+    assert_eq!(d.p.map.camp_level, Some(d.p.dump.player.level as u8));
+    let more = at(&d, Do::Level(1));
+    d.click(more, false);
+    assert_eq!(d.p.map.camp_level, Some(d.p.dump.player.level as u8 + 1));
+    // a town out of the list
+    let places = at(&d, Do::Places);
+    d.click(places, false);
+    d.maps(2);
+    let row = d.p.chart_places().iter().position(|r| r.1).expect("a town");
+    let town = at(&d, Do::Place(row));
+    d.click(town, false);
+    d.maps(2);
+    assert!(!d.p.map.following(), "at the town");
+    // sized: its picture grows with it, never less than it needs
+    d.p.floats.places.insert(Win::Map, crate::floats::Place { at: [0.5, 0.3], percent: 100, size: Some([700.0, 380.0]) });
+    d.maps(4);
+    let (_, px) = d.p.map.stone.at.unwrap();
+    let (_, uv) = d.p.map.stone.picture(px).unwrap();
+    assert!(uv[0] <= 1.0 && uv[1] <= 1.0 && px.0 > 1200, "{px:?} {uv:?}");
+    // Escape, M, and M again
+    assert!(d.p.floats_escape() && !d.p.floats.is_open(Win::Map) && !d.p.map.stone.on);
+    d.maps(2);
+    d.p.map.show();
+    d.maps(2);
+    assert!(d.p.floats.is_open(Win::Map));
+    d.p.map.show();
+    d.maps(2);
+    assert!(!d.p.floats.is_open(Win::Map) && !d.p.map.open && !d.p.map.stone.on, "M puts it away");
+    // the page, without the pop-ups
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.popups = false));
+    d.p.map.show();
+    d.maps(2);
+    assert!(d.p.map.open && !d.p.floats.is_open(Win::Map));
+    crate::settings::testing::reset(false);
+    crate::hudlayout::testing_reset();
 }
 
 /// What the target's face says is its kind's: the others of its name and level have it,

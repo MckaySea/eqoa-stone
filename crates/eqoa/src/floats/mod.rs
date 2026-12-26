@@ -15,6 +15,7 @@
 pub mod auction;
 pub mod bags;
 pub mod book;
+pub mod chart;
 pub mod count;
 pub mod doll;
 pub mod escape;
@@ -62,9 +63,10 @@ pub enum Win {
     Loot,
     Find,
     Drops,
+    Map,
 }
 
-pub const WINS: [Win; 21] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Menu, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops];
+pub const WINS: [Win; 22] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Menu, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops, Win::Map];
 
 impl Win {
     fn key(self) -> &'static str {
@@ -90,6 +92,7 @@ impl Win {
             Win::Loot => "loot",
             Win::Find => "find",
             Win::Drops => "drops",
+            Win::Map => "map",
         }
     }
 
@@ -116,6 +119,7 @@ impl Win {
             Win::Loot => "Loot",
             Win::Find => "Find",
             Win::Drops => "Drops",
+            Win::Map => "Map",
         }
     }
 
@@ -204,6 +208,7 @@ impl Win {
             Win::Loot => ([206.0, 120.0], false),
             Win::Find => ([478.0, 286.0], true),
             Win::Drops => ([292.0, 288.0], true),
+            Win::Map => (chart::ROOM, true),
         }
     }
 
@@ -220,6 +225,7 @@ impl Win {
             Win::Merchant => [196.0, 128.0],
             Win::Find => [392.0, 170.0],
             Win::Drops => [276.0, 204.0],
+            Win::Map => chart::LEAST,
             Win::Bank => [262.0, 116.0],
             Win::Menu => [300.0, 190.0],
             Win::Options => [370.0, 214.0],
@@ -250,6 +256,8 @@ impl Win {
             Win::Loot => [0.62, 0.44],
             Win::Find => [0.50, 0.40],
             Win::Drops => [0.70, 0.46],
+            // under the target's frame
+            Win::Map => [0.42, 0.43],
         }
     }
 }
@@ -369,6 +377,8 @@ pub enum Act {
     Find(find::Do),
     /// what a creature drops
     Drops(drops::Do),
+    /// the map's own
+    Chart(chart::Do),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -520,6 +530,7 @@ pub struct Floats {
     pub loot: loot::Loot,
     pub find: find::Find,
     pub drops: drops::Drops,
+    pub chart: chart::Chart,
     /// what the server has shown of items last looked over
     pub looked: i64,
     /// how many, asked over them

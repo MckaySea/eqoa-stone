@@ -192,6 +192,7 @@ pub fn clear_band(rects: &[[f32; 4]], corners: [[f32; 2]; 2]) -> [f32; 2] {
 /// keys. In a window too narrow for a row, the title goes under the buttons
 /// and the legend onto as many lines as it needs, from the foot up.
 pub fn draw(r: &mut dyn Raster, vui: &Vui, c: &Chrome) -> Vec<Button> {
+    if let Some(none) = super::stone_ui::take_chrome(c) { return none; }
     let mut hits = Vec::new();
     let [tl, br] = c.corners.map(|p| [p[0].round() as i32, p[1].round() as i32]);
     let (m, line) = (8, r.point_size() + 6);

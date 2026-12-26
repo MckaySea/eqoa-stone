@@ -307,6 +307,8 @@ struct Press {
 
 #[derive(Default)]
 pub struct Map {
+    /// the map as a pop-up window's (Stone UI, a hook)
+    pub stone: stone_ui::Sheet,
     /// up, full screen, with the keys
     pub open: bool,
     view: Option<View>,
@@ -2741,4 +2743,5 @@ pub mod testing {
 
 // Stone UI (hook)
 #[path = "../stone/map.rs"]
-mod stone_ui;
+pub mod stone_ui;
+pub use stone_ui::Said;

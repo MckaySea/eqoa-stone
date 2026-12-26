@@ -2,6 +2,25 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-25 · The map in a window
+
+PC interface only.
+
+- M opens the map in a window like the others: move it by its title, size it by its corner, and
+  keep walking and fighting with it up. M again, Escape or the X puts it away.
+- Drag the map to look around, turn the wheel to zoom, click to put a waypoint. Find Me goes back
+  to where you are, and the map then goes with you.
+- Tick what it shows: markers, towns, quests, and the camps for a level. Places lists the worlds
+  and towns to look at.
+- With a controller, or with pop-up windows turned off, it is the full page as before.
+
+## 2026-12-25 · Room for the names
+
+PC interface only.
+
+- Your own frame and the target's have more room: the foot of a g or a y in a name no longer runs
+  into the health bar, and the line under the target's health is clear of the frame's edge.
+
 ## 2026-12-25 · See which monsters attack on sight
 
 PC interface only.
