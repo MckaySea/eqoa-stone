@@ -1,1 +1,1 @@
-e0bcb63c7fe57e5e346e248518a92f88c564adaa 2026-12-25 Web: a disc read takes its memory first and fills it 16 MB at a time (petition 7131)
+effa7e5663e772080bf4612e8461d3f73a95003a 2026-12-26 Guild and buddy menus act on the one they were opened for

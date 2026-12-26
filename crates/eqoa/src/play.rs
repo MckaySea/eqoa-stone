@@ -31,6 +31,8 @@ mod liveplay;
 mod duelplay;
 #[path = "recordplay.rs"]
 mod recordplay;
+#[path = "guildfinderplay.rs"]
+mod guildfinderplay;
 #[path = "bestiaryplay.rs"]
 mod bestiaryplay;
 #[path = "raidplay.rs"]
@@ -930,6 +932,8 @@ pub struct Play {
     duel: duelplay::Duel,
     /// the combat record and its window (`recordplay`)
     record: recordplay::CombatRecord,
+    /// the guild list and its window (`guildfinderplay`)
+    guild_list: guildfinderplay::GuildList,
     /// the bestiary and its window (`bestiaryplay`)
     bestiary: bestiaryplay::Bestiary,
     /// a raid's state and its loot rolls' pop-up (`raidplay`)
@@ -3693,6 +3697,28 @@ fn off_level(dy: f32) -> f32 {
     ((dy.abs() - SAME_LEVEL) / (OTHER_LEVEL - SAME_LEVEL)).clamp(0.0, 1.0)
 }
 
+/// `off_level`, but 0 for a creature at `at` with nothing of the world between it and the character (`between`): one
+/// up or down a hill, or seen down stairs, is not on another level (petition 7269).
+fn level_off(dy: f32, at: glam::Vec3, between: &mut dyn FnMut(glam::Vec3) -> bool) -> f32 {
+    let off = off_level(dy);
+    if off > 0.0 && between(at) { off } else { 0.0 }
+}
+
+/// Whether the world stands between a character with its feet at `me` and a creature with its feet at `it`: a floor,
+/// a ceiling or a hill's shoulder. Both lines from over the character's head, to the creature's knees and over its
+/// head, meet the world one way or the other (the game's collision is one-sided, `collide_ray_tri`).
+fn world_between(world: &mut vi::world::World<Ee>, me: glam::Vec3, it: glam::Vec3) -> bool {
+    let eye = me + glam::Vec3::Y * 1.8;
+    [0.7, 2.5].into_iter().all(|up| {
+        let at = it + glam::Vec3::Y * up;
+        [(eye, at), (at, eye)].into_iter().any(|(a, b)| {
+            let mut ray = vi::coll::CollRay::<Ee>::default();
+            ray.init(Vect3::of(a.x, a.y, a.z), Vect3::of(b.x, b.y, b.z));
+            world.collide_ray(&mut ray, &mut vi::scene::Filter::new(vi::scene::FilterKind::WalkCamera, -1))
+        })
+    })
+}
+
 /// Where Tab and R1 measure from: the camera (`CycleTarget`, the PS2's), with
 /// the height of the character's `feet`, or the drawn character (the PC
 /// interface's).
@@ -4899,7 +4925,7 @@ impl Play {
         // from here the settings are this character's (`settings`)
         crate::settings::set_character(player.server_id, &dump.player.name);
         let item_quickbar = crate::itemquickbar::ItemQuickbar::load(player.server_id, &dump.player.name);
-        let mut p = Play { from_menu: None, items_due: false, items_alone: false, ctrl: false, cast_bar: Default::default(), extras: Default::default(), floats: Default::default(), allies: Default::default(), option_due: None, session, player, dump, entities: Entities::default(), view_sent: None, last_send: -1, stood_sent: false, last_pos: [0.0; 3], send_interval: 100, puppets: (0..MAX_SLOTS).map(|_| None).collect(), cues: vec![crate::sound::Cue::Named("respawn", 0.4)], weather: Vec::new(), regional: Default::default(), cinder_pool: None, rime: Default::default(), cutscene: Default::default(), scene_mark: None, regional_clock: web_time::Instant::now(), retail_weather: 0, weather_fog: None, abilities: Default::default(), ability_token: 0, presses: Default::default(), hud_menus: Default::default(), bar_hold: None, pc_gems: Default::default(), autocast: Default::default(), macro_gems: Default::default(), macro_run: Default::default(), item_quickbar, slot_asked: None, gear: Default::default(), walks: (0..MAX_SLOTS).map(|_| None).collect(), aloft_vy: vec![None; MAX_SLOTS], airs: vec![Default::default(); MAX_SLOTS], carried: vec![false; MAX_SLOTS], carry_buf: vec![Default::default(); MAX_SLOTS], server_at: vec![None; MAX_SLOTS], actors: vec![None; MAX_SLOTS], actor_passes: vec![false; MAX_SLOTS], shortcuts: (false, false), self_actor: None, actors_in: 0, refresh_collision: false, self_model: None, self_puppet: None, self_shown: true, cam_inside: false, cam_carry: None, chat: Default::default(), typing: None, target: u32::MAX, auto_attack: false, attack: Default::default(), swung: 0, stats: Default::default(), effects: Default::default(), damage: Default::default(), rings: Default::default(), self_at: None, words: None, ui_textures: None, ui_data: None, ui_assets: None, ui_art: None, modules_taken: [false; 2], hud: None, target_info: None, target_title: String::new(), target_guild: String::new(), info_up: false, mob_info: None, talk_held: false, mob_shown_at: None, pet_id: u32::MAX, pet_name: String::new(), info_window: Default::default(), chat_pending: Vec::new(), links: Default::default(), mobwnd: Default::default(), buffs: Default::default(), link_draft: None, event_no: 0, macro_circle: false, button_macro: false, next_links: None, shift: false, wnd_chat: None, hud_last: 0, channel: 0, reply_name: String::new(), mode: 0, dialogs: Default::default(), priv_chat: Default::default(), response: Default::default(), pending_box: None, world_change: None, arrival: Vec::new(), group: Default::default(), mbox: Default::default(), trails: Default::default(), trail_strips: Vec::new(), race_cams: None, light: Default::default(), cam_preset: Default::default(), cam_saved: Default::default(), cam_entered: false, race_framed: false, race_frame_due: Vec::new(), death: None, fade: Default::default(), dead_casters: Vec::new(), death_ms: 0, death_eye: None, start: None, quit: false, booted: false, disconnected: None, hc_fall: None, start_open: None, start_keys: Vec::new(), emote: None, edit: Default::default(), edit_keys: Vec::new(), who: Default::default(), who_wnd: Default::default(), who_open: false, search_mode: false, search: Default::default(), who_keys: Vec::new(), who_tell: None, edit_typed: 0, spells: None, projectiles: Default::default(), casts: Vec::new(), petart: Default::default(), pet_tops: Default::default(), spell_ids: vec![None; MAX_SLOTS], spell_rand: Rand(1), book: Default::default(), book_open: false, book_keys: Vec::new(), items: Default::default(), waiting: false, quests: Default::default(), quest_log: Default::default(), quest_open: false, quest_from_hud: false, quest_keys: Vec::new(), guide: Default::default(), server_quests: false, guide_from: None, guide_forced: std::env::var_os("EQOA_QUEST_GUIDE").is_some(), trainer: Default::default(), trainer_open: false, trainer_refresh: false, trainer_keys: Vec::new(), cm: Default::default(), cm_wnd: Default::default(), cm_wait_since: None, cm_open: false, cm_msgs: Vec::new(), cm_keys: Vec::new(), factions: Default::default(), faction_wnd: Default::default(), faction_open: false, faction_keys: Vec::new(), faction_follow: Default::default(), faction_heard: None, npcw: Default::default(), options: crate::options::GameOptions { compact: std::env::var_os("EQOA_SOFT_KEYBOARD").is_none() as u8, ..Default::default() }, options_wnd: Default::default(), sound_ops: Vec::new(), apply_camera: false, filters_sent: None, shouts_told: false, shouts_dropped: false, chat_unsent: 0, reopened: 0, buddies: Default::default(), buddy_wnd: crate::social::BuddyList::new(0), ignore: Default::default(), ignore_wnd: crate::social::IgnoreList::new(0), panel_open: false, pc_windows: Default::default(), hud_cursor: Default::default(), panel_keys: Vec::new(), controls_open: false, guild: Default::default(), guild_cmds: Default::default(), guild_wnd: Default::default(), guild_open: None, guild_keys: Vec::new(), craft: Default::default(), recipe_wnd: Default::default(), exp_wnd: Default::default(), craft_keys: Vec::new(), craft_outs: Vec::new(), mail: Default::default(), support: Default::default(), bank: Default::default(), autorun: false, following: false, follow_id: u32::MAX, cast_window: (0, 0), rooted: false, ride: None, locks: (true, true), aim_hold: false, aim_at: 0, manual_on: false, reticle_alpha: F::new(0.5), pad_mode: 0, last_group: false, keyboard: true, touched: false, hud_size: (640, 480), rumbles: Vec::new(), glyphs: Default::default(), bars: Vec::new(), bar_follow: None, wheel: 0.0, key_queue: Default::default(), held: None, quick: Default::default(), quick_held: None, alarm: Default::default(), quick_typed: (0, 0), map: Default::default(), loading: Default::default(), speed, walk_speed: 3.0, drawn: 0, far_last: 0, fish: Default::default(), admin: Default::default(), live: Default::default(), duel: Default::default(), record: Default::default(), bestiary: Default::default(), raid: Default::default(), meter: Default::default(), merc: Default::default(), dyepick: Default::default(), stat_panel: None, focus: None, freecam_seen: false, freecam_key: None, pointer: None, pointer_view: None, coach_talk: None, self_name_at: None, fp_body_eye: None, fp_body_said: None, acct: Default::default() };
+        let mut p = Play { from_menu: None, items_due: false, items_alone: false, ctrl: false, cast_bar: Default::default(), extras: Default::default(), floats: Default::default(), allies: Default::default(), option_due: None, session, player, dump, entities: Entities::default(), view_sent: None, last_send: -1, stood_sent: false, last_pos: [0.0; 3], send_interval: 100, puppets: (0..MAX_SLOTS).map(|_| None).collect(), cues: vec![crate::sound::Cue::Named("respawn", 0.4)], weather: Vec::new(), regional: Default::default(), cinder_pool: None, rime: Default::default(), cutscene: Default::default(), scene_mark: None, regional_clock: web_time::Instant::now(), retail_weather: 0, weather_fog: None, abilities: Default::default(), ability_token: 0, presses: Default::default(), hud_menus: Default::default(), bar_hold: None, pc_gems: Default::default(), autocast: Default::default(), macro_gems: Default::default(), macro_run: Default::default(), item_quickbar, slot_asked: None, gear: Default::default(), walks: (0..MAX_SLOTS).map(|_| None).collect(), aloft_vy: vec![None; MAX_SLOTS], airs: vec![Default::default(); MAX_SLOTS], carried: vec![false; MAX_SLOTS], carry_buf: vec![Default::default(); MAX_SLOTS], server_at: vec![None; MAX_SLOTS], actors: vec![None; MAX_SLOTS], actor_passes: vec![false; MAX_SLOTS], shortcuts: (false, false), self_actor: None, actors_in: 0, refresh_collision: false, self_model: None, self_puppet: None, self_shown: true, cam_inside: false, cam_carry: None, chat: Default::default(), typing: None, target: u32::MAX, auto_attack: false, attack: Default::default(), swung: 0, stats: Default::default(), effects: Default::default(), damage: Default::default(), rings: Default::default(), self_at: None, words: None, ui_textures: None, ui_data: None, ui_assets: None, ui_art: None, modules_taken: [false; 2], hud: None, target_info: None, target_title: String::new(), target_guild: String::new(), info_up: false, mob_info: None, talk_held: false, mob_shown_at: None, pet_id: u32::MAX, pet_name: String::new(), info_window: Default::default(), chat_pending: Vec::new(), links: Default::default(), mobwnd: Default::default(), buffs: Default::default(), link_draft: None, event_no: 0, macro_circle: false, button_macro: false, next_links: None, shift: false, wnd_chat: None, hud_last: 0, channel: 0, reply_name: String::new(), mode: 0, dialogs: Default::default(), priv_chat: Default::default(), response: Default::default(), pending_box: None, world_change: None, arrival: Vec::new(), group: Default::default(), mbox: Default::default(), trails: Default::default(), trail_strips: Vec::new(), race_cams: None, light: Default::default(), cam_preset: Default::default(), cam_saved: Default::default(), cam_entered: false, race_framed: false, race_frame_due: Vec::new(), death: None, fade: Default::default(), dead_casters: Vec::new(), death_ms: 0, death_eye: None, start: None, quit: false, booted: false, disconnected: None, hc_fall: None, start_open: None, start_keys: Vec::new(), emote: None, edit: Default::default(), edit_keys: Vec::new(), who: Default::default(), who_wnd: Default::default(), who_open: false, search_mode: false, search: Default::default(), who_keys: Vec::new(), who_tell: None, edit_typed: 0, spells: None, projectiles: Default::default(), casts: Vec::new(), petart: Default::default(), pet_tops: Default::default(), spell_ids: vec![None; MAX_SLOTS], spell_rand: Rand(1), book: Default::default(), book_open: false, book_keys: Vec::new(), items: Default::default(), waiting: false, quests: Default::default(), quest_log: Default::default(), quest_open: false, quest_from_hud: false, quest_keys: Vec::new(), guide: Default::default(), server_quests: false, guide_from: None, guide_forced: std::env::var_os("EQOA_QUEST_GUIDE").is_some(), trainer: Default::default(), trainer_open: false, trainer_refresh: false, trainer_keys: Vec::new(), cm: Default::default(), cm_wnd: Default::default(), cm_wait_since: None, cm_open: false, cm_msgs: Vec::new(), cm_keys: Vec::new(), factions: Default::default(), faction_wnd: Default::default(), faction_open: false, faction_keys: Vec::new(), faction_follow: Default::default(), faction_heard: None, npcw: Default::default(), options: crate::options::GameOptions { compact: std::env::var_os("EQOA_SOFT_KEYBOARD").is_none() as u8, ..Default::default() }, options_wnd: Default::default(), sound_ops: Vec::new(), apply_camera: false, filters_sent: None, shouts_told: false, shouts_dropped: false, chat_unsent: 0, reopened: 0, buddies: Default::default(), buddy_wnd: crate::social::BuddyList::new(0), ignore: Default::default(), ignore_wnd: crate::social::IgnoreList::new(0), panel_open: false, pc_windows: Default::default(), hud_cursor: Default::default(), panel_keys: Vec::new(), controls_open: false, guild: Default::default(), guild_cmds: Default::default(), guild_wnd: Default::default(), guild_open: None, guild_keys: Vec::new(), craft: Default::default(), recipe_wnd: Default::default(), exp_wnd: Default::default(), craft_keys: Vec::new(), craft_outs: Vec::new(), mail: Default::default(), support: Default::default(), bank: Default::default(), autorun: false, following: false, follow_id: u32::MAX, cast_window: (0, 0), rooted: false, ride: None, locks: (true, true), aim_hold: false, aim_at: 0, manual_on: false, reticle_alpha: F::new(0.5), pad_mode: 0, last_group: false, keyboard: true, touched: false, hud_size: (640, 480), rumbles: Vec::new(), glyphs: Default::default(), bars: Vec::new(), bar_follow: None, wheel: 0.0, key_queue: Default::default(), held: None, quick: Default::default(), quick_held: None, alarm: Default::default(), quick_typed: (0, 0), map: Default::default(), loading: Default::default(), speed, walk_speed: 3.0, drawn: 0, far_last: 0, fish: Default::default(), admin: Default::default(), live: Default::default(), duel: Default::default(), record: Default::default(), guild_list: Default::default(), bestiary: Default::default(), raid: Default::default(), meter: Default::default(), merc: Default::default(), dyepick: Default::default(), stat_panel: None, focus: None, freecam_seen: false, freecam_key: None, pointer: None, pointer_view: None, coach_talk: None, self_name_at: None, fp_body_eye: None, fp_body_said: None, acct: Default::default() };
         p.take_abilities();
         p.npcw_world_entry();
         // world entry: LoadModels and StreamFillCache under the loading screen
@@ -4929,6 +4955,7 @@ impl Play {
         self.duel_menu_again();
         // and the combat record's, if its offer did
         self.record_menu_again();
+        self.guild_list_menu_again(); // and the guild list's
         self.bestiary_menu_again(); // and the bestiary's
         self.raid_menu_again();
         self.merc_menu_again();
@@ -5018,6 +5045,8 @@ impl Play {
         let now = self.session.now();
         // the loading screen's gears, turning by the clock (`SetTime(now)`)
         self.loading.frame(lib, g.renderer, g.device, g.queue, now as i64);
+        // a form's emotes on any server of ours (`raceemote::set_ours`)
+        crate::raceemote::set_ours(self.session.race_options.is_some());
         self.grant_walker(walker, lib);
         // Freecam (`freecam`): none while dead; a change said
         if crate::freecam::on() && self.is_dead() {
@@ -5307,6 +5336,8 @@ impl Play {
                 Event::Opcode { op: net::session::OP_RACE_LABELS_DATA, data } => crate::racelabel::take(&data),
                 // the combat record (`recordplay`)
                 Event::Opcode { op: net::session::OP_COMBAT_RECORD_DATA, data } => self.record_data(&data),
+                // the guild list (`guildfinderplay`)
+                Event::Opcode { op: net::session::OP_GUILD_FINDER_DATA, data } => self.guild_list_data(&data),
                 // the bestiary's pages (`bestiaryplay`)
                 Event::Opcode { op: net::session::OP_BESTIARY_DATA, data } => self.bestiary_data(&data),
                 // the merc's windows (`mercplay`, `mercwnd`)
@@ -5897,6 +5928,7 @@ impl Play {
         self.agree_quests();
         self.guide_wait(now);
         self.record_menu(); // Character > Combat Record once the server offers it
+        self.guild_list_menu(); // Community > Guild > Guild List, the same
         self.bestiary_menu(); // Character > Bestiary once the server offers it
         self.agree_raid();
         self.raid_menu(); // Community > Group > Raid once the server offers it
@@ -7031,25 +7063,27 @@ impl Play {
     /// a narrower one draws it at the game's (Vert+).
     ///
     /// Not the PS2's: a creature on another level than the character's
-    /// `feet` (`off_level`) comes after those on it, so a press does not
-    /// take one through the floor first.
-    pub fn cycle_target(&mut self, group: bool, eye: glam::Vec3, dir: glam::Vec3, feet: f32, game: glam::Mat4, view_proj: glam::Mat4) {
-        self.cycle_target_with(group, CycleFrom::Camera { eye, dir, feet }, game, view_proj);
+    /// `feet` (`off_level`) with the world `between` them comes after those
+    /// on it, so a press does not take one through the floor first.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cycle_target(&mut self, group: bool, eye: glam::Vec3, dir: glam::Vec3, feet: f32, game: glam::Mat4, view_proj: glam::Mat4, between: &mut dyn FnMut(glam::Vec3) -> bool) {
+        self.cycle_target_with(group, CycleFrom::Camera { eye, dir, feet }, game, view_proj, between);
     }
 
     /// The PC interface's Tab and R1 (PR #23): ahead of the character along
     /// the camera's centre ray, so the camera's zoom does not change the
     /// pick. Measured from the drawn character, not the camera: a creature
     /// between the camera and the character, or behind the character, is
-    /// passed over. One on another level (`off_level`) comes after those on
-    /// the character's, and only its height off the centre line counts (y
-    /// squared): a camera tilted down looks through the floor, and must not
-    /// put those under it before those ahead. L1 is `cycle_target`'s.
-    pub fn cycle_target_from_character(&mut self, group: bool, body: &WalkPhysics<Ee>, game: glam::Mat4, view_proj: glam::Mat4) {
-        self.cycle_target_with(group, CycleFrom::Character(body), game, view_proj);
+    /// passed over. One on another level (`off_level`, the world `between`)
+    /// comes after those on the character's, and only its height off the
+    /// centre line counts (y squared): a camera tilted down looks through the
+    /// floor, and must not put those under it before those ahead. L1 is
+    /// `cycle_target`'s.
+    pub fn cycle_target_from_character(&mut self, group: bool, body: &WalkPhysics<Ee>, game: glam::Mat4, view_proj: glam::Mat4, between: &mut dyn FnMut(glam::Vec3) -> bool) {
+        self.cycle_target_with(group, CycleFrom::Character(body), game, view_proj, between);
     }
 
-    fn cycle_target_with(&mut self, group: bool, from: CycleFrom, game: glam::Mat4, view_proj: glam::Mat4) {
+    fn cycle_target_with(&mut self, group: bool, from: CycleFrom, game: glam::Mat4, view_proj: glam::Mat4, between: &mut dyn FnMut(glam::Vec3) -> bool) {
         let me = self.self_id32();
         let mut members: Vec<u32> = self.group.members[..self.group.count()].iter().map(|m| m.id).collect();
         // a raid group's others the client can see (the Raid List). With
@@ -7128,7 +7162,7 @@ impl Play {
                         d2.sqrt() / 50.0 * 0.35
                     } else {
                         d2.sqrt() / 50.0 * 0.35 + x * x
-                    } + off_level(pos.y - feet) * OTHER_LEVEL_SCORE;
+                    } + level_off(pos.y - feet, pos, between) * OTHER_LEVEL_SCORE;
                     cand.push((score + if dead { 2.0 } else { 0.0 }, e.id));
                     continue;
                 }
@@ -7152,7 +7186,7 @@ impl Play {
             if !near && !inside {
                 continue;
             }
-            let off = off_level(offset.y);
+            let off = level_off(offset.y, pos, between);
             let score = if near {
                 0.0
             } else if d2 < 25.0 {
@@ -7202,22 +7236,25 @@ impl Play {
     /// drawn (`walker.view(aspect)`). The PC interface measures from the
     /// character instead (`cycle_target_from_character`); the Controller
     /// interface keeps the PS2's camera.
-    pub fn cycle_target_from(&mut self, group: bool, walker: &Walker, aspect: f32) {
+    pub fn cycle_target_from(&mut self, group: bool, walker: &mut Walker, aspect: f32) {
         let (drawn, view) = walker.view(aspect);
         let (game, _) = walker.game_view(4.0 / 3.0);
+        let eye = walker.eye_position();
+        let dir = glam::Vec3::from(walker.eye.direction.to_array());
+        let me = glam::Vec3::from(walker.cam.walk.phys.smooth_location().to_array());
+        let world = &mut walker.scene;
+        let mut between = |it: glam::Vec3| world_between(world, me, it);
         if crate::settings::pc_mode() {
-            self.cycle_target_from_character(group, &walker.cam.walk.phys, game * view, drawn * view);
+            self.cycle_target_from_character(group, &walker.cam.walk.phys, game * view, drawn * view, &mut between);
         } else {
-            let dir = glam::Vec3::from(walker.eye.direction.to_array());
-            let feet = walker.cam.walk.phys.smooth_location().to_array()[1];
-            self.cycle_target(group, walker.eye_position(), dir, feet, game * view, drawn * view);
+            self.cycle_target(group, eye, dir, me.y, game * view, drawn * view, &mut between);
         }
     }
 
     /// `VIWndGame::OnKeyDown`'s L1 and R1 in play (` and Tab on the
     /// keyboard): the cycle and the hold begun (`m_p03C`, `m_p040`): still
     /// held 300 ms on, the manual camera (`manual_frame`).
-    pub fn target_key(&mut self, group: bool, walker: &Walker, aspect: f32) {
+    pub fn target_key(&mut self, group: bool, walker: &mut Walker, aspect: f32) {
         self.cycle_target_from(group, walker, aspect);
         self.aim_hold = true;
         self.aim_at = self.session.now();
@@ -8703,6 +8740,9 @@ impl Play {
         if self.record_owns() {
             return self.record_point(f);
         }
+        if self.guild_list_owns() {
+            return self.guild_list_point(f);
+        }
         if self.bestiary_owns() {
             return self.bestiary_point(f);
         }
@@ -9800,6 +9840,10 @@ impl Play {
         }
         if self.record_owns() {
             self.record_key(key, down);
+            return true;
+        }
+        if self.guild_list_owns() {
+            self.guild_list_key(key, down);
             return true;
         }
         if self.bestiary_owns() {
@@ -11358,10 +11402,16 @@ impl Play {
         self.mode == 2 && self.edit.inline_chat
     }
 
-    /// A physical controller opened a chat editor in a browser with a touch keyboard.
-    #[cfg(target_arch = "wasm32")]
+    /// A physical controller opened a chat editor where the device has its own
+    /// keyboard on screen (a touch browser, or Android): the game's letter
+    /// grid for the pad, and no device keyboard until the text is touched.
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     pub fn note_controller_chat(&mut self) -> bool {
-        if self.mode != 2 || self.edit.purpose != 0x0B0F_0000 || !crate::web::has_touch_keyboard() {
+        #[cfg(target_arch = "wasm32")]
+        let touch_keyboard = crate::web::has_touch_keyboard();
+        #[cfg(target_os = "android")]
+        let touch_keyboard = true;
+        if self.mode != 2 || self.edit.purpose != 0x0B0F_0000 || !touch_keyboard {
             return false;
         }
         self.edit.controller_chat = true;
@@ -11369,12 +11419,12 @@ impl Play {
         true
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     pub fn controller_chat(&self) -> bool {
         self.mode == 2 && self.edit.controller_chat
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     pub fn controller_chat_text_at(&self, at: [f32; 2]) -> bool {
         self.controller_chat()
             && self.pc_windows.input(self.pc_window().map(|(id, _)| id), at).is_some_and(|point| self.edit.text_contains(point))
@@ -11540,6 +11590,10 @@ impl Play {
         }
         // Character > Combat Record (`recordplay`)
         if self.record_action(id) {
+            return;
+        }
+        // Community > Guild > Guild List (`guildfinderplay`)
+        if self.guild_list_action(id) {
             return;
         }
         // Character > Bestiary (`bestiaryplay`)
@@ -13018,6 +13072,7 @@ impl Play {
             || (self.fishing_owns() && self.fishing_typing())
             || (self.admin_owns() && self.admin_typing())
             || (self.lfg_owns() && self.lfg_typing())
+            || (self.guild_list_owns() && self.guild_list_typing())
             || (self.merc_win_owns() && self.merc_win_typing())
     }
 
@@ -13103,8 +13158,8 @@ impl Play {
                     self.edit.set_text(&crate::ui::wide(&format!("/t {name} ")));
                 }
                 BuddyUp::Mail(name) => self.buddy_mail(name),
-                BuddyUp::Remove(n) => {
-                    if let Some(req) = self.buddies.remove(n) {
+                BuddyUp::Remove(id) => {
+                    if let Some(req) = self.buddies.remove_id(id) {
                         self.session.send(&req);
                     }
                 }
@@ -13605,11 +13660,16 @@ impl Play {
         // VIWndEdit::OnDrawSelf's `sPadOnly`: a keyboard in use and the
         // options' Soft Keyboard on show the compact face
         let compact = crate::editbox::compact_face(self.keyboard, self.options.compact != 0);
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         let compact = compact && !self.controller_chat();
         // a macro's lines (`quickchat`): the face of whichever was pressed
         // last, so a controller has its keys though `/macro` was typed
         let compact = compact && (self.keyboard || !self.quick.macro_typing());
+        // Android: with the phone's own keyboard up for the chat line, the
+        // game's letter grid is not drawn with it (petition 7091: "both phones
+        // keyboard and game keyboard comes up during chatting")
+        #[cfg(target_os = "android")]
+        let compact = compact || (self.mode == 2 && self.edit.purpose == 0x0B0F_0000 && crate::android::keyboard_height() > 0);
         crate::editbox::set_pad_only(compact);
         let under_liquid = walker.cam.walk.is_under_liquid();
         let (start_stats, start_loc) = self.start_view(walker);
@@ -14000,6 +14060,7 @@ impl Play {
             self.run_class_mastery(vui, &mut r);
             self.run_factions(vui, &mut r);
             self.run_record(vui, &mut r);
+            self.run_guild_list(vui, &mut r);
             self.run_bestiary(vui, &mut r);
             self.run_merc_windows(vui, &mut r);
             self.run_dyepick(vui, &mut r);
@@ -14277,6 +14338,7 @@ impl Play {
             } else {
                 crate::hudlayout::set_buttons(Vec::new());
             }
+            self.draw_gem_tooltip(vui, &mut r, size);
             if self.handles_up() {
                 // (each frame: a piece can come under a still mouse)
                 crate::hudlayout::hover(self.extras.pointer.filter(|&f| !self.links.covers(f) && self.floats.hold.is_none() && !self.floats.covers(f)), now as i64);
@@ -14659,6 +14721,7 @@ impl Play {
             40 => "Class Mastery",
             41 => "Factions",
             recordplay::MODE => "Character Record",
+            guildfinderplay::MODE => crate::guildfinder::TITLE,
             bestiaryplay::MODE => "Bestiary",
             crate::memoryboard::MODE => "Board of Memories",
             // The model preview uses the disc's frame coordinates.
@@ -16975,9 +17038,9 @@ mod commands {
         p.entities.slots[1] = Some(creature(0x0010_1076, 0, [0.0, 0.0, -10.0], "Ice Statue"));
         let proj = glam::camera::rh::proj::directx::perspective(45f32.to_radians(), 4.0 / 3.0, 0.3, 6000.0);
         let vp = proj * glam::camera::rh::view::look_to_mat4(glam::Vec3::ZERO, glam::Vec3::NEG_Z, glam::Vec3::Y);
-        p.cycle_target(false, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, vp, vp);
+        p.cycle_target(false, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, vp, vp, &mut |_| true);
         assert_eq!(p.target, 0x0010_1076, "R1: the statue");
-        p.cycle_target(false, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, vp, vp);
+        p.cycle_target(false, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, vp, vp, &mut |_| true);
         assert_eq!(p.target, 0x0010_1076, "R1 again: still the only one with an actor");
         // a click a unit up its upright
         let c = vp * glam::Vec4::new(0.0, 1.0, -10.0, 1.0);
@@ -17542,7 +17605,7 @@ mod commands {
         let cycle = |p: &mut Play, group: bool| -> Vec<u32> {
             (0..6)
                 .map(|_| {
-                    p.cycle_target(group, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, m, m);
+                    p.cycle_target(group, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, m, m, &mut |_| true);
                     p.target
                 })
                 .collect()
@@ -17632,7 +17695,7 @@ mod commands {
             p.target = u32::MAX;
             (0..4)
                 .map(|_| {
-                    p.cycle_target(false, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, game, drawn);
+                    p.cycle_target(false, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, game, drawn, &mut |_| true);
                     p.target
                 })
                 .collect()
@@ -17687,12 +17750,12 @@ mod commands {
             p.select_target(1);
             assert_eq!(p.target, 0x100, "start on self");
             for id in expected {
-                p.cycle_target_from_character(false, &cam.walk.phys, game, drawn);
+                p.cycle_target_from_character(false, &cam.walk.phys, game, drawn, &mut |_| true);
                 assert_eq!(p.target, id, "heading {heading}, camera orbit {orbit}, distance {zoom}");
             }
             if orbit == 0.0 {
                 p.entities.slots[1] = None;
-                p.cycle_target_from_character(false, &cam.walk.phys, game, drawn);
+                p.cycle_target_from_character(false, &cam.walk.phys, game, drawn, &mut |_| true);
                 assert_eq!(p.target, u32::MAX, "no eligible target ahead of the player");
             }
         }
@@ -17778,11 +17841,11 @@ mod commands {
         p.entities.slots[1] = Some(cycle_creature(player_ray, (origin + forward * 20.0).to_array(), true));
         // Below and just behind the character on a slope, yet in front of the camera.
         p.entities.slots[2] = Some(cycle_creature(0x303, (origin + Vec3::new(0.0, -2.0, -0.3)).to_array(), true));
-        p.cycle_target_from_character(false, &body, vp, vp);
+        p.cycle_target_from_character(false, &body, vp, vp, &mut |_| true);
         assert_eq!(p.target, player_ray);
-        p.cycle_target_from_character(false, &body, vp, vp);
+        p.cycle_target_from_character(false, &body, vp, vp, &mut |_| true);
         assert_eq!(p.target, camera_ray, "the off-axis target is still in the cycle");
-        p.cycle_target_from_character(false, &body, vp, vp);
+        p.cycle_target_from_character(false, &body, vp, vp, &mut |_| true);
         assert_eq!(p.target, player_ray, "the target downhill behind the player stays out of the cycle");
     }
 
@@ -17825,9 +17888,9 @@ mod commands {
                     .iter()
                     .map(|_| {
                         if pc {
-                            p.cycle_target_from_character(false, &body, vp, vp);
+                            p.cycle_target_from_character(false, &body, vp, vp, &mut |_| true);
                         } else {
-                            p.cycle_target(false, eye, forward, origin.y, vp, vp);
+                            p.cycle_target(false, eye, forward, origin.y, vp, vp, &mut |_| true);
                         }
                         p.target
                     })
@@ -17842,6 +17905,36 @@ mod commands {
             }
         }
         assert_eq!([0.0, 3.0, -4.5, 6.0, -40.0].map(off_level), [0.0, 0.0, 0.5, 1.0, 1.0]);
+    }
+
+    /// Petition 7269: one up a hill, nothing of the world between, is not on
+    /// another floor: the nearest is taken first. The control: the same
+    /// creature with the world between comes after the farther one.
+    #[test]
+    fn tab_and_r1_take_the_nearest_up_a_hill() {
+        use glam::Vec3;
+        let origin = Vec3::new(10.0, 20.0, 30.0);
+        let body = WalkPhysics { position: v3(origin.to_array()), ..Default::default() };
+        let (uphill, level) = (0x401, 0x402);
+        let all = [(uphill, [0.0, 8.0, 16.0]), (level, [0.0, 0.0, 30.0])];
+        let forward = Vec3::Z;
+        let eye = origin + Vec3::Y * 1.5 - forward * 12.0;
+        let view = glam::camera::rh::view::look_to_mat4(eye, forward, Vec3::Y);
+        let vp = crate::walker::projection_to(4.0 / 3.0, 6000.0) * view;
+        for pc in [true, false] {
+            for (hidden, first) in [(false, uphill), (true, level)] {
+                let mut p = play();
+                for (slot, (id, at)) in all.into_iter().enumerate() {
+                    p.entities.slots[slot] = Some(cycle_creature(id, (origin + Vec3::from(at)).to_array(), true));
+                }
+                if pc {
+                    p.cycle_target_from_character(false, &body, vp, vp, &mut |_| hidden);
+                } else {
+                    p.cycle_target(false, eye, forward, origin.y, vp, vp, &mut |_| hidden);
+                }
+                assert_eq!(p.target, first, "PC {pc}, hidden {hidden}");
+            }
+        }
     }
 
     /// The raid list's: the wholeness of the roster, what a click may target, L1's
@@ -17874,7 +17967,7 @@ mod commands {
             let m = crate::walker::projection_to(4.0 / 3.0, 6000.0) * view;
             (0..7)
                 .map(|_| {
-                    p.cycle_target(group, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, m, m);
+                    p.cycle_target(group, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, m, m, &mut |_| true);
                     p.target
                 })
                 .collect()
@@ -17931,7 +18024,7 @@ mod commands {
         let m = crate::walker::projection_to(4.0 / 3.0, 6000.0) * view;
         let reached: Vec<u32> = (0..4)
             .map(|_| {
-                p.cycle_target(true, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, m, m);
+                p.cycle_target(true, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, m, m, &mut |_| true);
                 p.target
             })
             .collect();
@@ -17977,7 +18070,7 @@ mod commands {
         let cycle = |p: &mut Play, group: bool| -> Vec<u32> {
             (0..10)
                 .map(|_| {
-                    p.cycle_target(group, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, m, m);
+                    p.cycle_target(group, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, m, m, &mut |_| true);
                     p.target
                 })
                 .collect()
@@ -18022,7 +18115,7 @@ mod commands {
             } else {
                 for _ in 0..2 {
                     let m = glam::Mat4::IDENTITY;
-                    p.cycle_target(true, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, m, m);
+                    p.cycle_target(true, glam::Vec3::ZERO, glam::Vec3::NEG_Z, 0.0, m, m, &mut |_| true);
                 }
             }
             assert_eq!(p.target, 0x200);

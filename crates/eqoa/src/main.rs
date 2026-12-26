@@ -222,6 +222,7 @@ mod toys;
 mod record;
 mod bestiary;
 mod memoryboard;
+mod guildfinder;
 mod memoryform;
 mod alarm;
 mod startmenu;

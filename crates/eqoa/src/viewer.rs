@@ -563,6 +563,7 @@ pub fn shot_with(
         let pad_script = crate::input::Script::from_env();
         let mut console = crate::input::Console::new();
         let mut pad_edge = crate::binds::PadEdge::default();
+        let mut one_axis = crate::input::OneAxis::default();
         let mut run_hold = crate::input::RunHold::default();
         let mouse_script = crate::mouse::script();
         let mut mouse = crate::mouse::Mouse::default();
@@ -615,7 +616,8 @@ pub fn shot_with(
                     p.hud_pad(&mut report, (w, h), t, capturing);
                 }
                 let f = crate::settings::with_binds(|b| pad_edge.frame(report.buttons, capturing, b));
-                report.buttons = f.fields;
+                let menus = play.as_ref().is_some_and(|p| matches!(p.mode, 0 | 38) && !p.map.open);
+                report.buttons = one_axis.frame(f.fields, menus);
                 if let (Some(i), Some(p)) = (f.took, play.as_mut()) {
                     eprintln!("pad: button {} taken by the Controls page", crate::binds::BUTTONS[i as usize].0);
                     p.capture_button(i);
@@ -920,7 +922,7 @@ pub fn shot_with(
                     crate::hideui::toggle();
                 }
                 if t == at && tab {
-                    p.cycle_target_from(false, &walker, aspect);
+                    p.cycle_target_from(false, &mut walker, aspect);
                 }
                 // `EQOA_BOX=text|option|...`: a dialog box then; `EQOA_BOX_KEYS`
                 // (u, d, e, x) pressed one a frame after it.
@@ -1019,6 +1021,8 @@ pub fn shot_with(
                             p.search_key(k, down);
                         } else if p.lfg_owns() {
                             p.lfg_key(k, down);
+                        } else if p.guild_list_owns() {
+                            p.guild_list_key(k, down);
                         } else if p.bank_owns() {
                             p.bank_key(k, down);
                         } else if p.npcw_owns() {
@@ -2483,6 +2487,23 @@ impl Gfx {
         let Some(surface) = &self.surface else { return Ok(None) };
         #[cfg(not(target_arch = "wasm32"))]
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        // natively, an acquire from a surface never configured panics, with no
+        // handler to tell (`surface::is_unconfigured`): caught, the device
+        // taken as lost, and its recovery makes the new device and surface
+        #[cfg(not(target_arch = "wasm32"))]
+        let got = match crate::logfile::caught(|| surface.get_current_texture()) {
+            Ok(got) => got,
+            Err(m) if crate::surface::is_unconfigured(&m) => {
+                let _ = pollster::block_on(scope.pop());
+                crate::gpulost::mark("the window's surface was never configured: the device failed its configure unsaid");
+                self.surface_state = State::Remake;
+                self.surface_retry = Some(Instant::now() + crate::surface::RETRY);
+                self.queue.submit(std::iter::empty());
+                return Err(true);
+            }
+            Err(m) => panic!("{m}"),
+        };
+        #[cfg(target_arch = "wasm32")]
         let got = surface.get_current_texture();
         #[cfg(not(target_arch = "wasm32"))]
         let refused = pollster::block_on(scope.pop());
@@ -2976,6 +2997,8 @@ struct App {
     /// The wheel's motion toward whole notches for the bindings
     wheel_notches: crate::binds::WheelNotches,
     pad_edge: crate::binds::PadEdge,
+    /// the d-pad one axis at a time for the HUD's quick menus
+    one_axis: crate::input::OneAxis,
     /// the player's macros running (`macros`), and whether this frame drawn
     /// is one of the game's (they act at those, two fields each)
     macro_run: crate::macros::Run,
@@ -3202,6 +3225,7 @@ fn run_app(lib: Library, source: Source, play: Option<crate::play::Play>, pendin
         mouse_keys: Vec::new(),
         wheel_notches: Default::default(),
         pad_edge: Default::default(),
+        one_axis: Default::default(),
         macro_run: Default::default(),
         macro_frame: false,
         run_hold: Default::default(),
@@ -3826,7 +3850,7 @@ impl App {
         let (mut report, mut connected, motors) = self.pads.poll();
         self.arrival_pad(report.buttons);
         // Read the physical buttons before adding the touchscreen's pad.
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         let may_open_controller_chat = report.buttons != 0 && self.play.as_ref().is_some_and(|p| p.mode != 2);
         // a controller in use: the touch screen's pad goes
         if report.buttons != 0 || report.sticks.iter().any(|v| v.abs() > 0.5) {
@@ -3849,7 +3873,10 @@ impl App {
         let f = crate::settings::with_binds(|b| self.pad_edge.frame(report.buttons, capturing, b));
         // the macros' triggers read the controllers as they hold them
         let held = crate::macros::Held { buttons: f.held, sticks: report.sticks, triggers: report.triggers };
-        report.buttons = f.fields;
+        // the HUD's quick menus get one axis of the d-pad at a time
+        // (`input::OneAxis`); windows, the map and macros get both
+        let menus = self.play.as_ref().is_some_and(|p| matches!(p.mode, 0 | 38) && !p.map.open);
+        report.buttons = self.one_axis.frame(f.fields, menus);
         // a stick's way in a macro's trigger is the trigger's, not the game's
         report.sticks = crate::settings::with_binds(|b| b.mask_ways(report.sticks));
         // every button a capture took, in order (a trigger takes them all;
@@ -3908,7 +3935,7 @@ impl App {
             }
         }
         self.pad_rows(el, &f.rows);
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         if may_open_controller_chat && self.play.as_mut().is_some_and(|p| p.note_controller_chat()) {
             self.note_typing();
         }
@@ -4147,11 +4174,15 @@ impl App {
     /// there does.
     fn finger(&mut self, id: u64, phase: crate::touch::Phase, at: [f32; 2], size: (u32, u32)) {
         use crate::touch::Phase;
-        // The browser can show its keyboard during this gesture, before a
+        // A touch on a controller-opened chat's text brings the device's
+        // keyboard up: a browser shows it only during the gesture, before a
         // queued touchpad click is handled in the next frame.
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         if phase == Phase::Ended && !self.touch_edit() && self.play.as_ref().is_some_and(|p| p.controller_chat_text_at(render::ui::frame_from_window(size, at))) {
+            #[cfg(target_arch = "wasm32")]
             crate::web::focus_touch_text();
+            #[cfg(target_os = "android")]
+            crate::android::want_text(true);
         }
         let p = render::ui::frame_from_window(size, at);
         // the update's notice: a finger put down on it is its on any account
@@ -4307,23 +4338,24 @@ impl App {
     /// Whether an edit box of the game's has the keys (one of the screens'
     /// before the world, or play's: the chat line, and a window's, the
     /// trade's chat line among them, `Play::keyboard_typing`), told to a page
-    /// when it changes: a phone's or a tablet's own keyboard comes up for it
-    /// there (`web::want_text`).
+    /// or Android when it changes: a phone's or a tablet's own keyboard comes
+    /// up for it there (`web::want_text`, `android::want_text`), but not for
+    /// a controller-opened chat until its text is touched.
     fn note_typing(&mut self) {
         let on = match self.host.as_ref() {
             Some(h) => h.pre.typing(),
             None => self.play.as_mut().is_some_and(|p| p.keyboard_typing()),
         };
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         let controller_chat = self.play.as_ref().is_some_and(|p| p.controller_chat());
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         let controller_chat = false;
         let typing = (on, controller_chat);
         if typing != std::mem::replace(&mut self.typing, typing) {
             #[cfg(target_arch = "wasm32")]
             crate::web::want_text(on, controller_chat);
             #[cfg(target_os = "android")]
-            crate::android::want_text(on);
+            crate::android::want_text(on && !controller_chat);
         }
     }
 
@@ -4574,8 +4606,7 @@ impl App {
     /// the next), a page says so and keeps WebGL2 for its next load
     /// (`web::give_up`). Whether the frame goes on.
     fn recover(&mut self, el: &ActiveEventLoop) -> bool {
-        if let Some(r) = crate::gpulost::refused() {
-            self.give_up_gfx(el, &format!("the new graphics device refused what was made on it ({r})"));
+        if !self.made_again(el) {
             return false;
         }
         if !crate::gpulost::lost() || self.gfx.is_none() {
@@ -4615,7 +4646,7 @@ impl App {
                     None
                 };
                 self.reattach(window, Some(p.surface), p.config, p.device, p.queue, p.ps2_sums, Vec::new());
-                true
+                self.made_again(el)
             }
             Some(Err(e)) => {
                 self.give_up_gfx(el, &e);
@@ -4633,7 +4664,7 @@ impl App {
                 Ok((surface, config, device, queue, ps2_sums, modes)) => {
                     self.reattach(None, surface, config, device, queue, ps2_sums, modes);
                     retry.done();
-                    return true;
+                    return self.made_again(el);
                 }
                 Err(e) => {
                     crate::say(&format!("graphics: Vulkan's device for Ray Tracing could not be made ({e}): made again on the API before"));
@@ -4646,13 +4677,22 @@ impl App {
         match self.remake() {
             Ok((surface, config, device, queue, ps2_sums, modes)) => {
                 self.reattach(None, surface, config, device, queue, ps2_sums, modes);
-                true
+                self.made_again(el)
             }
             Err(e) => {
                 self.give_up_gfx(el, &format!("no new graphics device ({e})"));
                 false
             }
         }
+    }
+
+    /// A new device that would not make something made on it
+    /// (`gpulost::refused`) draws nothing more: the game stops cleanly
+    /// (`give_up_gfx`). Whether the frame goes on.
+    fn made_again(&mut self, el: &ActiveEventLoop) -> bool {
+        let Some(r) = crate::gpulost::refused() else { return true };
+        self.give_up_gfx(el, &format!("the new graphics device refused what was made on it ({r})"));
+        false
     }
 
     /// `recover` could not: natively the window closes for the game to start
@@ -5965,7 +6005,7 @@ impl App {
                 // held is one press)
                 (None, Key::Character(c)) if p.mode == 0 && (c.as_str() == "`" || c.as_str() == "~") => {
                     if !event.repeat
-                        && let (Some(w), Some(g)) = (self.walker.as_ref(), self.gfx.as_ref())
+                        && let (Some(w), Some(g)) = (self.walker.as_mut(), self.gfx.as_ref())
                     {
                         p.target_key(true, w, g.config.width as f32 / g.config.height as f32);
                     }
@@ -6243,7 +6283,7 @@ impl App {
         // camera (`Play::target_key`; its repeat is nothing, as `).
         if event.state == ElementState::Pressed
             && event.logical_key == Key::Named(NamedKey::Tab)
-            && let (Some(p), Some(w), Some(g)) = (self.play.as_mut(), self.walker.as_ref(), self.gfx.as_ref())
+            && let (Some(p), Some(w), Some(g)) = (self.play.as_mut(), self.walker.as_mut(), self.gfx.as_ref())
             && p.mode == 0
         {
             if !event.repeat {
