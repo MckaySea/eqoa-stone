@@ -853,6 +853,9 @@ impl Play {
         if self.is_dead() || self.map.open {
             (self.extras.menu, self.extras.palette.open) = (None, false);
         }
+        if self.extras.welcome_due && self.mode == 0 && !page && !self.map.open {
+            self.welcome_up();
+        }
         let Some(mut c) = Canvas::new(r) else { return };
         if !page && !crate::hideui::hidden() {
             let target = crate::hudlayout::drawn(crate::hudlayout::Piece::Target);
@@ -878,11 +881,15 @@ impl Play {
 
     // ---- the welcome (`welcome`) ----------------------------------------------
 
-    /// The welcome up again: its look, its sizes, how it fights and the keys.
+    /// The welcome asked for again: its look, its sizes, how it fights and the keys. It
+    /// comes up with the next frame that has nothing else up: typed in the chat, the chat's
+    /// line is still there as the command is read.
     pub(super) fn open_welcome(&mut self) {
-        if !crate::settings::pc_mode() || self.mode != 0 {
-            return;
-        }
+        self.extras.welcome_due = crate::settings::pc_mode();
+    }
+
+    fn welcome_up(&mut self) {
+        self.extras.welcome_due = false;
         (self.extras.menu, self.extras.palette.open) = (None, false);
         self.extras.welcome = Some(Box::new(crate::extras::welcome::Welcome::again()));
         self.cues.push(Cue::Ui(13));

@@ -41,6 +41,8 @@ pub struct Extras {
     pub menu: Option<actions::Menu>,
     /// The welcome, brought up again.
     pub welcome: Option<Box<welcome::Welcome>>,
+    /// ... asked for, to come up once nothing else has the keyboard.
+    pub welcome_due: bool,
     /// The pointer (frame points), for what floats.
     pub pointer: Option<[f32; 2]>,
     /// The junk on its way to the merchant (`extrasplay`).

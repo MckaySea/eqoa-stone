@@ -3195,3 +3195,35 @@ fn the_bars_card_by_hand() {
     assert!(!d.p.extras.rest.up, "just used: out of the way");
     crate::settings::testing::reset(false);
 }
+
+/// The welcome in the world by hand: typed in the chat as a player types it, and picked in
+/// Quick Search; gone through with the mouse, and the game's again after it.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_welcome_in_the_world_by_hand() {
+    let mut d = Desk::new();
+    d.p.session.self_id = Some(0x100);
+    d.p.open_chat_line();
+    d.frames(2);
+    assert_eq!(d.p.mode, 2, "the chat's line is up");
+    d.p.edit.text = "/welcome".encode_utf16().collect();
+    d.p.edit_done(0x0B0F_0000);
+    d.frames(3);
+    assert!(d.p.extras.welcome.is_some() && d.p.mode == 0, "typed: it comes up");
+    for left in (0..4).rev() {
+        let next = d.p.extras.welcome.as_ref().expect("still up").testing_at("next");
+        d.click(next, false);
+        d.frames(2);
+        assert_eq!(d.p.extras.welcome.is_some(), left > 0);
+    }
+    d.frames(3);
+    assert!(d.p.extras.welcome.is_none(), "done, and it stays away");
+    // over the pop-up windows, from Quick Search's own line
+    d.p.floats.raise(Win::Bags);
+    d.p.chat_line("/welcome");
+    d.frames(3);
+    assert!(d.p.extras.welcome.is_some());
+    assert!(d.key(crate::extras::field::Typed::Escape));
+    d.frames(2);
+    crate::settings::testing::reset(false);
+}

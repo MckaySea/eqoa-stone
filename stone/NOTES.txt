@@ -2,6 +2,10 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-26 · /welcome works when you type it
+
+- Typing /welcome in the chat did nothing. It brings up the welcome guide now.
+
 ## 2026-12-26 · Find a Guild
 
 PC interface only. On servers that keep a guild list.
