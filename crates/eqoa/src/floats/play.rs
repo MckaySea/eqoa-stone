@@ -1985,6 +1985,7 @@ impl Play {
                     Win::Auction => {
                         let icon = |i: &net::dump::NetItem| crate::inventory::item_icon(i, net::session::EXPANSION_FLAGS);
                         let can_use = |i: &net::dump::NetItem| crate::inventory::can_use(i, pl.class, pl.race, pl.level);
+                        let chosen = fl.house.item.and_then(|id| self.dump.bank.items.items.iter().find(|i| i.inv_index == id)).map(|i| i.item.name.as_str());
                         let said = house::Said {
                             names: [&names[0], &names[1]],
                             kinds: [&kinds[0], &kinds[1]],
@@ -1996,6 +1997,11 @@ impl Play {
                             busy: matches!(self.bank.state, 3 | 4),
                             banker,
                             now: clock,
+                            scan: self.extras.scan.running(),
+                            rest: self.extras.scan.rest(clock),
+                            price: chosen.and_then(|n| self.extras.prices.of(n)),
+                            looking: chosen.is_some_and(|n| self.extras.scan.looking(n)),
+                            wall: crate::extras::prices::clock(),
                         };
                         fl.house.draw(&mut pane, &said);
                     }

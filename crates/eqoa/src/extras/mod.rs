@@ -20,6 +20,7 @@ pub mod mods;
 pub mod palette;
 pub mod ping;
 pub mod places;
+pub mod prices;
 pub mod shelf;
 pub mod temper;
 pub mod toast;
@@ -36,6 +37,11 @@ pub struct Extras {
     pub rest: crate::play::Rest,
     /// How the player's experience goes.
     pub xp: xp::Tracker,
+    /// What things go for at the auction house, and the reading of it.
+    pub prices: prices::Book,
+    pub scan: prices::Scan,
+    /// the bank's thing last looked up to be put up for auction
+    pub priced: Option<u32>,
     /// Which creatures attack on sight.
     pub tempers: temper::Known,
     pub palette: palette::Palette,

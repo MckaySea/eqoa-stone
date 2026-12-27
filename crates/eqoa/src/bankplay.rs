@@ -163,6 +163,10 @@ impl Play {
             }
             0x1206 => {
                 // Recv1206: the auction's replies (IsAuctionMode: the search, mode 39)
+                // the Stone UI's (a hook): a scan's own page
+                if self.price_told(data) {
+                    return true;
+                }
                 let now = self.session.now() as i64;
                 let float = self.floats.is_open(crate::floats::Win::Auction);
                 let (state, notes) = self.bank.auction.recv(&mut self.dump.bank, data, self.mode == 39 || float, now);

@@ -2,6 +2,21 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-27 · Auction prices on your items
+
+PC interface only.
+
+- Scan Prices, in the auction house, reads everything that is up for sale. Close the window and keep
+  playing while it runs. It says when it is done. Typing /ahscan does the same from anywhere, and
+  again stops it.
+- After that, point at any item to see the lowest it is up for: in your bags, on a corpse, in a
+  monster's drops, at a merchant or linked in chat. It also says how many are up and how old the
+  price is. Prices are kept when you log out, and your own searches keep them fresh.
+- When you pick something to sell, its price is looked up again right then and shown over the price
+  boxes. Match takes the lowest, Undercut goes a little under it, or type your own.
+- It warns you when the lowest is far under the rest, and leaves your own auctions out. For a stack
+  it is the price of each.
+
 ## 2026-12-26 · An LFG channel
 
 - New chat channel: LFG, for finding a group. Everyone hears it, as they do a shout. It needs a

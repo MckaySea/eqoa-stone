@@ -17,8 +17,9 @@ use crate::sound::Cue;
 
 /// The commands Quick Search offers: what each is called, the line it types and
 /// the words it is known by.
-const COMMANDS: [(&str, &str, &str); 9] = [
+const COMMANDS: [(&str, &str, &str); 10] = [
     ("Welcome Guide", "/welcome", "first time setup tutorial help theme look size keys"),
+    ("Scan Auction Prices", "/ahscan", "auction house ah price worth lowest value scan"),
     ("Move HUD", "/hud", "layout arrange unlock lock interface"),
     ("DPS Meter", "/dps", "damage meter"),
     ("Stat Window", "/stats", "stats resists"),
@@ -834,6 +835,7 @@ impl Play {
     pub(super) fn step_low_health(&mut self) {
         self.step_temper();
         self.step_xp();
+        self.step_prices();
         let now = self.session.now() as i64;
         let (hp, max) = (self.stats.stat[7], self.stats.stat[8]);
         let just = self.extras.vitals.low(if self.is_dead() { 0 } else { hp }, max, now);

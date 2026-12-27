@@ -8,6 +8,7 @@ use super::pane::{Choice, FOOT_BUTTON, HEAD, LINE, MUTED, Pane, TAB};
 use super::Act;
 use crate::auction::{Auction, Query, can_sell};
 use crate::extras::field::Field;
+use crate::extras::prices::{Price, ago};
 use crate::extras::shelf::thousands;
 use crate::skin::paint::{DIM, GOLD, WHITE};
 use net::dump::{AuctionItem, Bank, NetItem};
@@ -80,6 +81,10 @@ pub enum Do {
     Count(i32),
     Hours(i32),
     PutUp,
+    /// a scan of all there is, begun or stopped
+    Scan,
+    /// the form's prices at the lowest there is, or a little under it
+    Match(bool),
 }
 
 /// A lot as a page has it: who leads, the bid, the least the next may be.
@@ -226,6 +231,14 @@ pub struct Said<'a> {
     pub busy: bool,
     /// a banker is at hand, whom a sale is made to
     pub banker: bool,
+    /// a scan under way, how many lots it has read; else how long until another may be
+    pub scan: Option<usize>,
+    pub rest: i64,
+    /// what the form's thing goes for, and that it is being looked up
+    pub price: Option<Price>,
+    pub looking: bool,
+    /// the clock on the wall
+    pub wall: i64,
     pub now: i64,
 }
 
@@ -717,6 +730,13 @@ impl House {
         self.buyout = self.start.saturating_mul(2).min(MOST);
     }
 
+    /// The form's prices at `each`, to start at and to buy it for.
+    pub fn price(&mut self, each: i64) {
+        self.settle();
+        let v = each.clamp(1, i64::from(MOST)) as i32;
+        (self.start, self.buyout, self.said) = (v, v, None);
+    }
+
     /// The form's numbers as the server takes them (`DrawSell`'s clamps): how many, the
     /// prices, the minutes; and what it costs to put them up.
     pub fn form(&self, it: &NetItem) -> ([i32; 4], i64) {
@@ -893,7 +913,21 @@ impl House {
         let mut y = 0.0;
         if self.tab == BROWSE {
             let name = self.name.clone();
-            self.glass(p, [0.0, 0.0, w, LINE], Line::Name, &name, "Search by item name", s.now);
+            const SCAN: f32 = 74.0;
+            self.glass(p, [0.0, 0.0, w - SCAN - 4.0, LINE], Line::Name, &name, "Search by item name", s.now);
+            let at = [w - SCAN, 0.0, SCAN, LINE];
+            match s.scan {
+                Some(n) => {
+                    p.button(at, &format!("Stop ({})", thousands(n as i64)), false, Act::House(Do::Scan));
+                }
+                None if s.rest > 0 => {
+                    p.idle(at, "Scanned");
+                    p.hit(at, Act::House(Do::Scan));
+                }
+                None => {
+                    p.button(at, "Scan Prices", false, Act::House(Do::Scan));
+                }
+            }
             y = LINE + 4.0;
         }
         let foot = p.h - FOOT_BUTTON;
@@ -1190,7 +1224,7 @@ impl House {
         let worth = format!("Worth {} tunar{}", thousands(it.item.value), if it.quantity > 1 { " each" } else { "" });
         p.text(67.5, 13.6, 0.50, DIM, &worth);
         p.rule(0.0, 32.0, w);
-        let label = 82.0;
+        let label = 86.0;
         let (mut y, step) = (39.0, LINE + 6.0);
         let row = |p: &mut Pane, y: f32, word: &str| p.bold(0.0, y + 0.6, 0.54, GOLD, word);
         if many {
@@ -1202,6 +1236,23 @@ impl House {
             y += step;
         }
         let each = if many { " each" } else { "" };
+        // what others ask for it
+        row(p, y, "Lowest on AH");
+        let price = s.price.filter(|p| p.count > 0);
+        let (words, ink) = match (price, s.price) {
+            (Some(a), _) => (format!("{}{each}", thousands(a.low)), WHITE),
+            (None, _) if s.looking => ("Looking it up...".to_string(), DIM),
+            (None, Some(a)) if a.low > 0 => (format!("None now, last {}", thousands(a.low)), DIM),
+            (None, Some(_)) => ("None are up".to_string(), DIM),
+            (None, None) => ("Not known".to_string(), DIM),
+        };
+        let words = p.fit(0.56, &words, if price.is_some() { w - label - 104.0 } else { w - label });
+        p.text(label, y + 1.2, 0.56, ink, &words);
+        if price.is_some() {
+            p.button([w - 100.0, y, 40.0, LINE], "Match", false, Act::House(Do::Match(false)));
+            p.button([w - 57.0, y, 51.0, LINE], "Undercut", false, Act::House(Do::Match(true)));
+        }
+        y += step;
         for (word, l, v) in [("Starting bid", Line::Start, start), ("Buy now", Line::Buyout, buyout)] {
             row(p, y, word);
             self.line(p, [label, y, 92.0, LINE], l, &thousands(i64::from(v)), "", s.now);
@@ -1227,6 +1278,13 @@ impl House {
             p.text(0.0, y, 0.52, DIM, &format!("All {n} at Buy now come to {}.", thousands(i64::from(buyout) * i64::from(n))));
             y += 14.0;
         }
+        // what there is to know of its price
+        let about = match price {
+            Some(a) if it.item.value > a.low => (format!("The auction house takes no less than {} for this.", thousands(it.item.value)), AMBER),
+            Some(a) if a.odd() => (format!("That is far under the rest: most are about {}. It may be a mistake.", thousands(a.mid)), AMBER),
+            Some(a) => (format!("{} {} up, seen {}.", a.count, if a.count == 1 { "other is" } else { "others are" }, ago(s.wall - a.seen)), DIM),
+            None => (String::new(), DIM),
+        };
         // why not, or what the server said
         let short = s.tunar < fee;
         let (line, ink) = if s.busy {
@@ -1240,6 +1298,10 @@ impl House {
         } else {
             ("", DIM)
         };
+        for l in p.wrap(0.52, &about.0, w - 4.0).iter().take(2) {
+            p.text(0.0, y, 0.52, about.1, l);
+            y += 12.2;
+        }
         for (i, l) in p.wrap(0.52, line, w - 4.0).iter().take(3).enumerate() {
             p.text(0.0, y + 3.0 + i as f32 * 12.2, 0.52, ink, l);
         }
@@ -1250,6 +1312,13 @@ impl House {
             p.idle(at, "Put Up for Auction");
         }
     }
+}
+
+/// All there is with `words` in its name (none: whatever its name), at any level the
+/// server has, still up.
+pub fn everything(words: &str) -> Query {
+    let top = crate::s2::get().auction_max_level.max(1);
+    House { name: words.to_string(), levels: [1, top], top_level: top, ..Default::default() }.query()
 }
 
 /// The ids of the player's own auctions, or of those they have bid on.

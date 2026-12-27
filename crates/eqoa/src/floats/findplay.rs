@@ -308,6 +308,7 @@ impl Play {
             Some(Mark::Locked) => lines.push(("Locked".to_string(), [0.55, 0.80, 1.0, 1.0])),
             None => {}
         }
+        lines.extend(self.price_lines(it));
         // the game's own lines: how it strikes and where it is worn, then what it gives, then
         // how worn it is and who may use it
         let body = if ware { info.merchant_item(it) } else { info.bank_item(it) };

@@ -731,6 +731,163 @@ fn the_auction_house_by_hand() {
     crate::settings::testing::reset(false);
 }
 
+/// What things go for: a scan with its window closed, begun and stopped by its button and
+/// by its command, the price of a thing looked up as it is picked to be sold, its buttons,
+/// and what is said of it wherever it is pointed at.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn auction_prices_by_hand() {
+    use crate::auction::Auction;
+    use crate::floats::auction::{self as house, Do};
+    use crate::floats::Act;
+    use net::dump::AuctionItem;
+    let mut d = Desk::new();
+    let forget = |d: &mut Desk| {
+        crate::settings::store_write(crate::extras::prices::FILE, b"").unwrap();
+        d.p.extras.prices = Default::default();
+    };
+    d.p.session.conn = fixture_play().session.conn;
+    auctions(&mut d.p);
+    forget(&mut d);
+    d.frames(2);
+    let asks = |d: &mut Desk| std::mem::take(d.p.session.record.get_or_insert_with(Vec::new)).into_iter().map(|m| m.1).filter(|m| m.len() > 3 && m[..2] == 0x1205u16.to_le_bytes() && m[2] == 7).collect::<Vec<_>>();
+    #[track_caller]
+    fn find(d: &Desk, want: Do) -> [f32; 2] {
+        mid(d.p.floats.hits.iter().rev().find(|h| h.act == Act::House(want)).unwrap_or_else(|| panic!("no {want:?}")).rect)
+    }
+    let page_of = |m: &[u8]| net::stream::Reader::new(&m[3..]).signed();
+    let bank: Vec<_> = d.p.dump.bank.items.items.iter().map(|i| i.item.clone()).collect();
+    let sold = bank.iter().find(|i| i.value > 0).unwrap().clone();
+    let lot = |id: i64, item: &net::dump::Item, buy: i64, seller: &str| AuctionItem { lot_id: id, quantity: 1, p2f4: buy, p2f8: buy, p2fc: 2000, seller: seller.into(), item: item.clone(), ..Default::default() };
+    asks(&mut d);
+    // begun by its button, and the window put away
+    let at = find(&d, Do::Scan);
+    d.click(at, false);
+    d.p.floats.close_all();
+    d.frames(2);
+    let m = asks(&mut d);
+    assert_eq!((m.len(), d.p.extras.scan.running()), (1, Some(0)));
+    d.frames(5);
+    assert!(asks(&mut d).is_empty(), "one page at a time");
+    let me = d.p.dump.player.name.clone();
+    let full: Vec<AuctionItem> = (0..20).map(|k| lot(500 - k, &sold, sold.value * 10 + k, if k == 0 { &me } else { "Tolvan" })).collect();
+    assert!(d.p.bank_opcode(0x1206, &Auction::write_page(page_of(&m[0]), 400, &full)));
+    assert_eq!(d.p.extras.scan.running(), Some(20));
+    d.p.extras.scan.hurry();
+    d.frames(2);
+    let m = asks(&mut d);
+    assert_eq!(m.len(), 1, "the next page");
+    assert!(d.p.bank_opcode(0x1206, &Auction::write_page(page_of(&m[0]), 400, &[lot(400, bank.iter().find(|i| i.name != sold.name).unwrap(), 77, "Tolvan")])));
+    assert_eq!((d.p.extras.scan.running(), d.p.extras.prices.scanned.map(|s| s.1)), (None, Some(21)));
+    let p = d.p.extras.prices.of(&sold.name).unwrap();
+    assert_eq!((p.low, p.count), (sold.value * 10 + 1, 19), "not the player's own");
+    // said wherever it is pointed at
+    let it = d.p.dump.bank.items.items.iter().find(|i| i.item.name == sold.name).unwrap().clone();
+    let said = d.p.price_lines(&it);
+    assert!(said[0].0.starts_with("Lowest on AH: ") && said[1].0 == "19 listed, just now", "{said:?}");
+    let bound = net::dump::NetItem { item: net::dump::Item { no_trade: 1, ..it.item.clone() }, ..it.clone() };
+    assert!(d.p.price_lines(&bound).is_empty());
+    // straight again: not yet; and by its command once it may, then stopped
+    d.p.chat_line("/ahscan");
+    assert!(d.p.extras.scan.running().is_none());
+    d.p.extras.scan = Default::default();
+    d.p.chat_line("/ahscan");
+    d.frames(2);
+    assert!(d.p.extras.scan.running().is_some() && asks(&mut d).len() == 1);
+    d.p.chat_line("/ahscan");
+    assert!(d.p.extras.scan.running().is_none() && !d.p.extras.scan.waiting());
+    // picked to be sold, it is looked up, and the lowest is there to match or go under
+    forget(&mut d);
+    d.p.open_house(house::SELL);
+    d.frames(2);
+    asks(&mut d);
+    let at = find(&d, Do::Item(it.inv_index));
+    d.click(at, false);
+    d.frames(2);
+    let m = asks(&mut d);
+    assert!(m.len() == 1 && d.p.extras.scan.looking(&sold.name));
+    let low = sold.value * 5;
+    assert!(d.p.bank_opcode(0x1206, &Auction::write_page(page_of(&m[0]), 400, &[lot(9, &sold, low, "Tolvan"), lot(8, &sold, low * 3, "Halvor")])));
+    d.frames(2);
+    assert!(asks(&mut d).is_empty(), "once");
+    let at = find(&d, Do::Match(false));
+    d.click(at, false);
+    assert_eq!((i64::from(d.p.floats.house.start), i64::from(d.p.floats.house.buyout)), (low, low));
+    let at = find(&d, Do::Match(true));
+    d.click(at, false);
+    assert_eq!(i64::from(d.p.floats.house.buyout), low - (low / 100).max(1));
+    // kept, and there again the next time
+    let known = d.p.extras.prices.of(&sold.name);
+    d.p.extras.prices = Default::default();
+    d.frames(1);
+    assert!(known.is_some() && d.p.extras.prices.of(&sold.name) == known);
+    forget(&mut d);
+    // a server without an auction house
+    d.p.dump.bank.p78cc = false;
+    crate::live::set_features(crate::live::Features(None));
+    assert!(d.p.price_lines(&it).is_empty());
+    d.p.chat_line("/ahscan");
+    assert!(d.p.extras.scan.running().is_none());
+    crate::settings::testing::reset(false);
+}
+
+/// The scan's button, the price on a card and the form with it, to be looked at.
+#[test]
+#[ignore = "offline GPU images: requires local disc"]
+fn offline_auction_prices_png() {
+    use crate::extras::prices::{Sheaf, Whole, clock};
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let icons = item_icons(&lib);
+    let kept = crate::settings::client();
+    for (name, theme) in [("", kept.theme), ("-slate", crate::skin::stone::Theme::Slate)] {
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        let going = |odd: bool| {
+            let mut p = build();
+            dress(&mut p, &icons);
+            auctions(&mut p);
+            p.dump.inventory.items.iter_mut().for_each(|i| i.item.rent = 1);
+            let mut s = Sheaf::default();
+            let mut id = 0;
+            for i in &p.dump.inventory.items {
+                for k in 0..4 {
+                    id += 1;
+                    let v = i.item.value.max(1) * if odd && k == 0 { 2 } else { 9 + k };
+                    s.add(&[net::dump::AuctionItem { lot_id: id, quantity: 1, p2f8: v, item: i.item.clone(), ..Default::default() }], true, &|_| false);
+                }
+            }
+            p.extras.prices.at(&crate::settings::server().unwrap_or_default());
+            p.extras.prices.take(&s, Whole::All, clock() - 7300);
+            p
+        };
+        let mut shot = |n: &str, p: Play| take(&mut lib, &src, &out, &format!("ah-{n}{name}"), 1500, p);
+        shot("browse", going(false));
+        let mut p = going(false);
+        p.extras.scan.begin(crate::floats::auction::everything(""));
+        p.extras.float_at = Some([622.0, 79.5]);
+        shot("scanning", p);
+        for (n, odd, small) in [("sell", false, false), ("sell-odd", true, true)] {
+            let mut p = going(odd);
+            p.floats.house.go(crate::floats::auction::SELL);
+            let it = p.dump.bank.items.items.iter().filter(|i| i.quantity > 1 && i.item.value > 0).chain(&p.dump.bank.items.items).next().unwrap().clone();
+            p.floats.house.put(&it);
+            p.extras.priced = Some(it.inv_index);
+            if small {
+                p.floats.places.insert(Win::Auction, crate::floats::Place { at: [0.46, 0.30], percent: 100, size: Some(Win::Auction.least()) });
+            }
+            shot(n, p);
+        }
+        let mut p = going(false);
+        p.floats.close_all();
+        up(&mut p, &Win::Bags);
+        p.extras.float_at = Some([456.0, 208.0]);
+        shot("bags", p);
+    }
+    crate::live::set_features(crate::live::Features(None));
+    crate::settings::testing::reset(false);
+}
+
 /// The Icon Bar, the game's menu, a merchant, the bank, a trade, training and the
 /// settings by hand: what each click does, what goes to the server, and play never
 /// left for any of them.

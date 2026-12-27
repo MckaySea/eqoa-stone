@@ -9100,6 +9100,7 @@ impl Play {
             // the HUD's layout (`hudlayout`), the client's own
             // the Stone UI's (a hook)
             "/welcome" => self.open_welcome(),
+            "/ahscan" => self.scan_prices(),
             "/hud" => {
                 let line = crate::hudlayout::command(&rest);
                 self.add_chat(line, [1.0; 4]);
