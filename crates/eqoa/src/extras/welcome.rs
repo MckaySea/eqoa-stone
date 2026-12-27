@@ -172,7 +172,7 @@ pub fn due() -> bool {
 
 /// Traces of the Stone UI in the settings: a window put somewhere, or a setting of its own.
 fn used(windows: bool, client: &str) -> bool {
-    let own = ["theme=", "accent=", "channel_tabs=", "hud_handles=", "popup_windows=", "loot_at_mouse=", "notices=", "loot_notices=", "low_health=", "low_health_sound=", "spell_cues=", "smooth_bars=", "xp_tracker=", "self_cast=", "ally_target=", "hover_card="];
+    let own = ["theme=", "accent=", "channel_tabs=", "hud_handles=", "popup_windows=", "loot_at_mouse=", "notices=", "loot_notices=", "low_health=", "low_health_sound=", "spell_cues=", "smooth_bars=", "xp_tracker=", "self_cast=", "ally_target=", "hover_card=", "tell_alert="];
     windows || client.lines().any(|l| own.iter().any(|k| l.starts_with(k)))
 }
 

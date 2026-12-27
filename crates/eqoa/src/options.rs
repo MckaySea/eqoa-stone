@@ -7239,7 +7239,7 @@ mod tests {
             };
             assert_eq!(
                 of(&["Chat"]),
-                vec![("Chat Window", chat), ("Chat Tabs", if pc { vec!["Channel Tabs"] } else { Vec::new() }.into_iter().chain(["Say", "Tells", "Group", "Guild", "Shouts", "Combat", "Loot", "Rolls", "Experience", "System", "Raid"]).collect())],
+                vec![("Chat Window", chat), ("Chat Tabs", if pc { vec!["Channel Tabs", "Tell Alert"] } else { Vec::new() }.into_iter().chain(["Say", "Tells", "Group", "Guild", "Shouts", "Combat", "Loot", "Rolls", "Experience", "System", "Raid"]).collect())],
                 "Chat, pc={pc}"
             );
             assert_eq!(

@@ -13971,6 +13971,8 @@ impl Play {
                 }
                 let alpha = c.fade_alpha(now, opts.chat_fade_seconds, pc, arranging || composing);
                 crate::chat::fade_quads(&mut r.ui.quads[first..], alpha);
+                // Stone UI (hook)
+                let m = c.draw_alert(&mut r, m, text_scale, now, alpha, &mut self.cues);
                 crate::hudlayout::end(r.ui, m);
                 self.cues.extend(c.cues.drain(..).map(crate::sound::Cue::Ui));
                 for t in 1..=crate::chat::PANES {

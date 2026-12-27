@@ -68,6 +68,8 @@ pub struct StoneOptions {
     pub xp_tracker: bool,
     /// ... folded to one line, by the arrow on it.
     pub xp_small: bool,
+    /// Tell Alert (`chatlook`): what someone's tell into a tab not shown does.
+    pub tell_alert: crate::chat::TellAlert,
     /// Ally Target (`allyplay`): with an enemy targeted a teammate picked is whom
     /// heals and buffs go to, the enemy still the target.
     pub ally_target: bool,
@@ -94,6 +96,7 @@ impl Default for StoneOptions {
             hover_card: 100,
             xp_tracker: true,
             xp_small: false,
+            tell_alert: Default::default(),
             ally_target: true,
             self_cast: true,
         }
@@ -151,6 +154,9 @@ impl StoneOptions {
         if self.accent != d.accent {
             s.push_str(&format!("accent={}\n", self.accent.key()));
         }
+        if self.tell_alert != d.tell_alert {
+            s.push_str(&format!("tell_alert={}\n", self.tell_alert.key()));
+        }
         if self.low_health != d.low_health {
             s.push_str(&format!("low_health={}\n", self.low_health));
         }
@@ -182,6 +188,10 @@ impl StoneOptions {
             }
             "accent" => {
                 self.accent = crate::extras::look::Accent::from_key(v).unwrap_or(self.accent);
+                return true;
+            }
+            "tell_alert" => {
+                self.tell_alert = crate::chat::TellAlert::from_key(v).unwrap_or(self.tell_alert);
                 return true;
             }
             "low_health" => {
@@ -250,12 +260,12 @@ mod tests {
         let all = StoneOptions {
             chat_channels: false, hud_handles: false, popups: false, loot_at_mouse: false, accent: crate::extras::look::Accent::default().step(1),
             theme: crate::skin::stone::Theme::Slate, notices: false, loot_notices: false, low_health: crate::extras::vitals::step(30, 1), low_health_sound: true, spell_cues: false,
-            smooth_bars: false, hover_card: 145, xp_tracker: false, xp_small: true, ally_target: false, self_cast: false,
+            smooth_bars: false, hover_card: 145, xp_tracker: false, xp_small: true, tell_alert: crate::chat::TellAlert::Off, ally_target: false, self_cast: false,
         };
         let c = ClientOptions { stone: all, ..Default::default() };
         assert_eq!(ClientOptions::from_text(&c.to_text()).stone, all);
         let mut d = StoneOptions::default();
-        assert!(!d.read("lod", "off") && d.read("theme", "nothing") && d.read("notices", "maybe") && d.read("hover_card", "9"));
+        assert!(!d.read("lod", "off") && d.read("theme", "nothing") && d.read("notices", "maybe") && d.read("tell_alert", "loud") && d.read("hover_card", "9"));
         assert_eq!(d, StoneOptions::default(), "a line that does not read leaves it");
     }
 }

@@ -53,11 +53,13 @@ pub(crate) const LOOT_NOTICES: i32 = 523;
 /// Hover Card Size (`skin::world::card_scale`).
 pub(crate) const HOVER_CARD: i32 = 524;
 pub(crate) const XP_TRACKER: i32 = 525;
+/// Tell Alert (`chat::TellAlert`).
+pub(crate) const TELL_ALERT: i32 = 526;
 
 /// Channel Tabs' item, the PC interface's (`chat::CHANNEL_TABS`).
 pub(crate) const CHANNEL_TABS: i32 = 517;
 
-pub(super) const CHAT_TABS_PC: [i32; crate::chat::KINDS + 1] = [CHANNEL_TABS, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, CHAT_TAB_RAID];
+pub(super) const CHAT_TABS_PC: [i32; crate::chat::KINDS + 2] = [CHANNEL_TABS, TELL_ALERT, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, CHAT_TAB_RAID];
 
 /// Heals and buffs on the player with an enemy targeted (`Play::self_cast`).
 pub(crate) const SELF_CAST: i32 = 520;
@@ -485,6 +487,7 @@ const STONE_ITEMS: &[(i32, &str)] = &[
     (SMOOTH_BARS, "Smooth Health Bars"),
     (HOVER_CARD, "Hover Card Size"),
     (XP_TRACKER, "XP Tracker"),
+    (TELL_ALERT, "Tell Alert"),
     (HUD_HANDLES, "Drag to Move & Resize"),
     (POPUPS, "Pop-up Windows"),
     (LOOT_AT_MOUSE, "Loot at the Mouse"),
@@ -643,6 +646,7 @@ pub(super) fn stone_step(item: i32, d: i32, c: &mut crate::settings::StoneOption
         SPELL_CUES => c.spell_cues = !c.spell_cues,
         SMOOTH_BARS => c.smooth_bars = !c.smooth_bars,
         XP_TRACKER => c.xp_tracker = !c.xp_tracker,
+        TELL_ALERT => c.tell_alert = c.tell_alert.step(d),
         HOVER_CARD => {
             let [least, most] = crate::settings::HOVER_CARD.map(i32::from);
             c.hover_card = (c.hover_card as i32 + 5 * d.signum()).clamp(least, most) as u8;
@@ -679,6 +683,7 @@ pub(super) fn stone_value(vui: &Vui, item: i32) -> Option<Vec<u16>> {
         SPELL_CUES => on_off(c.spell_cues),
         SMOOTH_BARS => on_off(c.smooth_bars),
         XP_TRACKER => on_off(c.xp_tracker),
+        TELL_ALERT => wide(c.tell_alert.name()),
         HUD_HANDLES => on_off(c.hud_handles),
         POPUPS => on_off(c.popups),
         LOOT_AT_MOUSE => on_off(c.loot_at_mouse),
@@ -698,6 +703,9 @@ pub(super) fn stone_note(item: i32) -> Option<String> {
 pub(super) fn stone_chat_note(item: i32) -> Option<String> {
     if item == CHANNEL_TABS {
         return Some("A tab for each channel: Say, Party, Guild...".to_string());
+    }
+    if item == TELL_ALERT {
+        return Some("For a tell in a tab you are not on".to_string());
     }
     (crate::settings::pc_mode() && crate::settings::client().chat_channels).then(|| "Used with Channel Tabs off".to_string())
 }

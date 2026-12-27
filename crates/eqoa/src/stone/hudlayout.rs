@@ -97,6 +97,8 @@ pub(super) struct StoneState {
     pub(super) under: Option<(Piece, i64)>,
     pub(super) pointer: Option<[f32; 2]>,
     pub(super) handles: Option<Handles>,
+    /// Where the tell alert's arrow is over the main chat (`chatlook::draw_alert`).
+    pub(super) arrow: Option<[f32; 4]>,
     /// A chat window being resized by its handle: the size it has meanwhile.
     pub(super) live_size: Option<(usize, [u8; 2])>,
 }
@@ -221,6 +223,25 @@ pub fn press_handle(p: [f32; 2], b: Beyond) -> bool {
     })
 }
 
+/// The tell alert's arrow is over the main chat this frame, at `at` as the chat draws;
+/// none is.
+pub fn note_arrow(ui: &Ui, at: Option<[f32; 4]>) {
+    let b = Beyond { side: ui.side(), top: ui.top() };
+    let on = |x: f32, y: f32| frame_point(Piece::Chat, [x, y], b);
+    let at = at.map(|r| (on(r[0], r[1]), on(r[2], r[3]))).map(|(a, z)| [a[0], a[1], z[0], z[1]]);
+    with(|s| s.stone.arrow = at);
+}
+
+/// The middle of the mover 30 wide that would be at `mid`, its top at `top`, beside the
+/// arrow at `w` where it would cover it.
+fn beside(mid: f32, top: f32, w: [f32; 4]) -> f32 {
+    let (left, right) = (w[0] - 19.0, w[2] + 19.0);
+    if top + 8.0 <= w[1] || top >= w[3] || mid <= left || mid >= right {
+        return mid;
+    }
+    if mid - left < right - mid { left } else { right }
+}
+
 /// The handles of the piece the mouse rests on, over the HUD (`frame_end` first):
 /// a line round it, a grip over it that moves it, one at its corner that sizes it.
 pub fn draw_handles(r: &mut crate::ui::UiRaster, now: i64) {
@@ -242,6 +263,7 @@ pub fn draw_handles(r: &mut crate::ui::UiRaster, now: i64) {
     if grip.direction[1] < 0.0 { grip.rect[1] += 4.0; grip.rect[3] += 4.0; }
     let mid = ((at[0] + at[2]) / 2.0).clamp(screen[0] + 16.0, screen[2] - 16.0);
     let top = if at[1] - 11.0 >= screen[1] { at[1] - 10.0 } else { (at[3] + 2.0).min(screen[3] - 9.0) };
+    let mid = with(|s| s.stone.arrow).filter(|_| piece == Piece::Chat).map_or(mid, |w| beside(mid, top, w));
     let mover = [mid - 15.0, top, mid + 15.0, top + 8.0];
     let gold = |k: f32| [paint::GOLD[0], paint::GOLD[1], paint::GOLD[2], k * a];
     let held = |r: [f32; 4]| pointer.is_some_and(|p| within(r, p, 2.0));
@@ -304,10 +326,29 @@ pub(crate) fn testing_handles() -> Option<(Piece, [f32; 2], [f32; 2], [f32; 2])>
     with(|s| s.stone.handles.map(|h| (h.piece, mid(h.mover), mid(h.corner.rect), h.corner.direction)))
 }
 
+/// `piece` put `by` from where it is by itself.
+#[cfg(test)]
+pub(crate) fn testing_put(piece: Piece, by: [f32; 2]) {
+    let (h, v) = piece.own();
+    with(|s| s.layout.set(piece, Some(Place { h, dx: by[0], v, dy: by[1] })));
+}
+
 impl ChatResize {
     /// Where the box goes at the size it is dragged to, its other corner still.
     pub(super) fn kept(self) -> Option<Place> {
         let [dx, dy] = self.delta();
         self.place.map(|p| Place { dx: p.dx + dx * self.way[0].max(0.0), dy: p.dy + dy * self.way[1].max(0.0), ..p })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The mover stands beside the tell alert's arrow, on the nearer side, and where it
+    /// was when it is clear of it.
+    #[test]
+    fn the_mover_keeps_off_the_arrow() {
+        let w = [90.0, 40.0, 107.0, 60.0];
+        assert_eq!([super::beside(95.0, 48.0, w), super::beside(103.0, 48.0, w)], [71.0, 126.0]);
+        assert_eq!([super::beside(60.0, 48.0, w), super::beside(140.0, 48.0, w), super::beside(98.0, 62.0, w)], [60.0, 140.0, 98.0]);
     }
 }

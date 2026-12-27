@@ -64,6 +64,7 @@ impl WndChat {
             self.tabs.unread[t] |= !seen;
             if (t > 0 || !self.tabs.channels) && kind == Kind::Tells && tell_to_player(text) {
                 self.tabs.told[t] = true;
+                self.tabs.alert.due = true;
             }
         }
     }

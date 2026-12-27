@@ -3227,3 +3227,150 @@ fn the_welcome_in_the_world_by_hand() {
     d.frames(2);
     crate::settings::testing::reset(false);
 }
+
+/// Tell Alert as a player has it: a tell with another tab shown rings once and puts the
+/// arrow over Tells, with the box up, faded or put away; the tab or the arrow clicked
+/// shows the tell and ends it, and none comes for a tell read as it comes in, the
+/// player's own, or with the setting off.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_tell_alert_by_hand() {
+    use crate::chat::TellAlert;
+    use crate::hudlayout::{self as hud, Beyond, Piece};
+    const TELL: [f32; 4] = [1.0, 127.0 / 255.0, 1.0, 1.0];
+    let mut d = Desk::new();
+    let tells = crate::chat::channel_tab(crate::chat::Kind::Tells);
+    let chat = |d: &Desk| d.p.wnd_chat.as_ref().unwrap().tab();
+    let at = |p: [f32; 2]| hud::frame_point(Piece::Chat, p, Beyond::of(SIZE));
+    let tab = |d: &Desk, n: &str| d.p.wnd_chat.as_ref().unwrap().testing_tab(n).map(at);
+    let arrow = |d: &Desk| d.p.wnd_chat.as_ref().unwrap().testing_arrow("Tells").map(at);
+    let rung = |d: &mut Desk| d.p.cues.drain(..).filter(|c| matches!(c, crate::sound::Cue::Named(crate::extras::ping::NAME, _))).count();
+    // the fixture has one waiting
+    assert!(arrow(&d).is_some());
+    assert_eq!(rung(&mut d), 1, "one ping for it");
+    d.frames(30);
+    assert_eq!(rung(&mut d), 0, "and no more of it");
+    let p = tab(&d, "Tells").unwrap();
+    d.click(p, false);
+    assert_eq!((chat(&d), arrow(&d)), (tells, None), "read");
+    // on the tab: neither
+    d.wait(1100);
+    d.p.server_line("Ann tells you, 'are you there?'".into(), TELL);
+    d.frames(3);
+    assert_eq!((rung(&mut d), arrow(&d)), (0, None), "on the tell tab");
+    // on another: both; the player's own and a say, neither
+    let p = tab(&d, "Main").unwrap();
+    d.click(p, false);
+    d.p.server_line("You told Ann, 'yes'".into(), TELL);
+    d.p.server_line("Ann says, 'hello'".into(), [1.0; 4]);
+    d.frames(3);
+    assert_eq!((rung(&mut d), arrow(&d)), (0, None), "the player's own");
+    let box_was = hud::drawn(Piece::Chat);
+    for k in 0..3 {
+        d.p.server_line(format!("Ann tells you, 'and again {k}'"), TELL);
+        d.frames(1);
+    }
+    let a = arrow(&d).expect("the arrow");
+    assert_eq!(rung(&mut d), 1, "three at once ring once");
+    let b = hud::drawn(Piece::Chat).unwrap();
+    assert_eq!(b[1], box_was.unwrap()[1], "the box is no taller for the arrow");
+    assert!(a[1] < b[1] && a[1] > b[1] - 20.0, "over the tabs: {a:?}, {b:?}");
+    // the pointer on the chat: its handle stands beside the arrow, not on it
+    d.point([b[0] + 60.0, b[3] - 20.0]);
+    d.wait(900);
+    let (piece, mover, ..) = hud::testing_handles().expect("the chat's handle");
+    assert!(piece == Piece::Chat && (mover[0] - a[0]).abs() > 20.0, "{mover:?} beside {a:?}");
+    // the arrow itself is a button
+    d.click(a, false);
+    assert_eq!((chat(&d), arrow(&d)), (tells, None));
+    // Chat Always Shown off, the box put away by itself: the tab stays with its arrow, and
+    // a click brings the tell up
+    crate::settings::set_client(crate::settings::ClientOptions { chat_always: false, ..crate::settings::client() });
+    let p = tab(&d, "Combat").unwrap();
+    d.click(p, false);
+    d.wait(1100);
+    rung(&mut d);
+    d.p.server_line("Bob tells you, 'group?'".into(), TELL);
+    d.frames(2);
+    assert_eq!(rung(&mut d), 1);
+    d.wait(21_000);
+    d.frames(60);
+    assert!(hud::drawn(Piece::Chat).is_none(), "nothing said for 20 s: the box is away");
+    assert!(arrow(&d).is_some() && tab(&d, "Main").is_none(), "Tells alone stays");
+    let p = tab(&d, "Tells").unwrap();
+    d.click(p, false);
+    d.frames(10);
+    assert_eq!(chat(&d), tells);
+    assert!(hud::drawn(Piece::Chat).is_some() && arrow(&d).is_none(), "the tell is there to read");
+    // faded: the arrow is not
+    crate::settings::set_client(crate::settings::ClientOptions { chat_fade_seconds: 1, ..crate::settings::client() });
+    d.frames(4);
+    let p = tab(&d, "Main").unwrap();
+    d.click(p, false);
+    assert_eq!(chat(&d), 0);
+    d.point([320.0, 60.0]);
+    d.p.server_line("Bob tells you, 'hello?'".into(), TELL);
+    d.wait(2300);
+    let a = arrow(&d).expect("over the faded box");
+    d.click(a, false);
+    assert_eq!((chat(&d), arrow(&d)), (tells, None));
+    // its own window is the tab shown
+    assert!(crate::settings::set_chat_detached(tells, true).is_ok());
+    d.frames(3);
+    rung(&mut d);
+    d.p.server_line("Bob tells you, 'still?'".into(), TELL);
+    d.frames(3);
+    assert_eq!((rung(&mut d), arrow(&d)), (0, None), "read in its own window");
+    assert!(crate::settings::set_chat_detached(tells, false).is_ok());
+    d.frames(3);
+    // the setting
+    for (how, rings, shown) in [(TellAlert::Arrow, 0, true), (TellAlert::Off, 0, false), (TellAlert::Ping, 1, true)] {
+        crate::settings::set_client(crate::settings::client().stone_with(|s| s.tell_alert = how));
+        d.p.wnd_chat.as_mut().unwrap().show_tab(0);
+        d.wait(1100);
+        rung(&mut d);
+        d.p.server_line("Bob tells you, 'ok'".into(), TELL);
+        d.frames(3);
+        assert_eq!((rung(&mut d), arrow(&d).is_some()), (rings, shown), "{how:?}");
+        d.p.wnd_chat.as_mut().unwrap().show_tab(tells);
+    }
+    // the box at the top of the screen: under its tab, still on the screen
+    hud::testing_put(Piece::Chat, [0.0, -900.0]);
+    d.p.wnd_chat.as_mut().unwrap().show_tab(0);
+    d.p.server_line("Bob tells you, 'up here'".into(), TELL);
+    d.frames(6);
+    let a = arrow(&d).expect("the arrow at the top");
+    assert!(a[1] > -Beyond::of(SIZE).top, "on the screen: {a:?}");
+    crate::settings::testing::reset(false);
+}
+
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_tell_png() {
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    for (name, theme) in [("", kept.theme), ("-slate", crate::skin::stone::Theme::Slate)] {
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        let mut shot = |n: &str, ms: u32, p: Play| take(&mut lib, &src, &out, &format!("tell-{n}{name}"), ms, p);
+        shot("low", 1500, build());
+        let mut p = build();
+        p.extras.pointer = Some([-40.0, 400.0]);
+        shot("handles", 1700, p);
+        crate::settings::set_client(crate::settings::ClientOptions { chat_fade_seconds: 1, ..crate::settings::client() });
+        shot("faded", 3000, build());
+    }
+    crate::settings::set_client(kept);
+    let p = build();
+    crate::hudlayout::testing_put(crate::hudlayout::Piece::Chat, [0.0, -900.0]);
+    take(&mut lib, &src, &out, "tell-top", 1500, p);
+    let mut p = build();
+    crate::hudlayout::testing_reset();
+    up(&mut p, &Win::Options);
+    p.options_wnd.begin_pop(&p.options);
+    p.floats.settings.begun = true;
+    p.floats.settings.choose(4);
+    p.floats.settings.look = Some(crate::options::TELL_ALERT);
+    take(&mut lib, &src, &out, "tell-options", 1500, p);
+}

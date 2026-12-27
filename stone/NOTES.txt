@@ -2,6 +2,16 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-26 · You won't miss a tell
+
+PC interface only.
+
+- When someone sends you a tell and you are on another chat tab, you hear a soft ping and a gold
+  arrow bounces over your Tells tab until you read it. Click the tab or the arrow to open it.
+- If your chat has faded or gone away, the Tells tab stays up with its arrow, so you still see it.
+- On the Tells tab already, or with Tells in its own window? No ping and no arrow.
+- Settings, Chat, Tell Alert: arrow and ping, arrow only, or off. Fx Volume sets how loud it is.
+
 ## 2026-12-26 · /welcome works when you type it
 
 - Typing /welcome in the chat did nothing. It brings up the welcome guide now.

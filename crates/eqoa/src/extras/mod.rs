@@ -18,6 +18,7 @@ pub mod look;
 pub mod marks;
 pub mod mods;
 pub mod palette;
+pub mod ping;
 pub mod places;
 pub mod shelf;
 pub mod temper;

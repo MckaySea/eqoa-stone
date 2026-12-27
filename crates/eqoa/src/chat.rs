@@ -47,7 +47,7 @@ use vi::ui::{Raster, Vui, Window};
 
 #[path = "chatlook.rs"]
 mod look;
-pub use look::{CHANNEL_TABS, channel_tab, tab_channel};
+pub use look::{CHANNEL_TABS, TellAlert, channel_tab, tab_channel};
 
 /// The ring's size. The game's is 32 (`VIChatText::m_lines`, 5,136 bytes of
 /// the PS2's memory), holding the last 31 lines; the client's holds the last
@@ -828,11 +828,13 @@ struct Tabs {
     names: [[char; TAB_NAME_MOST]; TABS],
     /// Channel Tabs: a tab to a channel, Main with them all but the fight's
     channels: bool,
+    /// Stone UI (hook): Tell Alert's (`chatlook`)
+    alert: look::Alert,
 }
 
 impl Default for Tabs {
     fn default() -> Self {
-        Tabs { parked: (0..=PANES).map(|_| None).collect(), active: 0, unread: [false; PANES + 1], told: [false; PANES + 1], hits: Vec::new(), routes: [0; KINDS], names: [['\0'; TAB_NAME_MOST]; TABS], channels: false }
+        Tabs { parked: (0..=PANES).map(|_| None).collect(), active: 0, unread: [false; PANES + 1], told: [false; PANES + 1], hits: Vec::new(), routes: [0; KINDS], names: [['\0'; TAB_NAME_MOST]; TABS], channels: false, alert: Default::default() }
     }
 }
 
@@ -1222,6 +1224,7 @@ impl WndChat {
         if t > PANES || !self.tabs.exists(t) || (t > 0 && self.panes[t - 1].is_some()) {
             return false;
         }
+        self.tabs.alert.read |= self.tabs.told[t]; // Stone UI (hook)
         self.tabs.unread[t] = false;
         self.tabs.told[t] = false;
         if t == self.tabs.active {

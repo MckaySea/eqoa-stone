@@ -433,6 +433,8 @@ impl Sound {
                 }
             }
         }
+        // Stone UI (hook)
+        crate::extras::ping::load(&mut self.dev, &mut self.dict);
         // resident before the world is entered, as on the console: the whole
         // upload queue at once (VISoundDevice::Flush)
         self.dev.flush(&mut self.link);

@@ -50,6 +50,99 @@ const EDGE_IN: f32 = 10.0;
 const LINE: [f32; 4] = [1.0, 1.0, 1.0, 0.075];
 const REST: [f32; 4] = [0.62, 0.66, 0.74, 1.0];
 
+/// Tell Alert: what someone's tell does while its tab is not the one shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TellAlert {
+    /// an arrow over the tab till it is read, and a ping as it comes in
+    #[default]
+    Ping,
+    Arrow,
+    Off,
+}
+
+impl TellAlert {
+    const ALL: [(Self, &str, &str); 3] = [(Self::Ping, "ping", "Arrow & Ping"), (Self::Arrow, "arrow", "Arrow Only"), (Self::Off, "off", "Off")];
+
+    fn at(self) -> usize {
+        Self::ALL.iter().position(|a| a.0 == self).unwrap_or(0)
+    }
+
+    pub fn name(self) -> &'static str {
+        Self::ALL[self.at()].2
+    }
+
+    pub fn key(self) -> &'static str {
+        Self::ALL[self.at()].1
+    }
+
+    pub fn from_key(k: &str) -> Option<Self> {
+        Self::ALL.iter().find(|a| a.1 == k).map(|a| a.0)
+    }
+
+    pub fn step(self, d: i32) -> Self {
+        Self::ALL[(self.at() as i32 + d.signum()).rem_euclid(Self::ALL.len() as i32) as usize].0
+    }
+}
+
+/// One tab as the header last had it: enough to draw it again.
+struct Seat {
+    t: usize,
+    /// left, top, right, bottom
+    rect: [f32; 4],
+    words: Vec<u16>,
+    /// its words' width, the room beside them, their size against the tabs' own
+    w: f32,
+    pad: f32,
+    k: f32,
+    /// where the words begin, and how high they are
+    ty: f32,
+    text_h: f32,
+}
+
+/// Tell Alert's state (`Tabs::alert`).
+#[derive(Default)]
+pub(super) struct Alert {
+    /// a tell came in to a tab not shown, since the last frame
+    pub due: bool,
+    /// a tab with a tell unread was shown, since the last frame
+    pub read: bool,
+    /// when it last rang
+    rang: Option<u32>,
+    /// the header's tabs, as last drawn
+    seats: Vec<Seat>,
+}
+
+/// Tells that come in together ring once (ms).
+const RING_GAP: u32 = 1000;
+/// The arrow: from its tip to its end, half its head's width, how far it goes up and
+/// down, and how long it takes over it (ms).
+const ARROW: [f32; 2] = [14.0, 6.6];
+const BOB: f32 = 5.0;
+const BOB_MS: u32 = 850;
+
+/// How far off its tab the arrow is at `ms`.
+fn bob(ms: u32) -> f32 {
+    let p = (ms % BOB_MS) as f32 / BOB_MS as f32;
+    BOB * (0.5 - 0.5 * (p * std::f32::consts::TAU).cos())
+}
+
+/// The gold arrow, its tip at `tip`, pointing down or up.
+fn arrow(ui: &mut dyn crate::ui::Layout, tip: [f32; 2], down: bool, glow: f32) {
+    let [long, half] = ARROW;
+    let at = |x: f32, back: f32| [tip[0] + x, if down { tip[1] - back } else { tip[1] + back }];
+    let (mid, r) = (at(0.0, long * 0.45), long * 0.95);
+    ui.shape(Shape::Glow, [mid[0] - r, mid[1] - r, 2.0 * r, 2.0 * r], 0.0, [1.0, 0.78, 0.30, glow]);
+    // its dark edge, then its head and its shaft, the left side lit
+    let (neck, shaft) = (long * 0.54, half * 0.40);
+    let edge = [0.07, 0.045, 0.015, 0.96];
+    ui.solid(3, edge, [at(0.0, -2.0), at(half + 2.7, neck + 1.3), at(-half - 2.7, neck + 1.3), at(0.0, -2.0)]);
+    ui.solid(3, edge, [at(-shaft - 1.3, neck), at(shaft + 1.3, neck), at(shaft + 1.3, long + 1.3), at(-shaft - 1.3, long + 1.3)]);
+    for (side, c) in [(-1.0, [1.0, 0.88, 0.52, 1.0]), (1.0, [0.88, 0.63, 0.22, 1.0])] {
+        ui.solid(3, c, [at(0.0, 0.0), at(side * half, neck), at(0.0, neck), at(0.0, 0.0)]);
+        ui.solid(3, c, [at(0.0, neck - 0.1), at(side * shaft, neck - 0.1), at(side * shaft, long), at(0.0, long)]);
+    }
+}
+
 /// A channel's colour as a speaker's name has it, and as what was said does:
 /// the server's own, taken off its full strength.
 pub(super) fn tones(c: [f32; 4]) -> ([f32; 4], [f32; 4]) {
@@ -132,43 +225,20 @@ impl WndChat {
         let pad = ((room - all) / n / 2.0).clamp(2.5, 7.0);
         let k = ((room - n * 2.0 * pad) / all.max(1.0)).clamp(0.45, 1.0);
         let mut x = x0 + 5.0;
-        for ((t, s), w) in shown.into_iter().zip(words).zip(widths) {
+        let mut seats = std::mem::take(&mut self.tabs.alert.seats);
+        seats.clear();
+        for ((t, words), w) in shown.into_iter().zip(words).zip(widths) {
             let w = w * k;
             let rect = [x, y0 + 1.5, x + w + 2.0 * pad, y0 + HEAD];
-            let active = own.is_some() || t == self.tabs.active;
-            let lit = !active && on(self.pointer, rect);
-            if stone {
-                // a block standing on the slab, the one shown the taller and lighter
-                let up = if active { 0.0 } else { 2.0 };
-                let tint = if active { 0.98 } else if lit { 0.80 } else { 0.62 };
-                let a = (self.opacity as f32 / 100.0 * 1.2).clamp(0.55, 1.0);
-                ui.shape(Shape::Block(crate::skin::stone::Slab::Light), [rect[0] + 0.4, rect[1] + up, rect[2] - rect[0] - 0.8, HEAD - 2.8 - up], 0.0, [tint, tint * 0.985, tint * 0.95, a]);
-            } else if active || lit {
-                ui.shape(Shape::Round, [rect[0], rect[1], rect[2] - rect[0], HEAD - 3.0], 4.0, [0.62, 0.72, 1.0, if active { 0.13 } else { 0.07 }]);
-            }
-            if active && !stone {
-                ui.shape(Shape::Round, [rect[0] + pad, y0 + HEAD - 1.2, w, 1.7], 0.8, crate::skin::paint::GOLD);
-            }
-            let color = if active || lit { [0.97, 0.97, 0.95, 1.0] } else if self.tabs.unread[t] { [0.80, 0.86, 0.98, 1.0] } else { REST };
-            if stone {
-                let color = if active { crate::skin::paint::GOLD } else if self.tabs.told[t] { [1.0, 0.62, 0.94, 1.0] } else if lit || self.tabs.unread[t] { crate::skin::paint::WHITE } else { [0.80, 0.76, 0.66, 1.0] };
-                ui.draw_bold([x + pad, ty + text_h * (1.0 - k) / 2.0 + if active { 0.2 } else { 1.0 }], color, &s, TAB_TEXT * k);
-            } else {
-                ui.draw_string_scaled([x + pad, ty + text_h * (1.0 - k) / 2.0], color, &s, TAB_TEXT * k);
-            }
-            // lines not seen: a dot, red for someone's tell
-            if !stone && !active && (self.tabs.unread[t] || self.tabs.told[t]) {
-                let d = if self.tabs.told[t] { 4.6 } else { 3.0 };
-                let c = if self.tabs.told[t] { TELL_DOT } else { crate::skin::paint::GOLD };
-                let at = [rect[2] - pad * 0.5 - d / 2.0, y0 + 2.4, d, d];
-                ui.shape(Shape::Round, [at[0] - 0.8, at[1] - 0.8, d + 1.6, d + 1.6], d, [0.0, 0.0, 0.0, 0.7]);
-                ui.shape(Shape::Round, at, d / 2.0, c);
-            }
+            let seat = Seat { t, rect, words, w, pad, k, ty, text_h };
+            self.draw_tab(ui, &seat);
             if self.pane_title.is_none() {
                 self.tabs.hits.push((rect.map(|v| v.round() as i32), t));
+                seats.push(seat);
             }
             x = rect[2] + 0.5;
         }
+        self.tabs.alert.seats = seats;
         if button {
             let r = [x1 - 17.0, y0 + 1.5, x1 - 3.0, y0 + HEAD - 1.0];
             let lit = on(self.pointer, r);
@@ -191,6 +261,124 @@ impl WndChat {
                 ui.draw_string_scaled([at[0] + 6.0, at[1] + (15.0 - text_h) / 2.0], [0.97, 0.97, 0.95, 1.0], &s, TAB_TEXT);
             }
         }
+    }
+
+    /// A tab of the header.
+    fn draw_tab(&self, ui: &mut dyn crate::ui::Layout, seat: &Seat) {
+        let &Seat { t, rect, ref words, w, pad, k, ty, text_h } = seat;
+        let (x, y0) = (rect[0], rect[1] - 1.5);
+        let stone = crate::skin::stone::on();
+        let active = self.pane_title.is_some() || t == self.tabs.active;
+        let lit = !active && self.pointer.is_some_and(|p| p[0] >= rect[0] && p[0] < rect[2] && p[1] >= rect[1] && p[1] < rect[3]);
+        if stone {
+            // a block standing on the slab, the one shown the taller and lighter
+            let up = if active { 0.0 } else { 2.0 };
+            let tint = if active { 0.98 } else if lit { 0.80 } else { 0.62 };
+            let a = (self.opacity as f32 / 100.0 * 1.2).clamp(0.55, 1.0);
+            ui.shape(Shape::Block(crate::skin::stone::Slab::Light), [rect[0] + 0.4, rect[1] + up, rect[2] - rect[0] - 0.8, HEAD - 2.8 - up], 0.0, [tint, tint * 0.985, tint * 0.95, a]);
+        } else if active || lit {
+            ui.shape(Shape::Round, [rect[0], rect[1], rect[2] - rect[0], HEAD - 3.0], 4.0, [0.62, 0.72, 1.0, if active { 0.13 } else { 0.07 }]);
+        }
+        if active && !stone {
+            ui.shape(Shape::Round, [rect[0] + pad, y0 + HEAD - 1.2, w, 1.7], 0.8, crate::skin::paint::GOLD);
+        }
+        let color = if active || lit { [0.97, 0.97, 0.95, 1.0] } else if self.tabs.told[t] { [1.0, 0.72, 0.96, 1.0] } else if self.tabs.unread[t] { [0.80, 0.86, 0.98, 1.0] } else { REST };
+        if stone {
+            let color = if active { crate::skin::paint::GOLD } else if self.tabs.told[t] { [1.0, 0.62, 0.94, 1.0] } else if lit || self.tabs.unread[t] { crate::skin::paint::WHITE } else { [0.80, 0.76, 0.66, 1.0] };
+            ui.draw_bold([x + pad, ty + text_h * (1.0 - k) / 2.0 + if active { 0.2 } else { 1.0 }], color, words, TAB_TEXT * k);
+        } else {
+            ui.draw_string_scaled([x + pad, ty + text_h * (1.0 - k) / 2.0], color, words, TAB_TEXT * k);
+        }
+        // lines not seen: a dot, red for someone's tell
+        if !stone && !active && (self.tabs.unread[t] || self.tabs.told[t]) {
+            let d = if self.tabs.told[t] { 4.6 } else { 3.0 };
+            let c = if self.tabs.told[t] { TELL_DOT } else { crate::skin::paint::GOLD };
+            let at = [rect[2] - pad * 0.5 - d / 2.0, y0 + 2.4, d, d];
+            ui.shape(Shape::Round, [at[0] - 0.8, at[1] - 0.8, d + 1.6, d + 1.6], d, [0.0, 0.0, 0.0, 0.7]);
+            ui.shape(Shape::Round, at, d / 2.0, c);
+        }
+    }
+
+    /// Tell Alert, over the box as drawn (`m` its piece, `alpha` how much of it is left
+    /// of its fade): a ping for a tell to the player come in to a tab not shown, and a
+    /// gold arrow going up and down over that tab till it is shown. With the box faded or
+    /// put away the tab stays, and shows it again by a click, as the arrow does. None of
+    /// it counts as the box's own size (`hudlayout::seal`).
+    pub fn draw_alert(&mut self, r: &mut crate::ui::UiRaster, m: crate::hudlayout::Mark, scale: f32, now: u32, alpha: f32, cues: &mut Vec<crate::sound::Cue>) -> crate::hudlayout::Mark {
+        let m = crate::hudlayout::seal(r.ui, m);
+        let how = crate::settings::client().tell_alert;
+        if std::mem::take(&mut self.tabs.alert.due) {
+            let a = &mut self.tabs.alert;
+            if self.modern && how == TellAlert::Ping && a.rang.is_none_or(|t| now.wrapping_sub(t) >= RING_GAP) {
+                a.rang = Some(now);
+                cues.push(crate::sound::Cue::Named(crate::extras::ping::NAME, crate::extras::ping::VOLUME));
+            }
+        }
+        if std::mem::take(&mut self.tabs.alert.read) && self.modern {
+            self.freshen(now);
+        }
+        crate::hudlayout::note_arrow(r.ui, None);
+        if !self.modern || how == TellAlert::Off || crate::hudlayout::unlocked() {
+            return m;
+        }
+        let open = self.window.is_open() || self.window.is_opening();
+        let top = crate::hudlayout::screen_rect(r.ui, &m)[1] as f32;
+        let up = bob(now);
+        let seats = std::mem::take(&mut self.tabs.alert.seats);
+        let mut over = None;
+        let mut scaled = crate::ui::TextScale::new(r, scale);
+        let ui: &mut dyn crate::ui::Layout = &mut scaled;
+        for s in &seats {
+            if !self.tabs.told[s.t] || !self.tabs.exists(s.t) || (s.t > 0 && self.panes[s.t - 1].is_some()) {
+                continue;
+            }
+            if !open || alpha < 1.0 {
+                // (slate's tabs are words on the box: alone, on a card of their own)
+                if !crate::skin::stone::on() {
+                    let at = [s.rect[0], s.rect[1], s.rect[2] - s.rect[0], s.rect[3] - s.rect[1]];
+                    let a = if open { 1.0 - alpha } else { 1.0 };
+                    ui.shape(Shape::Round, at, 4.0, [0.030, 0.036, 0.054, 0.88 * a]);
+                    ui.shape(Shape::Ring, at, 4.0, [0.36, 0.41, 0.52, 0.62 * a]);
+                }
+                self.draw_tab(ui, s);
+            }
+            if !open {
+                self.tabs.hits.push((s.rect.map(|v| v.round() as i32), s.t));
+            }
+            let x = (s.rect[0] + s.rect[2]) / 2.0;
+            // under its tab where the screen's top leaves no room over it
+            let down = s.rect[1] - ARROW[0] - BOB - 3.0 >= top;
+            let y = if down { s.rect[1] - 0.6 - up } else { s.rect[3] + 1.6 + up };
+            arrow(ui, [x, y], down, 0.34 + 0.16 * up / BOB);
+            let (y0, y1) = if down { (s.rect[1] - ARROW[0] - BOB - 2.0, s.rect[1]) } else { (s.rect[3], s.rect[3] + ARROW[0] + BOB + 3.0) };
+            let at = [x - ARROW[1] - 2.0, y0, x + ARROW[1] + 2.0, y1];
+            self.tabs.hits.push((at.map(|v| v.round() as i32), s.t));
+            over = Some(at);
+        }
+        crate::hudlayout::note_arrow(r.ui, over);
+        self.tabs.alert.seats = seats;
+        m
+    }
+
+    /// The newest lines as good as new, so a box that goes away by itself shows them.
+    fn freshen(&mut self, now: u32) {
+        let stop = ChatText::prev(self.text.first());
+        let mut i = ChatText::prev(self.text.end());
+        for _ in 0..self.size.rows {
+            if i == stop {
+                break;
+            }
+            (self.text.lines[i].kind, self.text.lines[i].time) = (1, now);
+            i = ChatText::prev(i);
+        }
+    }
+
+    /// Whether the last frame drew the alert's arrow over the tab named `name`: its place.
+    #[cfg(test)]
+    pub fn testing_arrow(&self, name: &str) -> Option<[f32; 2]> {
+        let t = self.tabs.alert.seats.iter().find(|s| self.tabs.name(s.t) == name)?;
+        let x = (t.rect[0] + t.rect[2]) / 2.0;
+        self.tabs.hits.iter().rev().find(|h| h.1 == t.t && h.0[2] - h.0[0] < 20 && h.0 != t.rect.map(|v| v.round() as i32)).map(|h| [x, (h.0[1] + h.0[3]) as f32 / 2.0])
     }
 
     /// The middle of the tab named `name`, and of the header's button, as drawn.
@@ -297,6 +485,30 @@ mod tests {
         assert_eq!(c.text.count(), 1);
         c.set_channels(false);
         assert_eq!((c.tab(), c.tab_names().len()), (0, 1), "back on Main, no other tab");
+    }
+
+    /// Tell Alert: a tell to a tab not shown is told once; the tab shown ends it, and one
+    /// read as it comes in, or the player's own, is none.
+    #[test]
+    fn a_tell_is_told_once() {
+        let mut c = split();
+        let tells = channel_tab(Kind::Tells);
+        c.add_line("You told Ann, 'hi'", [1.0; 4], 0, w, &[]);
+        assert!(!c.tabs.alert.due);
+        c.add_line("Ann tells you, 'hey'", [1.0; 4], 0, w, &[]);
+        assert!(std::mem::take(&mut c.tabs.alert.due) && c.tabs.told[tells] && !c.tabs.alert.read);
+        assert!(c.show_tab(tells) && std::mem::take(&mut c.tabs.alert.read) && !c.tabs.told[tells]);
+        // gone stale, its lines are as new as if said now
+        c.text.age(30_000);
+        assert_eq!(c.count_lines(), 0);
+        c.freshen(30_000);
+        assert_eq!(c.count_lines(), 2);
+        c.add_line("Ann tells you, 'you there?'", [1.0; 4], 0, w, &[]);
+        assert!(!c.tabs.alert.due && !c.tabs.told[tells], "read as it came");
+        for a in [TellAlert::Ping, TellAlert::Arrow, TellAlert::Off] {
+            assert_eq!((TellAlert::from_key(a.key()), a.step(1).step(-1), a.step(1).step(1).step(1)), (Some(a), a, a));
+        }
+        assert!((0..2 * BOB_MS).all(|t| (0.0..=BOB).contains(&bob(t))) && bob(0) == 0.0 && bob(BOB_MS / 2) > BOB - 0.1);
     }
 
     #[test]
