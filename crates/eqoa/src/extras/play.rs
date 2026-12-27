@@ -665,7 +665,7 @@ impl Play {
         // a name in the chat
         let at = c.at();
         let name = self.wnd_chat.as_ref().and_then(|w| {
-            (1..=crate::chat::TABS).find_map(|t| w.pane(t)?.name_at(Self::chat_pane_point(at, size, t))).or_else(|| w.name_at(Self::chat_point(at, size)))
+            (1..=crate::chat::PANES).find_map(|t| w.pane(t)?.name_at(Self::chat_pane_point(at, size, t))).or_else(|| w.name_at(Self::chat_point(at, size)))
         });
         if let Some(name) = name {
             return self.open_player_menu(&name, None, f);

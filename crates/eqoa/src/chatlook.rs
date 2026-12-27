@@ -8,11 +8,12 @@ use crate::skin::shape::Shape;
 
 /// A tab a channel's lines go to besides Main (`Channel Tabs`), in order: its
 /// name and the kinds of line it shows.
-pub const CHANNEL_TABS: [(&str, &[Kind]); 7] = [
+pub const CHANNEL_TABS: [(&str, &[Kind]); 8] = [
     ("Say", &[Kind::Say]),
     ("Party", &[Kind::Group, Kind::Raid]),
     ("Guild", &[Kind::Guild]),
     ("Tells", &[Kind::Tells]),
+    ("LFG", &[Kind::Lfg]),
     ("Shout", &[Kind::Shouts]),
     ("Combat", &[Kind::Combat]),
     ("System", &[Kind::System, Kind::Loot, Kind::Rolls, Kind::Experience]),
@@ -21,6 +22,27 @@ pub const CHANNEL_TABS: [(&str, &[Kind]); 7] = [
 /// The tab `kind`'s lines go to with Channel Tabs on.
 pub fn channel_tab(kind: Kind) -> usize {
     TABS + 1 + CHANNEL_TABS.iter().position(|(_, kinds)| kinds.contains(&kind)).unwrap_or(CHANNEL_TABS.len() - 1)
+}
+
+/// Which of `CHANNEL_TABS` had tab `t` until LFG came among them: 5 Party to 10 System.
+/// 4 was Say's, and is the official fourth tab's now (`settings::ClientOptions::
+/// channel_line`).
+pub fn old_channel(t: usize) -> Option<usize> {
+    const WERE: [&str; 6] = ["Party", "Guild", "Tells", "Shout", "Combat", "System"];
+    let name = WERE.get(t.checked_sub(5)?)?;
+    CHANNEL_TABS.iter().position(|c| c.0 == *name)
+}
+
+/// The first line of LFG's own channel tab, where what is typed goes to it (`tab_channel`).
+const HINT: &str = "Type here to look for a group. Everyone hears it.";
+
+/// The line LFG's tab starts with (`LFG_HINT`), and whether one is it.
+pub(super) fn hint() -> &'static str {
+    if crate::settings::pc_mode() && crate::settings::client().chat_channels { HINT } else { LFG_HINT }
+}
+
+pub(super) fn is_hint(text: &[u16]) -> bool {
+    [HINT, LFG_HINT].iter().any(|h| text.iter().copied().eq(h.encode_utf16()))
 }
 
 /// Main has `kind`'s lines too: all but what hits and misses.
@@ -36,6 +58,7 @@ pub fn tab_channel(t: usize) -> Option<u8> {
         "Party" => Some(2),
         "Shout" => Some(3),
         "Guild" => Some(4),
+        "LFG" => Some(LFG_MODE),
         _ => None,
     }
 }
@@ -84,14 +107,36 @@ impl TellAlert {
     }
 }
 
+/// The room LFG's tab has for its cross.
+const CROSS: f32 = 9.0;
+/// The tabs' words may be this small, of their size, before the tabs take a second row.
+const ONE_ROW: f32 = 0.62;
+
+/// A tab for the header: its words, their width at full size, its cross's room.
+struct Head {
+    t: usize,
+    words: Vec<u16>,
+    w: f32,
+    cross: f32,
+}
+
+/// The header's rows of tabs, the room at a tab's sides, and its words' size.
+struct Heads {
+    rows: Vec<Vec<Head>>,
+    pad: f32,
+    k: f32,
+}
+
 /// One tab as the header last had it: enough to draw it again.
 struct Seat {
     t: usize,
     /// left, top, right, bottom
     rect: [f32; 4],
     words: Vec<u16>,
-    /// its words' width, the room beside them, their size against the tabs' own
+    /// its words' width, its cross's room, the room beside them, their size against the
+    /// tabs' own
     w: f32,
+    cross: f32,
     pad: f32,
     k: f32,
     /// where the words begin, and how high they are
@@ -108,6 +153,8 @@ pub(super) struct Alert {
     pub read: bool,
     /// when it last rang
     rang: Option<u32>,
+    /// the LFG channel is closed: no tab of its own (`WndChat::set_channels`)
+    pub lfg_off: bool,
     /// the header's tabs, as last drawn
     seats: Vec<Seat>,
 }
@@ -179,23 +226,24 @@ impl WndChat {
         let tl = self.window.top_left();
         let x = tl[0] as f32 + EDGE_IN;
         let w = self.window.size[0] as f32 - 2.0 * EDGE_IN;
-        let top = self.window.row_center(vui, ui, 0)[1] as f32 - step / 2.0 - 4.0 - HEAD;
+        let head = HEAD * self.heads(ui, w).rows.len() as f32;
+        let top = self.window.row_center(vui, ui, 0)[1] as f32 - step / 2.0 - 4.0 - head;
         let bottom = self.window.row_center(vui, ui, rows - 1)[1] as f32 + step / 2.0 + 5.0;
         let at = [x, top, w, bottom - top];
         let a = self.opacity as f32 / 100.0;
         self.card = Some([x, top, x + w, bottom]);
         if crate::skin::stone::on() {
             // the slab under its tabs, which stand on its edge
-            let slab = [x - 2.0, top + HEAD - 2.0, w + 4.0, bottom - top - HEAD + 4.0];
+            let slab = [x - 2.0, top + head - 2.0, w + 4.0, bottom - top - head + 4.0];
             ui.shape(Shape::Soft, [slab[0] - 7.0, slab[1] - 4.0, slab[2] + 14.0, slab[3] + 13.0], 12.0, [0.0, 0.0, crate::skin::paint::SHADE, 0.34 * a]);
             ui.shape(Shape::Round, slab, 5.0, [0.030, 0.036, 0.054, a]);
             return;
         }
         ui.shape(Shape::Soft, [x - 7.0, top - 4.0, w + 14.0, bottom - top + 13.0], 12.0, [0.0, 0.0, crate::skin::paint::SHADE, 0.34 * a]);
         ui.shape(Shape::Round, at, 6.0, [0.030, 0.036, 0.054, a]);
-        ui.shape(Shape::Down, [x + 6.0, top + 0.6, w - 12.0, HEAD], 0.0, [0.45, 0.60, 1.0, 0.07]);
+        ui.shape(Shape::Down, [x + 6.0, top + 0.6, w - 12.0, head], 0.0, [0.45, 0.60, 1.0, 0.07]);
         ui.shape(Shape::Ring, at, 6.0, [0.36, 0.41, 0.52, 0.62 * a.max(0.4)]);
-        ui.shape(Shape::Round, [x + 1.0, top + HEAD, w - 2.0, 0.8], 0.4, LINE);
+        ui.shape(Shape::Round, [x + 1.0, top + head, w - 2.0, 0.8], 0.4, LINE);
     }
 
     /// The card's header: the tabs, and at its right the button that takes the
@@ -203,43 +251,50 @@ impl WndChat {
     pub(super) fn draw_header(&mut self, ui: &mut dyn crate::ui::Layout) {
         self.tabs.hits.clear();
         self.control_hit = None;
+        self.close_hit = None;
         let Some([x0, y0, x1, _]) = self.card else { return };
         let on = |p: Option<[f32; 2]>, r: [f32; 4]| p.is_some_and(|p| p[0] >= r[0] && p[0] < r[2] && p[1] >= r[1] && p[1] < r[3]);
         // (the scale is on the rows' own, `ui::TextScale`)
         let text_h = ui.point_size() as f32 * TAB_TEXT;
-        let ty = y0 + (HEAD - text_h) / 2.0 - 0.2;
-        let own = self.pane_title.clone();
-        let button = own.is_some() || self.tabs.active > 0;
-        let right = x1 - if button { 18.0 } else { 4.0 };
-        let shown: Vec<usize> = match own {
-            Some(_) => vec![0],
-            None => self.tabs.shown().into_iter().filter(|&t| t == 0 || self.panes[t - 1].is_none()).collect(),
-        };
-        let words: Vec<Vec<u16>> = shown.iter().map(|&t| crate::ui::wide(&own.clone().unwrap_or_else(|| self.tabs.name(t)))).collect();
-        let stone = crate::skin::stone::on();
-        let widths: Vec<f32> = words.iter().map(|s| (if stone { ui.bold_width(s) } else { ui.string_width(s) }).max(0) as f32 * TAB_TEXT).collect();
-        let all: f32 = widths.iter().sum();
-        // as roomy as the box is wide, and smaller words in a narrow one
-        let room = right - x0 - 5.0;
-        let n = shown.len().max(1) as f32;
-        let pad = ((room - all) / n / 2.0).clamp(2.5, 7.0);
-        let k = ((room - n * 2.0 * pad) / all.max(1.0)).clamp(0.45, 1.0);
-        let mut x = x0 + 5.0;
+        let Heads { rows, pad, k } = self.heads(ui, x1 - x0);
         let mut seats = std::mem::take(&mut self.tabs.alert.seats);
         seats.clear();
-        for ((t, words), w) in shown.into_iter().zip(words).zip(widths) {
-            let w = w * k;
-            let rect = [x, y0 + 1.5, x + w + 2.0 * pad, y0 + HEAD];
-            let seat = Seat { t, rect, words, w, pad, k, ty, text_h };
-            self.draw_tab(ui, &seat);
-            if self.pane_title.is_none() {
-                self.tabs.hits.push((rect.map(|v| v.round() as i32), t));
+        for (j, row) in rows.into_iter().enumerate() {
+            let y = y0 + HEAD * j as f32;
+            let ty = y + (HEAD - text_h) / 2.0 - 0.2;
+            let mut x = x0 + 5.0;
+            for Head { t, words, w, cross } in row {
+                let w = w * k;
+                let rect = [x, y + 1.5, x + w + cross + 2.0 * pad, y + HEAD];
+                let seat = Seat { t, rect, words, w, cross, pad, k, ty, text_h };
+                self.draw_tab(ui, &seat);
+                if self.pane_title.is_none() {
+                    self.tabs.hits.push((rect.map(|v| v.round() as i32), t));
+                }
+                // LFG's, while it is the one shown, has a cross that closes the channel
+                if cross > 0.0 && self.lfg_shown() {
+                    let r = [rect[2] - pad - cross + 1.0, rect[1], rect[2] - 0.5, rect[3] - 1.0];
+                    let lit = on(self.pointer, r);
+                    let c = if lit { crate::skin::paint::GOLD } else { [0.80, 0.80, 0.78, 1.0] };
+                    let (cx, cy) = ((r[0] + r[2]) / 2.0 - 0.4, (r[1] + r[3]) / 2.0 - 0.2);
+                    let (l, n) = (2.7, if lit { 0.62 } else { 0.5 });
+                    for d in [1.0, -1.0] {
+                        ui.solid(3, c, [[cx - l - n, cy + d * (n - l)], [cx - l + n, cy - d * (n + l)], [cx + l + n, cy + d * (l - n)], [cx + l - n, cy + d * (l + n)]]);
+                    }
+                    self.close_hit = Some(r.map(|v| v.round() as i32));
+                    if lit {
+                        self.header_tip(ui, r[0] - 5.0, x1, y0, text_h, "Close LFG");
+                    }
+                }
+                x = rect[2] + 0.5;
                 seats.push(seat);
             }
-            x = rect[2] + 0.5;
+        }
+        if self.pane_title.is_some() {
+            seats.clear();
         }
         self.tabs.alert.seats = seats;
-        if button {
+        if self.pane_title.is_some() || self.tabs.active > 0 {
             let r = [x1 - 17.0, y0 + 1.5, x1 - 3.0, y0 + HEAD - 1.0];
             let lit = on(self.pointer, r);
             let c = if lit { crate::skin::paint::GOLD } else { REST };
@@ -248,27 +303,84 @@ impl WndChat {
             }
             let (cx, cy) = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
             // two windows: the one in front solid where it would go
-            ui.shape(Shape::Ring, [cx - 4.4, cy - 1.8, 6.4, 6.0], 1.4, c);
-            let front = if self.pane_title.is_some() { [cx - 3.0, cy - 0.4, 3.6, 3.2] } else { [cx - 0.6, cy - 4.4, 5.2, 4.8] };
-            ui.shape(Shape::Round, front, 1.2, c);
+            let [l, t, w, h] = [cx - 4.4, cy - 1.8, 6.4, 6.0];
+            for side in [[l, t, w, 0.9], [l, t + h - 0.9, w, 0.9], [l, t, 0.9, h], [l + w - 0.9, t, 0.9, h]] {
+                let [x, y, w, h] = side;
+                ui.solid(3, c, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
+            }
+            let [x, y, w, h] = if self.pane_title.is_some() { [cx - 2.8, cy - 0.2, 3.2, 2.8] } else { [cx - 0.6, cy - 4.4, 5.2, 4.8] };
+            ui.solid(3, c, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
             self.control_hit = Some(r.map(|v| v.round() as i32));
             if lit {
-                let s = crate::ui::wide(if self.pane_title.is_some() { "Back to the tabs" } else { "Own window" });
-                let w = ui.string_width(&s) as f32 * TAB_TEXT;
-                let at = [x1 - w - 12.0, y0 - 18.0, w + 12.0, 15.0];
-                ui.shape(Shape::Round, at, 4.0, [0.030, 0.036, 0.054, 0.96]);
-                ui.shape(Shape::Ring, at, 4.0, [0.36, 0.41, 0.52, 0.8]);
-                ui.draw_string_scaled([at[0] + 6.0, at[1] + (15.0 - text_h) / 2.0], [0.97, 0.97, 0.95, 1.0], &s, TAB_TEXT);
+                self.header_tip(ui, x1, x1, y0, text_h, if self.pane_title.is_some() { "Back to the tabs" } else { "Own window" });
             }
         }
     }
 
+    /// The header's tabs on a card `wide`, in a row, or two where they would be too small
+    /// to read in one. A tab is where it is and as big whichever is shown, so none moves
+    /// from under the mouse: the button's room, and LFG's cross's, are kept always.
+    fn heads(&self, ui: &dyn crate::ui::Layout, wide: f32) -> Heads {
+        let own = self.pane_title.as_ref();
+        let shown: Vec<usize> = match own {
+            Some(_) => vec![0],
+            None => self.tabs.shown().into_iter().filter(|&t| t == 0 || self.panes[t - 1].is_none()).collect(),
+        };
+        let stone = crate::skin::stone::on();
+        let lfg = self.tabs.lfg_at();
+        let mut all: Vec<Head> = shown
+            .into_iter()
+            .map(|t| {
+                let words = crate::ui::wide(&own.cloned().unwrap_or_else(|| self.tabs.name(t)));
+                let w = (if stone { ui.bold_width(&words) } else { ui.string_width(&words) }).max(0) as f32 * TAB_TEXT;
+                let is_lfg = if own.is_some() { self.lfg_pane } else { t > 0 && t == lfg };
+                Head { t, words, w, cross: if is_lfg { CROSS } else { 0.0 } }
+            })
+            .collect();
+        // as roomy as the box is wide, and smaller words in a narrow one
+        let fit = |row: &[Head], room: f32| {
+            let (n, words) = (row.len().max(1) as f32, row.iter().map(|h| h.w).sum::<f32>().max(1.0));
+            let room = room - 0.5 * n - row.iter().map(|h| h.cross).sum::<f32>();
+            let pad = ((room - words) / n / 2.0).clamp(2.1, 7.0);
+            [pad, ((room - n * 2.0 * pad) / words).clamp(0.3, 1.0)]
+        };
+        let (first, next) = (wide - 5.0 - 18.0, wide - 5.0 - 3.0);
+        let one = fit(&all, first);
+        if one[1] >= ONE_ROW || all.len() < 4 {
+            return Heads { rows: vec![all], pad: one[0], k: one[1] };
+        }
+        // two: Tells in the upper, clear for its arrow, where that leaves both readable
+        let two = |s: usize| {
+            let (a, b) = (fit(&all[..s], first), fit(&all[s..], next));
+            [a[0].min(b[0]), a[1].min(b[1])]
+        };
+        let best = (1..all.len()).max_by(|&a, &b| two(a)[1].total_cmp(&two(b)[1]).then(two(a)[0].total_cmp(&two(b)[0]))).unwrap_or(1);
+        let tells = all.iter().position(|h| h.t == channel_tab(Kind::Tells)).map(|i| i + 1).filter(|&s| s > best && s < all.len() && two(s)[1] >= ONE_ROW);
+        let s = tells.unwrap_or(best);
+        let [pad, k] = two(s);
+        let lower = all.split_off(s);
+        Heads { rows: vec![all, lower], pad, k }
+    }
+
+    /// What a button of the header does, over it.
+    /// From `x` on, within the card's right side `x1`.
+    fn header_tip(&self, ui: &mut dyn crate::ui::Layout, x: f32, x1: f32, y0: f32, text_h: f32, words: &str) {
+        let s = crate::ui::wide(words);
+        let w = ui.string_width(&s) as f32 * TAB_TEXT;
+        let at = [x.min(x1 - w - 12.0), y0 - 18.0, w + 12.0, 15.0];
+        ui.shape(Shape::Round, at, 4.0, [0.030, 0.036, 0.054, 0.96]);
+        ui.shape(Shape::Ring, at, 4.0, [0.36, 0.41, 0.52, 0.8]);
+        ui.draw_string_scaled([at[0] + 6.0, at[1] + (15.0 - text_h) / 2.0], [0.97, 0.97, 0.95, 1.0], &s, TAB_TEXT);
+    }
+
     /// A tab of the header.
     fn draw_tab(&self, ui: &mut dyn crate::ui::Layout, seat: &Seat) {
-        let &Seat { t, rect, ref words, w, pad, k, ty, text_h } = seat;
-        let (x, y0) = (rect[0], rect[1] - 1.5);
+        let &Seat { t, rect, ref words, w, cross, pad, k, ty, text_h } = seat;
+        let y0 = rect[1] - 1.5;
         let stone = crate::skin::stone::on();
         let active = self.pane_title.is_some() || t == self.tabs.active;
+        // (in the middle of its tab while the cross is not there)
+        let x = rect[0] + if active { 0.0 } else { cross / 2.0 };
         let lit = !active && self.pointer.is_some_and(|p| p[0] >= rect[0] && p[0] < rect[2] && p[1] >= rect[1] && p[1] < rect[3]);
         if stone {
             // a block standing on the slab, the one shown the taller and lighter
@@ -280,7 +392,7 @@ impl WndChat {
             ui.shape(Shape::Round, [rect[0], rect[1], rect[2] - rect[0], HEAD - 3.0], 4.0, [0.62, 0.72, 1.0, if active { 0.13 } else { 0.07 }]);
         }
         if active && !stone {
-            ui.shape(Shape::Round, [rect[0] + pad, y0 + HEAD - 1.2, w, 1.7], 0.8, crate::skin::paint::GOLD);
+            ui.shape(Shape::Round, [rect[0] + pad, y0 + HEAD - 1.2, w + cross, 1.7], 0.8, crate::skin::paint::GOLD);
         }
         let color = if active || lit { [0.97, 0.97, 0.95, 1.0] } else if self.tabs.told[t] { [1.0, 0.72, 0.96, 1.0] } else if self.tabs.unread[t] { [0.80, 0.86, 0.98, 1.0] } else { REST };
         if stone {
@@ -388,6 +500,30 @@ impl WndChat {
     }
 
     #[cfg(test)]
+    pub fn testing_close(&self) -> Option<[f32; 2]> {
+        self.close_hit.map(|r| [(r[0] + r[2]) as f32 / 2.0, (r[1] + r[3]) as f32 / 2.0])
+    }
+
+    /// The pointer held at `p` (as `testing_control` gives one).
+    #[cfg(test)]
+    pub fn testing_point(&mut self, p: [f32; 2]) {
+        self.pointer = Some(p);
+    }
+
+    /// The rows tab `t` holds, oldest first.
+    #[cfg(test)]
+    pub fn testing_rows(&self, t: usize) -> Vec<String> {
+        let ring = if t == self.tabs.active { Some(&self.text) } else { self.pane(t).map(|p| &p.text).or(self.tabs.parked[t].as_ref()) };
+        let Some(ring) = ring else { return Vec::new() };
+        let (mut out, mut i) = (Vec::new(), ring.first());
+        while i != ring.end() {
+            out.extend(ring.line(i).map(|l| String::from_utf16_lossy(&l.text).trim_end_matches('\0').to_string()));
+            i = ChatText::next(i);
+        }
+        out
+    }
+
+    #[cfg(test)]
     pub fn testing_control(&self) -> Option<[f32; 2]> {
         self.control_hit.map(|r| [(r[0] + r[2]) as f32 / 2.0, (r[1] + r[3]) as f32 / 2.0])
     }
@@ -438,9 +574,56 @@ mod tests {
         s.len() as i32 * 8
     }
 
+    /// The tabs keep their places whichever is shown, stay on the card at every width,
+    /// and take a second row where one would leave them too small.
+    #[test]
+    fn the_tabs_fit_every_width() {
+        struct Ruler;
+        impl crate::ui::Layout for Ruler {}
+        impl Raster for Ruler {
+            fn blit(&mut self, _: u32, _: u32, _: [i32; 2], _: [i32; 2], _: [i32; 2], _: i32, _: f32) {}
+            fn stretch_blit(&mut self, _: u32, _: u32, _: [i32; 2], _: [i32; 2], _: [i32; 2], _: [i32; 2], _: i32, _: f32) {}
+            fn fill_fan(&mut self, _: [f32; 4], _: [[i32; 2]; 4]) {}
+            fn blit_full(&mut self, _: u32, _: u32, _: [i32; 2], _: i32, _: f32) {}
+            fn draw_string(&mut self, _: [i32; 2], _: [f32; 4], _: &[u16]) {}
+            fn draw_centered_string(&mut self, _: [i32; 2], _: [f32; 4], _: &[u16], _: u32) {}
+            fn string_width(&self, s: &[u16]) -> i32 {
+                s.len() as i32 * 8
+            }
+            fn point_size(&self) -> i32 {
+                16
+            }
+            fn viewport(&self) -> [i32; 4] {
+                [0, 0, 640, 448]
+            }
+            fn set_viewport(&mut self, _: [i32; 4]) {}
+        }
+        let mut c = split();
+        let mut two = 0;
+        for wide in (165..900).step_by(5) {
+            let wide = wide as f32;
+            let of = |h: Heads| h.rows.iter().map(|r| r.iter().map(|h| h.t).collect::<Vec<_>>()).collect::<Vec<_>>();
+            c.show_tab(0);
+            let at = c.heads(&Ruler, wide);
+            let sizes = (at.pad, at.k);
+            for (j, row) in at.rows.iter().enumerate() {
+                let end = 5.0 + row.iter().map(|h| h.w * at.k + h.cross + 2.0 * at.pad + 0.5).sum::<f32>();
+                assert!(end <= wide - if j == 0 { 17.5 } else { 2.5 }, "{wide}: row {j} ends at {end}");
+            }
+            two += usize::from(at.rows.len() == 2);
+            assert!(at.rows.len() == 2 || at.k >= ONE_ROW);
+            assert!(wide < 200.0 || at.k >= 0.6, "{wide}: {}", at.k);
+            let rows = of(at);
+            c.show_tab(channel_tab(Kind::Lfg));
+            let lfg = c.heads(&Ruler, wide);
+            assert_eq!(((lfg.pad, lfg.k), of(lfg)), (sizes, rows), "none moves as another is shown");
+        }
+        assert!(two > 5 && two < 100, "{two}");
+    }
+
     fn split() -> WndChat {
         let mut c = WndChat::new();
-        c.set_channels(true);
+        c.set_channels(true, true);
         c
     }
 
@@ -450,7 +633,7 @@ mod tests {
     fn each_channel_has_a_tab_and_main_has_all_but_the_fight() {
         let mut c = split();
         let names: Vec<String> = c.tab_names().into_iter().map(|t| t.1).collect();
-        assert_eq!(names, ["Main", "Say", "Party", "Guild", "Tells", "Shout", "Combat", "System"]);
+        assert_eq!(names, ["Main", "Say", "Party", "Guild", "Tells", "LFG", "Shout", "Combat", "System"]);
         let white = [1.0; 4];
         c.add_line("Bob: hello", white, 0, w, &[]);
         c.add_line("You hit a rat for 5 damage.", white, 0, w, &[]);
@@ -483,7 +666,7 @@ mod tests {
         assert!(c.set_detached(guild, false));
         assert!(c.show_tab(guild));
         assert_eq!(c.text.count(), 1);
-        c.set_channels(false);
+        c.set_channels(false, true);
         assert_eq!((c.tab(), c.tab_names().len()), (0, 1), "back on Main, no other tab");
     }
 
@@ -511,11 +694,37 @@ mod tests {
         assert!((0..2 * BOB_MS).all(|t| (0.0..=BOB).contains(&bob(t))) && bob(0) == 0.0 && bob(BOB_MS / 2) > BOB - 0.1);
     }
 
+    /// LFG closed has no tab, and Main is shown for it; its hint is in its own tab alone,
+    /// once, however often it is opened.
+    #[test]
+    fn lfg_opens_and_closes() {
+        let mut c = split();
+        let lfg = channel_tab(Kind::Lfg);
+        let hints = |c: &WndChat, t: usize| c.testing_rows(t).iter().filter(|r| is_hint(&crate::ui::wide(r))).count();
+        c.lfg_hint(0, w);
+        c.add_line("Ann tells LFG: tank?", LFG_COLOR, 0, w, &[]);
+        assert_eq!((hints(&c, lfg), hints(&c, 0), c.testing_rows(0).len()), (1, 0, 1));
+        assert!(c.show_tab(lfg) && c.lfg_shown());
+        c.set_channels(true, false);
+        c.lfg_hint(0, w);
+        assert!(c.tab() == 0 && !c.lfg_shown() && !c.show_tab(lfg) && c.tab_names().len() == 8);
+        for _ in 0..3 {
+            c.set_channels(true, true);
+            c.lfg_hint(0, w);
+        }
+        assert!(c.show_tab(lfg));
+        assert_eq!((hints(&c, lfg), c.testing_rows(lfg).len()), (1, 2), "what was said is still there");
+        assert!(c.set_detached(lfg, true));
+        c.set_channels(true, true);
+        assert!(c.pane(lfg).unwrap().lfg_shown() && !c.lfg_shown());
+        assert_eq!([5, 6, 7, 8, 9, 10, 4, 11].map(|t| old_channel(t).map(|k| CHANNEL_TABS[k].0)), [Some("Party"), Some("Guild"), Some("Tells"), Some("Shout"), Some("Combat"), Some("System"), None, None]);
+    }
+
     #[test]
     fn a_tab_talks_to_its_channel() {
         let to = |k: Kind| tab_channel(channel_tab(k));
         assert_eq!((to(Kind::Say), to(Kind::Group), to(Kind::Raid), to(Kind::Shouts), to(Kind::Guild)), (Some(0), Some(2), Some(2), Some(3), Some(4)));
-        assert_eq!((to(Kind::Tells), to(Kind::Combat), tab_channel(0), tab_channel(1)), (None, None, None, None));
+        assert_eq!((to(Kind::Tells), to(Kind::Combat), tab_channel(0), tab_channel(1), to(Kind::Lfg)), (None, None, None, None, Some(LFG_MODE)));
     }
 
     #[test]

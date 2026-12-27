@@ -1729,13 +1729,13 @@ fn chat_tabs_menus_search_and_the_pages_work() {
     d.click(at, false);
     let t = crate::chat::channel_tab(crate::chat::Kind::Group);
     assert!(d.p.wnd_chat.as_ref().unwrap().pane(t).is_some() && crate::settings::client().chat_detached[t - 1]);
-    let r = hud::drawn(Piece::Chat5).expect("Party's own window");
+    let r = hud::drawn(Piece::PartyChat).expect("Party's own window");
     for (k, o) in hud::drawn_all() {
         let clear = o[2] <= r[0] + 1.0 || r[2] <= o[0] + 1.0 || o[3] <= r[1] + 1.0 || r[3] <= o[1] + 1.0;
-        assert!(k == Piece::Chat5 || clear, "it finds a place of its own, not on {k:?}: {r:?}, {o:?}");
+        assert!(k == Piece::PartyChat || clear, "it finds a place of its own, not on {k:?}: {r:?}, {o:?}");
     }
     let inner = d.p.wnd_chat.as_ref().unwrap().pane(t).unwrap().testing_control().unwrap();
-    d.click(hud::frame_point(Piece::Chat5, inner, Beyond::of(SIZE)), false);
+    d.click(hud::frame_point(Piece::PartyChat, inner, Beyond::of(SIZE)), false);
     assert!(d.p.wnd_chat.as_ref().unwrap().pane(t).is_none());
 
     // a right click on a group card: its menu; Target targets, Escape closes
@@ -3373,4 +3373,188 @@ fn offline_tell_png() {
     p.floats.settings.choose(4);
     p.floats.settings.look = Some(crate::options::TELL_ALERT);
     take(&mut lib, &src, &out, "tell-options", 1500, p);
+}
+
+/// LFG as a player has it: its tab after Tells, a line in it and in Main, what is typed
+/// there said in it, `/l` from any tab, the tab out in its own window and back, and the
+/// channel closed by its button, by `/l off` and by its row, and opened again.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_lfg_tab_by_hand() {
+    use crate::chat::{Kind, LFG_COLOR, LFG_MODE};
+    use crate::hudlayout::{self as hud, Beyond, Piece};
+    let mut d = Desk::new();
+    d.p.keyboard = true;
+    d.p.session.self_id = Some(0x100);
+    d.p.session.conn = fixture_play().session.conn;
+    d.p.session.record = Some(vec![]);
+    let lfg = crate::chat::channel_tab(Kind::Lfg);
+    let chat = |d: &Desk| d.p.wnd_chat.as_ref().unwrap().tab();
+    let names = |d: &Desk| d.p.wnd_chat.as_ref().unwrap().tab_names().into_iter().map(|t| t.1).collect::<Vec<_>>();
+    let at = |piece: Piece, p: [f32; 2]| hud::frame_point(piece, p, Beyond::of(SIZE));
+    let tab = |d: &Desk, n: &str| d.p.wnd_chat.as_ref().unwrap().testing_tab(n).map(|p| at(Piece::Chat, p));
+    let rows = |d: &Desk, t: usize| d.p.wnd_chat.as_ref().unwrap().testing_rows(t);
+    let sent = |d: &mut Desk| std::mem::take(d.p.session.record.get_or_insert_with(Vec::new)).into_iter().map(|m| m.1).collect::<Vec<Vec<u8>>>();
+    let has = |m: &[Vec<u8>], s: &str| {
+        let w: Vec<u8> = s.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        m.iter().any(|m| m.windows(w.len()).any(|x| x == w))
+    };
+    let mode = |m: &[Vec<u8>], n: u8| m.iter().any(|m| m.len() >= 3 && m[..2] == 0x000Eu16.to_le_bytes() && m[2] == n);
+    let say = |d: &mut Desk, text: &str| {
+        d.p.keyboard_chat_key("");
+        d.frames(2);
+        assert_eq!(d.p.mode, 2, "the chat's line is up");
+        d.p.edit.text = text.encode_utf16().collect();
+        d.p.edit_done(0x0B0F_0000);
+        d.frames(3);
+    };
+    assert_eq!(names(&d), ["Main", "Say", "Party", "Guild", "Tells", "LFG", "Shout", "Combat", "System"]);
+    // every tab is on the box, none on another
+    let mut last = f32::MIN;
+    for n in names(&d) {
+        let p = tab(&d, &n).unwrap_or_else(|| panic!("{n}'s tab"));
+        assert!(p[0] > last + 8.0, "{n} at {p:?}");
+        last = p[0];
+    }
+    d.p.server_line("Ann tells LFG: tank for Guk?".into(), LFG_COLOR);
+    d.frames(3);
+    assert!(rows(&d, 0).iter().any(|r| r.contains("Ann tells LFG")), "Main has it");
+    let p = tab(&d, "LFG").unwrap();
+    d.click(p, false);
+    assert_eq!(chat(&d), lfg);
+    let r = rows(&d, lfg);
+    assert!(r[0].starts_with("Type here to look for a group") && r.last().unwrap().contains("tank for Guk?"), "{r:?}");
+    assert!(!rows(&d, 0).iter().any(|r| r.contains("Type here")), "the hint is its tab's alone");
+    // typed there: said in LFG
+    sent(&mut d);
+    say(&mut d, "cleric 35");
+    let m = sent(&mut d);
+    assert!(d.p.channel == LFG_MODE && mode(&m, LFG_MODE) && has(&m, "cleric 35"), "{m:?}");
+    // from Main, /l says one line in it and leaves the channel as it was
+    let p = tab(&d, "Say").unwrap();
+    d.click(p, false);
+    say(&mut d, "hello");
+    assert_eq!(d.p.channel, 0);
+    let p = tab(&d, "Main").unwrap();
+    d.click(p, false);
+    sent(&mut d);
+    say(&mut d, "/l need a healer");
+    let m = sent(&mut d);
+    assert!(has(&m, "/l need a healer") && d.p.channel == 0, "{m:?}");
+    // its own window, and back
+    let p = tab(&d, "LFG").unwrap();
+    d.click(p, false);
+    let c = d.p.wnd_chat.as_ref().unwrap().testing_control().unwrap();
+    d.click(at(Piece::Chat, c), false);
+    d.frames(4);
+    assert!(d.p.wnd_chat.as_ref().unwrap().pane(lfg).is_some() && hud::drawn(Piece::LfgChat).is_some());
+    assert!(!names(&d).is_empty() && tab(&d, "LFG").is_none());
+    let x = d.p.wnd_chat.as_ref().unwrap().pane(lfg).unwrap().testing_close().expect("its window closes the channel too");
+    d.click(at(Piece::LfgChat, x), false);
+    d.frames(3);
+    assert!(!crate::settings::lfg_open() && hud::drawn(Piece::LfgChat).is_none() && !names(&d).contains(&"LFG".to_string()));
+    let n = d.p.chat_pending.len();
+    d.p.server_line("Ann tells LFG: anyone?".into(), LFG_COLOR);
+    assert_eq!(d.p.chat_pending.len(), n, "closed: not shown");
+    // opened as it says, back where it was: in its own window; put back among the tabs
+    say(&mut d, "/l on");
+    assert!(crate::settings::lfg_open() && hud::drawn(Piece::LfgChat).is_some());
+    let c = d.p.wnd_chat.as_ref().unwrap().pane(lfg).unwrap().testing_control().unwrap();
+    d.click(at(Piece::LfgChat, c), false);
+    d.frames(3);
+    let p = tab(&d, "LFG").unwrap();
+    d.click(p, false);
+    let r = rows(&d, lfg);
+    assert_eq!(r.iter().filter(|r| r.starts_with("Type here")).count(), 1, "one hint: {r:?}");
+    // the button among the tabs: Main is shown, and typing is said aloud again
+    say(&mut d, "back");
+    assert_eq!(d.p.channel, LFG_MODE);
+    let x = d.p.wnd_chat.as_ref().unwrap().testing_close().unwrap();
+    d.click(at(Piece::Chat, x), false);
+    d.frames(3);
+    assert_eq!((chat(&d), d.p.channel, crate::settings::lfg_open()), (0, 0, false));
+    assert!(rows(&d, 0).last().unwrap().contains("/l on"), "it says how to open it: {:?}", rows(&d, 0).last());
+    say(&mut d, "/l on");
+    say(&mut d, "/l off");
+    assert!(!crate::settings::lfg_open() && names(&d).len() == 8);
+    say(&mut d, "/l on");
+    assert!(names(&d).contains(&"LFG".to_string()));
+    // no other tab has the button
+    for n in ["Main", "Tells", "Shout"] {
+        let p = tab(&d, n).unwrap();
+        d.click(p, false);
+        assert!(d.p.wnd_chat.as_ref().unwrap().testing_close().is_none(), "{n}");
+    }
+    // Community > Chat Modes > LFG, and Quick Search
+    d.p.start_actions(vec![(crate::chat::MSG_LFG, 0)]);
+    assert_eq!(d.p.channel, LFG_MODE);
+    // the old tabs: LFG is the fourth of them
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.chat_channels = false));
+    d.frames(3);
+    assert!(names(&d).contains(&"LFG".to_string()) && !names(&d).contains(&"Party".to_string()), "{:?}", names(&d));
+    let p = tab(&d, "LFG").unwrap();
+    d.click(p, false);
+    assert_eq!(rows(&d, 4)[0], "use /L or /l to type here");
+    crate::settings::testing::reset(false);
+}
+
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_lfg_stone_png() {
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    let lfg = crate::chat::channel_tab(crate::chat::Kind::Lfg);
+    let going = |shown: usize| {
+        let mut p = build();
+        let o = crate::settings::client();
+        let mut c = crate::chat::WndChat::new();
+        c.set_channels(o.chat_channels, true);
+        c.set_tabs(o.chat_tabs, o.chat_tab_names);
+        c.show_tab(shown);
+        p.wnd_chat = Some(c);
+        for s in ["Edrulian tells LFG: tank and healer for Guk, 30+", "Halvor tells LFG: 35 cleric looking for a group", "Mirelda tells LFG: anyone up for Permafrost tonight? we have four and need a tank"] {
+            p.add_chat(s.into(), crate::chat::LFG_COLOR);
+        }
+        p
+    };
+    // where its buttons are
+    let near = {
+        let mut d = Desk::new();
+        d.p.wnd_chat.as_mut().unwrap().show_tab(lfg);
+        d.frames(3);
+        let c = d.p.wnd_chat.as_ref().unwrap();
+        [("close", c.testing_close().unwrap()), ("out", c.testing_control().unwrap())]
+    };
+    for (name, theme) in [("", kept.theme), ("-slate", crate::skin::stone::Theme::Slate)] {
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        let mut shot = |n: &str, p: Play| take(&mut lib, &src, &out, &format!("lfg-{n}{name}"), 1500, p);
+        shot("main", going(0));
+        shot("tab", going(lfg));
+        // the pointer on its buttons
+        for (n, at) in near {
+            let mut p = going(lfg);
+            p.wnd_chat.as_mut().unwrap().testing_point(at);
+            shot(n, p);
+        }
+        crate::settings::set_client(crate::settings::ClientOptions { chat_width: 45, ..crate::settings::client() });
+        shot("narrow", going(lfg));
+        shot("narrow-main", going(0));
+        crate::settings::set_client(crate::settings::ClientOptions { chat_width: 40, chat_text_size: 26, ..crate::settings::client() });
+        shot("least", going(lfg));
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        crate::settings::set_client(crate::settings::ClientOptions { chat_width: 100, ..crate::settings::client() });
+        shot("wide", going(lfg));
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        crate::settings::set_chat_detached(lfg, true).unwrap();
+        shot("window", going(0));
+        crate::settings::set_chat_detached(lfg, false).unwrap();
+    }
+    crate::settings::set_client(kept);
+    let mut p = build();
+    up(&mut p, &Win::Options);
+    p.floats.settings.choose(4);
+    p.floats.settings.look = Some(510);
+    take(&mut lib, &src, &out, "lfg-options", 1500, p);
 }

@@ -853,14 +853,14 @@ pub mod transfer {
     /// (a phone never gets a gaming PC's shadows, nor a card that cannot
     /// trace rays another's Ray Tracing). Display is the window's, not
     /// client.opt's; Texture Folder and Rebuild Pack Cache keep nothing.
-    pub const GRAPHICS_KEYS: [&str; 52] = [
+    pub const GRAPHICS_KEYS: [&str; 53] = [
         "lod", "brightness", "max_brightness", "saturation", "frame_rate", "show_fps", "vsync", "texture_filtering", "edge_smoothing", "fov",
         "fog", "world_distance", "mipmaps", "flora", "environment", "ground_fog", "art", "improved_water", "character_reflections", "improved_sky", "weather",
         "terrain_blending", "procedural_grass", "wet_surfaces",
         "foliage_density", "foliage_reacts", "foliage_distance",
         "dynamic_lighting", "personal_light", "sun_shadows", "light_shadows", "shadow_distance", "ambient_occlusion", "hdr_lighting", "material_detail", "glow", "spell_effects", "particles",
         "ray_tracing", "traced_light", "dark_places", "traced_reflections",
-        "entity_slots", "entity_view", "shadows", "feet_on_slopes", "footprints",
+        "entity_slots", "entity_view", "shadows", "feet_on_slopes", "footprints", "were_form_armor",
         "texture_packs", "pack_memory", "pack_precache", "pack_compress", "dump_textures",
     ];
 
@@ -894,7 +894,7 @@ pub mod transfer {
                 dynamic_lighting: d.dynamic_lighting, personal_light: d.personal_light, sun_shadows: d.sun_shadows, light_shadows: d.light_shadows, shadow_distance: d.shadow_distance,
                 ambient_occlusion: d.ambient_occlusion, hdr_lighting: d.hdr_lighting, material_detail: d.material_detail, glow: d.glow, spell_effects: d.spell_effects, ps2_particles: d.ps2_particles,
                 ray_tracing: d.ray_tracing, traced_light: d.traced_light, dark_places: d.dark_places, traced_reflections: d.traced_reflections,
-                entity_slots: d.entity_slots, entity_view: d.entity_view, shadows: d.shadows, feet_on_slopes: d.feet_on_slopes, footprints: d.footprints,
+                entity_slots: d.entity_slots, entity_view: d.entity_view, shadows: d.shadows, feet_on_slopes: d.feet_on_slopes, footprints: d.footprints, were_form_armor: d.were_form_armor,
                 texture_packs: d.texture_packs, pack_memory: d.pack_memory, pack_precache: d.pack_precache, pack_compress: d.pack_compress, dump_textures: d.dump_textures,
                 ..self
             }
@@ -1523,7 +1523,7 @@ pub struct ClientOptions {
     pub pc_action_rows: u8,
     /// The pointer for this window's PC layout, independent of HUD scaling.
     pub pc_cursor: crate::pc_cursor::Choice,
-    /// Routed chat tabs 1–3 displayed in independent PC windows.
+    /// Routed chat tabs 1–4 displayed in independent PC windows.
     pub chat_detached: [bool; crate::chat::PANES],
     /// Detached panes inherit the main chat size until individually resized.
     pub chat_pane_sizes: [Option<[u8; 2]>; crate::chat::PANES],
@@ -1868,6 +1868,10 @@ pub struct ClientOptions {
     /// pressed again (0x0022's swap-back byte, `gear::use_message`). Off by
     /// default.
     pub weapon_swap_back: bool,
+    /// Were Form Armor (petition 7319): a were form drawn wearing the armour,
+    /// robe and cape its character wears; off, as the game is remembered to
+    /// draw it (Live petition 5988, `racebody::drawn_bare`).
+    pub were_form_armor: bool,
     /// Auto Weapon Swap (jibrish, 2026-12-07: "automatically equip a weapon of
     /// the type required by the ability, if its on one of their ... equipment
     /// hot bars"): an ability used asks the server to take up the first weapon
@@ -2021,8 +2025,9 @@ pub struct ClientOptions {
     pub utility_layout: crate::hudmenu::UtilityLayout,
     /// Chat Tabs (a player's ticket 1951): which of the chat box's tabs each
     /// kind of line goes to (`chat::Kind`, by its index): 0 the box's own,
-    /// Main; 1 to 3 a tab of its own, which exists while a kind goes to it and
-    /// whose lines Main no longer shows. Every kind Main's by default: no tabs.
+    /// Main; 1 to 4 a tab of its own, which exists while a kind goes to it and
+    /// whose lines Main no longer shows. Every kind Main's by default but LFG,
+    /// tab 4's (`chat::ROUTES`), which alone may be closed (`chat::LFG_CLOSED`).
     pub chat_tabs: [u8; crate::chat::KINDS],
     /// The tabs' names (`/tabname`), eight characters at most, NUL past the
     /// end; none, the tab is called after the first kind that goes to it.
@@ -2706,6 +2711,7 @@ impl Default for ClientOptions {
             bank_sort: crate::bank::Sort::Bank,
             compare_gear: CompareGear::Bags,
             weapon_swap_back: false,
+            were_form_armor: false,
             auto_weapon_swap: false,
             auto_loot: false,
             attack_abilities: false,
@@ -2739,7 +2745,7 @@ impl Default for ClientOptions {
             spell_bar_opacity: 100,
             spell_bar_layout: crate::hudmenu::Layout::Stacked,
             utility_layout: crate::hudmenu::UtilityLayout::UpperLeft,
-            chat_tabs: [0; crate::chat::KINDS],
+            chat_tabs: crate::chat::ROUTES,
             chat_tab_names: [['\0'; crate::chat::TAB_NAME_MOST]; crate::chat::TABS],
             pets_pass: true,
             players_pass: false,
@@ -2852,9 +2858,10 @@ impl ClientOptions {
         if self.pc_mode { s.push_str("ui_mode=pc\n"); }
         self.pc_cursor.write(&mut s);
         if self.pc_action_rows != 4 { s.push_str(&format!("pc_action_rows={}\n", self.pc_action_rows)); }
-        let detached = self.chat_detached.iter().enumerate().fold(0u16, |mask, (i, &on)| mask | (u16::from(on) << i));
+        self.save_channels(&mut s); // Stone UI (hook)
+        let detached = self.chat_detached.iter().take(crate::chat::TABS).enumerate().fold(0u16, |mask, (i, &on)| mask | (u16::from(on) << i));
         if detached != 0 { s.push_str(&format!("chat_detached={detached}\n")); }
-        for (i, size) in self.chat_pane_sizes.iter().enumerate() {
+        for (i, size) in self.chat_pane_sizes.iter().take(crate::chat::TABS).enumerate() {
             if let Some([width, rows]) = size {
                 s.push_str(&format!("chat_pane_{}={width},{rows}\n", i + 1));
             }
@@ -3081,6 +3088,9 @@ impl ClientOptions {
         if self.weapon_swap_back {
             s.push_str("weapon_swap_back=on\n");
         }
+        if self.were_form_armor {
+            s.push_str("were_form_armor=on\n");
+        }
         // Auto Weapon Swap only when on
         if self.auto_weapon_swap {
             s.push_str("auto_weapon_swap=on\n");
@@ -3179,8 +3189,9 @@ impl ClientOptions {
             s.push_str(&format!("utility_bars={}\n", self.utility_layout.opt()));
         }
         for (k, &t) in self.chat_tabs.iter().enumerate() {
-            if t != 0 {
-                s.push_str(&format!("chat_tab.{}={t}\n", crate::chat::Kind::ALL[k].key()));
+            if t != crate::chat::ROUTES[k] {
+                let to = if t == crate::chat::LFG_CLOSED { "closed".to_string() } else { t.to_string() };
+                s.push_str(&format!("chat_tab.{}={to}\n", crate::chat::Kind::ALL[k].key()));
             }
         }
         for (n, name) in self.chat_tab_names.iter().enumerate() {
@@ -3480,7 +3491,7 @@ impl ClientOptions {
         for line in s.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             match (k.trim(), v.trim()) {
-                (k, v) if c.stone.read(k, v) => {}
+                (k, v) if c.stone.read(k, v) || c.channel_line(k, v) => {}
                 (key, value) if key.starts_with("vision.") => c.vision.load(&key[7..], value),
                 ("ui_mode", "pc") => c.pc_mode = true,
                 ("mouse_cursor", v) => c.pc_cursor.load_style(v),
@@ -3647,6 +3658,8 @@ impl ClientOptions {
                 ("music_repeat", "off") => c.music_repeat = crate::jukebox::REPEAT_OFF,
                 ("weapon_swap_back", "on") => c.weapon_swap_back = true,
                 ("weapon_swap_back", "off") => c.weapon_swap_back = false,
+                ("were_form_armor", "on") => c.were_form_armor = true,
+                ("were_form_armor", "off") => c.were_form_armor = false,
                 ("auto_weapon_swap", "on") => c.auto_weapon_swap = true,
                 ("auto_weapon_swap", "off") => c.auto_weapon_swap = false,
                 ("auto_loot", "on") => c.auto_loot = true,
@@ -3729,8 +3742,10 @@ impl ClientOptions {
                 ("auto_save_options", "off") => c.auto_save = false,
                 (k, v) if k.starts_with("chat_tab.") => {
                     let kind = crate::chat::Kind::ALL.iter().position(|x| Some(x.key()) == k.strip_prefix("chat_tab."));
-                    if let (Some(kind), Some(t)) = (kind, v.parse::<u8>().ok().filter(|t| (1..=crate::chat::TABS as u8).contains(t))) {
+                    if let (Some(kind), Some(t)) = (kind, v.parse::<u8>().ok().filter(|&t| t <= crate::chat::TABS as u8)) {
                         c.chat_tabs[kind] = t;
+                    } else if k == "chat_tab.lfg" && v == "closed" {
+                        c.chat_tabs[crate::chat::Kind::Lfg.index()] = crate::chat::LFG_CLOSED;
                     }
                 }
                 (k, v) if k.starts_with("chat_tab_name.") => {
@@ -4076,7 +4091,9 @@ impl ClientOptions {
 
     fn first_pc(self) -> Self {
         let mut routes = self.chat_tabs;
-        if routes == [0; crate::chat::KINDS] {
+        // LFG's tab is there from the start, and is no choice of tabs
+        let lfg = crate::chat::Kind::Lfg.index();
+        if (0..crate::chat::KINDS).all(|k| k == lfg || routes[k] == 0) {
             use crate::chat::Kind;
             for (kind, tab) in [(Kind::Tells, 1), (Kind::Combat, 2), (Kind::System, 3)] {
                 routes[kind.index()] = tab;
@@ -4120,7 +4137,13 @@ pub fn set_ui_mode(pc: bool) -> Result<(), String> {
         None if pc => current.first_pc(),
         None => ClientOptions::default(),
     };
-    let profile = ClientOptions { pc_mode: pc, ..profile };
+    let mut profile = ClientOptions { pc_mode: pc, ..profile };
+    // LFG closed or open is the player's, not one interface's
+    let lfg = crate::chat::Kind::Lfg.index();
+    let closed = |c: &ClientOptions| c.chat_tabs[lfg] == crate::chat::LFG_CLOSED;
+    if closed(&profile) != closed(&current) {
+        profile.chat_tabs[lfg] = if closed(&current) { crate::chat::LFG_CLOSED } else { crate::chat::LFG_TAB };
+    }
     write_client(read_client().with_interface(profile))?;
     CLIENT.with(|c| c.set(Some((cache_key(), current.with_interface(profile)))));
     #[cfg(target_arch = "wasm32")]
@@ -4142,6 +4165,24 @@ pub fn set_chat_detached(tab: usize, detached: bool) -> Result<(), String> {
     live.chat_detached[i] = detached;
     CLIENT.with(|c| c.set(Some((cache_key(), live))));
     Ok(())
+}
+
+/// Whether the LFG channel is open (`chat::LFG_CLOSED`).
+pub fn lfg_open() -> bool {
+    client().chat_tabs[crate::chat::Kind::Lfg.index()] != crate::chat::LFG_CLOSED
+}
+
+/// The LFG channel closed, or opened in its own tab, and kept at once (as a
+/// detached pane is). One already open stays in the tab it is in.
+pub fn set_lfg_open(open: bool) -> Result<(), String> {
+    use crate::chat::{Kind, LFG_CLOSED, LFG_TAB};
+    if open == lfg_open() { return Ok(()); }
+    let to = if open { LFG_TAB } else { LFG_CLOSED };
+    let (mut live, mut saved) = (kept_client(), read_client());
+    live.chat_tabs[Kind::Lfg.index()] = to;
+    saved.chat_tabs[Kind::Lfg.index()] = to;
+    CLIENT.with(|c| c.set(Some((cache_key(), live))));
+    write_client(saved)
 }
 
 pub(crate) fn hud_cache_key() -> (usize, bool) { (cache_key(), pc_mode()) }
@@ -5264,7 +5305,7 @@ pub fn set_art(art: esf::Era) -> Result<(), String> {
     save_client()
 }
 
-/// Chat tab `n`'s name (1 to 3; `/tabname`), kept at once as F9's Art is (a
+/// Chat tab `n`'s name (1 to 4; `/tabname`), kept at once as F9's Art is (a
 /// typed command, no page's row that Save Changes keeps).
 pub fn set_chat_tab_name(n: usize, name: &str) -> Result<(), String> {
     let mut c = client();
@@ -6916,7 +6957,7 @@ mod tests {
         assert_eq!(client().camera_distance, 14);
         set_ui_mode(true).unwrap();
         CLIENT.with(|c| c.set(None));
-        assert_eq!((client().chat_rows, client().chat_width, client().chat_detached[..3].to_vec()), (8, 85, vec![false, true, false]));
+        assert_eq!((client().chat_rows, client().chat_width, client().chat_detached[..4].to_vec()), (8, 85, vec![false, true, false, false]));
         assert_eq!((chat_pane_size(0), chat_pane_size(1), chat_pane_size(2)), ((85, 8), (85, 8), (55, 4)));
         assert!(pc_mode());
         testing::reset(true);
@@ -7697,7 +7738,7 @@ mod tests {
     #[test]
     fn the_tickets_rows_of_2026_11_13_are_kept_only_when_changed() {
         let d = ClientOptions::default();
-        assert!(d.pets_pass && !d.shared_shortcuts && d.spell_bar_opacity == 100 && d.chat_tabs == [0; crate::chat::KINDS], "the defaults");
+        assert!(d.pets_pass && !d.shared_shortcuts && d.spell_bar_opacity == 100 && d.chat_tabs == crate::chat::ROUTES, "the defaults");
         let t = d.to_text();
         for k in ["pets_pass", "shared_shortcuts", "spell_bar_opacity", "chat_tab"] {
             assert!(!t.contains(k), "{k} not kept at its default: {t}");
@@ -7715,8 +7756,36 @@ mod tests {
         assert_eq!(old.chat_tabs[crate::chat::Kind::System.index()], 2);
         assert_eq!(old.chat_tabs[crate::chat::Kind::Raid.index()], 0, "Raid defaults to Main");
         // out of range: left at the default
-        let bad = ClientOptions::from_text("spell_bar_opacity=45\nchat_tab.loot=4\nchat_tab.nonsense=1\nchat_tab_name.4=x");
+        let bad = ClientOptions::from_text("spell_bar_opacity=45\nchat_tab.loot=5\nchat_tab.loot=closed\nchat_tab.nonsense=1\nchat_tab_name.5=x");
         assert_eq!(bad, d);
+    }
+
+    /// LFG's tab: the fourth by default and not written, Main and closed kept
+    /// and read back, only LFG closes; closed and opened at once.
+    #[test]
+    fn lfg_closed_is_kept() {
+        use crate::chat::{Kind, LFG_CLOSED, LFG_TAB};
+        let k = Kind::Lfg.index();
+        assert_eq!(ClientOptions::from_text("").chat_tabs[k], LFG_TAB, "an older file has LFG open");
+        for (to, line) in [(LFG_CLOSED, "chat_tab.lfg=closed\n"), (0, "chat_tab.lfg=0\n"), (2, "chat_tab.lfg=2\n")] {
+            let mut c = ClientOptions::default();
+            c.chat_tabs[k] = to;
+            assert!(c.to_text().contains(line), "{line}");
+            assert_eq!(ClientOptions::from_text(&c.to_text()), c);
+        }
+        testing::reset(false);
+        set_lfg_open(false).unwrap();
+        assert!(!lfg_open() && client().chat_tabs[k] == LFG_CLOSED);
+        // kept through a switch of interface, each way, and opened in both
+        for pc in [true, false, true] {
+            set_ui_mode(pc).unwrap();
+            assert!(!lfg_open(), "closed still, pc {pc}");
+        }
+        set_lfg_open(true).unwrap();
+        set_ui_mode(false).unwrap();
+        assert!(lfg_open(), "open in the other too");
+        assert!(lfg_open() && client().chat_tabs[k] == LFG_TAB);
+        testing::reset(false);
     }
 
     /// Weapon Swap Back (work board 1581): off by default, written only when
@@ -7746,6 +7815,20 @@ mod tests {
         assert_eq!(ClientOptions::from_text(&t), c, "round trip");
         assert!(!ClientOptions::from_text("weapon_swap_back=off").weapon_swap_back);
         assert!(!ClientOptions::from_text("weapon_swap_back=maybe").weapon_swap_back, "the default");
+    }
+
+    /// Were Form Armor (petition 7319): off by default, written only when on,
+    /// read back.
+    #[test]
+    fn were_form_armor_is_kept_only_when_on() {
+        let d = ClientOptions::default();
+        assert!(!d.were_form_armor, "off by default");
+        assert!(!d.to_text().contains("were_form_armor"));
+        let c = ClientOptions { were_form_armor: true, ..Default::default() };
+        let t = c.to_text();
+        assert!(t.contains("were_form_armor=on\n"), "{t}");
+        assert_eq!(ClientOptions::from_text(&t), c, "round trip");
+        assert!(!ClientOptions::from_text("were_form_armor=off").were_form_armor);
     }
 
     /// Auto Weapon Swap: off by default, written only when on, read back, an
@@ -8880,7 +8963,7 @@ mod tests {
             terrain_blending: true, procedural_grass: true, wet_surfaces: true,
             spell_effects: SPELL_FX_DEFAULT - 8, ps2_particles: false,
             ray_tracing: true, traced_light: 2, dark_places: 1, traced_reflections: true,
-            entity_slots: ENTITY_SLOTS_DEFAULT + 8, entity_view: ENTITY_VIEW_DEFAULT + 50, shadows: false, feet_on_slopes: !d.feet_on_slopes, footprints: true,
+            entity_slots: ENTITY_SLOTS_DEFAULT + 8, entity_view: ENTITY_VIEW_DEFAULT + 50, shadows: false, feet_on_slopes: !d.feet_on_slopes, footprints: true, were_form_armor: true,
             texture_packs: true, pack_memory: 512, pack_precache: !d.pack_precache, pack_compress: 2, dump_textures: true,
             ..d
         };

@@ -122,6 +122,62 @@ impl ClientOptions {
         f(&mut self.stone);
         self
     }
+
+    /// The channels' own windows (`chat::CHANNEL_TABS`), by name: those out, and the
+    /// sizes they have. The official lines beside them are the four tabs' alone.
+    pub(super) fn save_channels(&self, s: &mut String) {
+        let names = || crate::chat::CHANNEL_TABS.iter().enumerate().map(|(k, c)| (crate::chat::TABS + k, c.0.to_lowercase()));
+        let out: Vec<String> = names().filter(|n| self.chat_detached[n.0]).map(|n| n.1).collect();
+        if !out.is_empty() {
+            s.push_str(&format!("channel_windows={}\n", out.join(",")));
+        }
+        for (i, name) in names() {
+            if let Some([w, rows]) = self.chat_pane_sizes[i] {
+                s.push_str(&format!("channel_size.{name}={w},{rows}\n"));
+            }
+        }
+    }
+
+    /// Takes the line `k=v` if it is one of `save_channels`', or was: until LFG came the
+    /// channels had the official lines' numbers 4 to 10. 4 is the official fourth tab's
+    /// too; it is Say's where a number past it says who wrote the file.
+    pub(super) fn channel_line(&mut self, k: &str, v: &str) -> bool {
+        use crate::chat::{CHANNEL_TABS, TABS, old_channel};
+        let named = |n: &str| CHANNEL_TABS.iter().position(|c| c.0.eq_ignore_ascii_case(n)).map(|k| TABS + k);
+        let size = || {
+            let (w, r) = v.split_once(',')?;
+            let within = |s: &str, [least, most]: [u8; 2]| s.trim().parse::<u8>().ok().filter(|n| (least..=most).contains(n));
+            Some([within(w, CHAT_WIDTH_MOST)?, within(r, [3, CHAT_ROWS_MOST])?])
+        };
+        if k == "channel_windows" {
+            for i in v.split(',').filter_map(|n| named(n.trim())) {
+                self.chat_detached[i] = true;
+            }
+            return true;
+        }
+        if let Some(name) = k.strip_prefix("channel_size.") {
+            if let (Some(i), Some(size)) = (named(name), size()) {
+                self.chat_pane_sizes[i] = Some(size);
+            }
+            return true;
+        }
+        if k == "chat_detached" && let Some(mask) = v.parse::<u16>().ok().filter(|m| *m < 1 << 10) {
+            let before = mask >= 1 << TABS;
+            for t in (0..10).filter(|t| mask & (1 << t) != 0) {
+                let i = if before && t == 3 { TABS } else { old_channel(t + 1).map_or(t, |k| TABS + k) };
+                self.chat_detached[i] = true;
+            }
+            return true;
+        }
+        if let Some(t) = k.strip_prefix("chat_pane_").and_then(|t| t.parse::<usize>().ok()) {
+            let i = if t == 4 && self.chat_detached[TABS] && self.chat_pane_sizes[TABS].is_none() { Some(TABS) } else { old_channel(t).map(|k| TABS + k) };
+            if let (Some(i), Some(size)) = (i, size()) {
+                self.chat_pane_sizes[i] = Some(size);
+                return true;
+            }
+        }
+        false
+    }
 }
 
 impl StoneOptions {
@@ -252,6 +308,34 @@ mod tests {
 
     /// Every setting of its own is kept in the file and read back, and none is
     /// written at its default.
+    /// The channels' own windows by name, and a file from before LFG came: each window is
+    /// the channel's it was, and one the official client wrote is the official tabs'.
+    #[test]
+    fn a_channels_window_is_its_own_before_and_after_lfg() {
+        use crate::chat::{CHANNEL_TABS, Kind, TABS, channel_tab};
+        let at = |k: Kind| channel_tab(k) - 1;
+        let mut c = ClientOptions::default();
+        assert!(!c.to_text().contains("channel_"));
+        for k in [Kind::Say, Kind::Lfg, Kind::System] {
+            c.chat_detached[at(k)] = true;
+            c.chat_pane_sizes[at(k)] = Some([70, 6]);
+        }
+        (c.chat_detached[3], c.chat_pane_sizes[3]) = (true, Some([80, 5]));
+        let t = c.to_text();
+        assert!(t.contains("channel_windows=say,lfg,system\n") && t.contains("channel_size.lfg=70,6\n") && t.contains("chat_detached=8\n") && t.contains("chat_pane_4=80,5\n"), "{t}");
+        assert_eq!(ClientOptions::from_text(&t), c);
+        // Say, Party, Tells and System out, as this client wrote it before
+        let old = ClientOptions::from_text("chat_detached=600\nchat_pane_4=60,4\nchat_pane_5=61,4\nchat_pane_7=62,4\nchat_pane_10=63,4\n");
+        let out: Vec<&str> = (0..CHANNEL_TABS.len()).filter(|&k| old.chat_detached[TABS + k]).map(|k| CHANNEL_TABS[k].0).collect();
+        assert_eq!(out, ["Say", "Party", "Tells", "System"]);
+        assert!(!old.chat_detached[..TABS].contains(&true));
+        assert_eq!([Kind::Say, Kind::Group, Kind::Tells, Kind::System].map(|k| old.chat_pane_sizes[at(k)].map(|s| s[0])), [Some(60), Some(61), Some(62), Some(63)]);
+        assert_eq!(ClientOptions::from_text(&old.to_text()), old);
+        // the official client's, its fourth tab out
+        let theirs = ClientOptions::from_text("chat_detached=9\nchat_pane_4=60,4\n");
+        assert_eq!((theirs.chat_detached[..TABS].to_vec(), theirs.chat_detached[TABS..].contains(&true), theirs.chat_pane_sizes[3]), (vec![true, false, false, true], false, Some([60, 4])));
+    }
+
     #[test]
     fn each_is_kept_and_read_back() {
         let mut s = String::new();

@@ -1667,7 +1667,7 @@ impl Play {
         let screen = c.screen();
         let pointer = self.extras.pointer;
         let drawn = crate::hudlayout::drawn_all();
-        let chats: Vec<[f32; 4]> = drawn.iter().filter(|d| matches!(d.0, Piece::Chat | Piece::Chat1 | Piece::Chat2 | Piece::Chat3 | Piece::Chat4 | Piece::Chat5 | Piece::Chat6 | Piece::Chat7 | Piece::Chat8 | Piece::Chat9 | Piece::Chat10)).map(|d| d.1).collect();
+        let chats: Vec<[f32; 4]> = drawn.iter().filter(|d| d.0.is_chat()).map(|d| d.1).collect();
         let bars: Vec<[f32; 4]> = drawn.iter().filter(|d| matches!(d.0, Piece::SpellBars | Piece::QuickMenus | Piece::UtilityBars | Piece::EquipmentBar)).map(|d| d.1).collect();
         let mut stone = std::mem::take(&mut self.links.stone);
         (stone.on, stone.screen) = (true, screen);

@@ -28,12 +28,32 @@ pub const PIECES: [Piece; THEIR_PIECES.len() + CHANNELS.len() + 1] = {
     out
 };
 
-const CHANNELS: [Piece; 7] = [Piece::Chat4, Piece::Chat5, Piece::Chat6, Piece::Chat7, Piece::Chat8, Piece::Chat9, Piece::Chat10];
+/// The channels' windows, in their tabs' order (`chat::CHANNEL_TABS`).
+const CHANNELS: [Piece; crate::chat::CHANNEL_TABS.len()] = [Piece::SayChat, Piece::PartyChat, Piece::GuildChat, Piece::TellsChat, Piece::LfgChat, Piece::ShoutChat, Piece::CombatChat, Piece::SystemChat];
+
+/// Their names in `hud.opt`, and on their outlines.
+const CHANNEL_NAMES: [(&str, &str); CHANNELS.len()] = [
+    ("say-chat", "Say Chat"),
+    ("party-chat", "Party Chat"),
+    ("guild-chat", "Guild Chat"),
+    ("tells-chat", "Tells"),
+    ("lfg-chat", "LFG"),
+    ("shout-chat", "Shouts"),
+    ("combat-chat", "Combat Log"),
+    ("system-chat", "System Chat"),
+];
+
+/// A line of `hud.opt` with a channel's window under its own name: until LFG came they
+/// were chat4 to chat10, and chat4 is the official fourth tab's now.
+pub(super) fn stone_line(line: &str) -> String {
+    let named = |w: &str| w.strip_prefix("chat").and_then(|n| n.parse().ok()).and_then(crate::chat::old_channel).map(|k| CHANNEL_NAMES[k].0.to_string());
+    line.split_whitespace().take(2).find_map(|w| named(w).map(|n| line.replacen(w, &n, 1))).unwrap_or_else(|| line.to_string())
+}
 
 impl Piece {
     /// The chat tab a channel's window shows.
     pub(super) fn stone_tab(self) -> Option<usize> {
-        CHANNELS.iter().position(|&p| p == self).map(|i| i + 4)
+        CHANNELS.iter().position(|&p| p == self).map(|i| crate::chat::TABS + 1 + i)
     }
 
     /// A channel's window's name in `hud.opt`.
@@ -41,7 +61,7 @@ impl Piece {
         if self == Piece::Xp {
             return "xp";
         }
-        self.stone_tab().map_or("", |t| ["chat4", "chat5", "chat6", "chat7", "chat8", "chat9", "chat10"][t - 4])
+        CHANNELS.iter().position(|&p| p == self).map_or("", |i| CHANNEL_NAMES[i].0)
     }
 
     /// The outline's name where it is not the official one.
@@ -52,7 +72,17 @@ impl Piece {
         if self == Piece::Xp {
             return Some("XP Tracker");
         }
-        self.stone_tab().map(|t| ["Say Chat", "Party Chat", "Guild Chat", "Tells", "Shouts", "Combat Log", "System Chat"][t - 4])
+        CHANNELS.iter().position(|&p| p == self).map(|i| CHANNEL_NAMES[i].1)
+    }
+
+    /// The window of chat tab `t` (0 the main box).
+    pub fn of_chat(t: usize) -> Piece {
+        PIECES.into_iter().find(|p| p.chat_tab() == Some(t)).unwrap_or(Piece::Chat)
+    }
+
+    /// A chat window, the main box or a tab's own.
+    pub fn is_chat(self) -> bool {
+        self.chat_tab().is_some()
     }
 }
 
@@ -350,5 +380,21 @@ mod tests {
         let w = [90.0, 40.0, 107.0, 60.0];
         assert_eq!([super::beside(95.0, 48.0, w), super::beside(103.0, 48.0, w)], [71.0, 126.0]);
         assert_eq!([super::beside(60.0, 48.0, w), super::beside(140.0, 48.0, w), super::beside(98.0, 62.0, w)], [60.0, 140.0, 98.0]);
+    }
+
+    /// A channel's window placed before LFG came is the same channel's now; the official
+    /// tabs' are theirs.
+    #[test]
+    fn a_channels_window_keeps_its_place() {
+        use super::{Layout, Piece};
+        let old = Layout::from_text("chat5 r -8 b 12\nsize chat7 120\npin chat10\nchat4 r -9 b 30\nchat l 5 b 6\nchat-size 70 8\n");
+        assert!(old.get(Piece::PartyChat).is_some() && old.get(Piece::Chat4).is_some() && old.get(Piece::Chat).is_some() && old.get(Piece::SayChat).is_none());
+        assert_eq!((old.percent[Piece::TellsChat.index()], old.pinned[Piece::SystemChat.index()]), (120, true));
+        let t = old.to_text();
+        assert!(t.contains("party-chat r -8 b 12") && t.contains("size tells-chat 120") && t.contains("pin system-chat") && t.contains("chat-size 70 8"), "{t}");
+        assert_eq!(Layout::from_text(&t).to_text(), t);
+        for t in 0..=crate::chat::PANES {
+            assert_eq!(Piece::of_chat(t).chat_tab(), Some(t));
+        }
     }
 }

@@ -37,7 +37,7 @@ use std::cell::RefCell;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Piece {
     /// a channel's tab in a window of its own (`chat::CHANNEL_TABS`; the Stone UI's, a hook)
-    Chat4, Chat5, Chat6, Chat7, Chat8, Chat9, Chat10,
+    SayChat, PartyChat, GuildChat, TellsChat, LfgChat, ShoutChat, CombatChat, SystemChat,
     /// the experience tracker (the Stone UI's, a hook)
     Xp,
     /// the portrait's frame, the compass, the health, power and experience gauges
@@ -65,6 +65,7 @@ pub enum Piece {
     Chat1,
     Chat2,
     Chat3,
+    Chat4,
     Settings,
     /// the breath gauge, under water
     Breath,
@@ -106,7 +107,7 @@ pub enum Piece {
 /// Each piece, in `Piece`'s order.
 const THEIR_PIECES: &[Piece] = &[
     Piece::Player, Piece::Group, Piece::Pet, Piece::Target, Piece::TargetOfTarget, Piece::Minimap, Piece::Quests,
-    Piece::Meter, Piece::Faction, Piece::Effects, Piece::Chat, Piece::Chat1, Piece::Chat2, Piece::Chat3,
+    Piece::Meter, Piece::Faction, Piece::Effects, Piece::Chat, Piece::Chat1, Piece::Chat2, Piece::Chat3, Piece::Chat4,
     Piece::Settings, Piece::Breath, Piece::QuickMenus, Piece::SpellBars, Piece::UtilityBars,
     Piece::EquipmentBar, Piece::TargetInfo, Piece::RaidPrompts, Piece::Stats, Piece::Focus, Piece::MapTooltip,
     Piece::HitRow, Piece::TakenRow, Piece::Mail,
@@ -161,6 +162,7 @@ impl Piece {
             Piece::Chat1 => Some(1),
             Piece::Chat2 => Some(2),
             Piece::Chat3 => Some(3),
+            Piece::Chat4 => Some(4),
             _ => self.stone_tab(),
         }
     }
@@ -192,6 +194,7 @@ impl Piece {
             Piece::Chat1 => "chat1",
             Piece::Chat2 => "chat2",
             Piece::Chat3 => "chat3",
+            Piece::Chat4 => "chat4",
             Piece::Settings => "settings",
             Piece::Breath => "breath",
             Piece::QuickMenus => "quickbars",
@@ -228,6 +231,7 @@ impl Piece {
             Piece::Chat1 => "Chat Tab 1",
             Piece::Chat2 => "Chat Tab 2",
             Piece::Chat3 => "Chat Tab 3",
+            Piece::Chat4 => "Chat Tab 4",
             Piece::Settings => "Settings",
             Piece::Breath => "Breath",
             Piece::QuickMenus => "Quick Bars",
@@ -255,7 +259,7 @@ impl Piece {
             Piece::Stats => (Edge::Start, Edge::Middle),
             Piece::TargetInfo => (Edge::End, Edge::Middle),
             Piece::RaidPrompts | Piece::HitRow | Piece::TakenRow => (Edge::Middle, Edge::Middle),
-            Piece::Chat | Piece::Chat1 | Piece::Chat2 | Piece::Chat3 | Piece::Settings | Piece::SpellBars | Piece::EquipmentBar | Piece::Mail => (Edge::End, Edge::End),
+            Piece::Chat | Piece::Chat1 | Piece::Chat2 | Piece::Chat3 | Piece::Chat4 | Piece::Settings | Piece::SpellBars | Piece::EquipmentBar | Piece::Mail => (Edge::End, Edge::End),
             Piece::Minimap | Piece::Quests | Piece::Meter | Piece::Faction | Piece::Breath | Piece::QuickMenus => (Edge::End, Edge::Start),
             // the side Utility Bar Layout draws them at (`Play::draw_hud`)
             Piece::UtilityBars => match crate::settings::utility_layout() {
@@ -401,6 +405,7 @@ impl Layout {
     pub fn from_text(s: &str) -> Layout {
         let mut l = Layout::default();
         for line in s.lines() {
+            let line = &stone_line(line); // Stone UI (hook)
             let mut it = line.split_whitespace();
             if it.clone().next() == Some("chat-size") {
                 it.next();
@@ -649,9 +654,9 @@ pub fn stack_pet(down: i32, pet: [i32; 4], group: [f32; 4], b: Beyond) {
 
 /// What the mail icon keeps off: the pieces that stand in play. Not the ones
 /// that come and go over them (a window, a tooltip, Combat Text's numbers).
-const MAIL_KEEPS_OFF: [Piece; 21] = [
+const MAIL_KEEPS_OFF: [Piece; 22] = [
     Piece::Player, Piece::Group, Piece::Pet, Piece::Target, Piece::TargetOfTarget, Piece::Minimap, Piece::Quests,
-    Piece::Meter, Piece::Faction, Piece::Effects, Piece::Chat, Piece::Chat1, Piece::Chat2, Piece::Chat3,
+    Piece::Meter, Piece::Faction, Piece::Effects, Piece::Chat, Piece::Chat1, Piece::Chat2, Piece::Chat3, Piece::Chat4,
     Piece::Settings, Piece::Breath, Piece::QuickMenus, Piece::SpellBars, Piece::UtilityBars,
     Piece::EquipmentBar, Piece::Stats,
 ];
@@ -793,6 +798,7 @@ fn pc_offset(piece: Piece, b: Beyond, layout: &Layout) -> Option<[f32; 2]> {
     // a chat row: Chat Text Size less 4 (17 at the game's)
     let row = (f32::from(c.chat_text_size.clamp(crate::settings::CHAT_TEXT_MIN, crate::settings::CHAT_TEXT_MAX)) * crate::settings::PC_CHAT_TEXT).round() - 4.0;
     let pane_height = (c.chat_rows as f32 * row + 34.0) * chat;
+    let tab_height = |i: usize, p| (c.chat_pane_sizes[i].map_or(c.chat_rows, |s| s[1]) as f32 * row + 34.0) * factor(p);
     let gear_lift = if 171.0 * factor(Piece::EquipmentBar) + 8.0 > side_room { (spell_height - 40.0 * k).max(0.0) } else { 0.0 };
     let right_y = foot - 122.0 * k - gear_lift;
     Some(match piece {
@@ -823,8 +829,9 @@ fn pc_offset(piece: Piece, b: Beyond, layout: &Layout) -> Option<[f32; 2]> {
             [left + dx, main_y - pane_height]
         }
         Piece::Chat2 => [-8.0, right_y],
-        p if p.chat_tab().is_some_and(|t| t > 3) => [-8.0, right_y],
-        Piece::Chat3 => [-8.0, right_y - (c.chat_pane_sizes[1].map_or(c.chat_rows, |s| s[1]) as f32 * row + 34.0) * factor(Piece::Chat2)],
+        p if p.stone_tab().is_some() => [-8.0, right_y],
+        Piece::Chat3 => [-8.0, right_y - tab_height(1, Piece::Chat2)],
+        Piece::Chat4 => [-8.0, right_y - tab_height(1, Piece::Chat2) - tab_height(2, Piece::Chat3)],
         Piece::EquipmentBar => [-8.0, 94.0 * factor(piece) - gear_lift],
         Piece::UtilityBars if c.utility_layout == crate::hudmenu::UtilityLayout::Below => [-8.0, 94.0 * factor(piece) - gear_lift],
         _ => return None,

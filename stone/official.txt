@@ -1,1 +1,1 @@
-effa7e5663e772080bf4612e8461d3f73a95003a 2026-12-26 Guild and buddy menus act on the one they were opened for
+95f4c2747b3d465ed5563768730c7a04ab928fa2 2026-12-26 Were Form Armor: draw were forms wearing armour, robe and cape (petition 7319)

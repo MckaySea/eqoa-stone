@@ -25,47 +25,48 @@ pub(super) fn lit_row(w: &Window, vui: &Vui, r: &mut dyn Raster, row: i32) -> bo
     r.skin(vi::ui::Skin::Row(true), [w.top_left()[0] + 30, y - 8], [w.size[0] - 60, 16], 1.0)
 }
 
-/// Look & Alerts' rows, the PC interface's own (`extras`): 510 to 516, and 518.
-pub(crate) const THEME: i32 = 518;
+/// Look & Alerts' rows, the PC interface's own (`extras`). The Stone UI's rows are
+/// numbered from 910, well past the official ones, which go up as they add to them.
+pub(crate) const THEME: i32 = 918;
 
-pub(crate) const ACCENT: i32 = 510;
+pub(crate) const ACCENT: i32 = 910;
 
-pub(crate) const NOTICES: i32 = 511;
+pub(crate) const NOTICES: i32 = 911;
 
-pub(crate) const LOW_HEALTH: i32 = 512;
+pub(crate) const LOW_HEALTH: i32 = 912;
 
-pub(crate) const LOW_HEALTH_SOUND: i32 = 513;
+pub(crate) const LOW_HEALTH_SOUND: i32 = 913;
 
-pub(crate) const SPELL_CUES: i32 = 514;
+pub(crate) const SPELL_CUES: i32 = 914;
 
-pub(crate) const SMOOTH_BARS: i32 = 515;
+pub(crate) const SMOOTH_BARS: i32 = 915;
 
-pub(crate) const HUD_HANDLES: i32 = 516;
+pub(crate) const HUD_HANDLES: i32 = 916;
 
-pub(crate) const POPUPS: i32 = 519;
+pub(crate) const POPUPS: i32 = 919;
 
 /// The corpse's pop-up under the pointer (the PC interface's).
-pub(crate) const LOOT_AT_MOUSE: i32 = 522;
+pub(crate) const LOOT_AT_MOUSE: i32 = 922;
 
 /// Loot Notices: Pop-up Notices' for loot alone.
-pub(crate) const LOOT_NOTICES: i32 = 523;
+pub(crate) const LOOT_NOTICES: i32 = 923;
 
 /// Hover Card Size (`skin::world::card_scale`).
-pub(crate) const HOVER_CARD: i32 = 524;
-pub(crate) const XP_TRACKER: i32 = 525;
+pub(crate) const HOVER_CARD: i32 = 924;
+pub(crate) const XP_TRACKER: i32 = 925;
 /// Tell Alert (`chat::TellAlert`).
-pub(crate) const TELL_ALERT: i32 = 526;
+pub(crate) const TELL_ALERT: i32 = 926;
 
 /// Channel Tabs' item, the PC interface's (`chat::CHANNEL_TABS`).
-pub(crate) const CHANNEL_TABS: i32 = 517;
+pub(crate) const CHANNEL_TABS: i32 = 917;
 
-pub(super) const CHAT_TABS_PC: [i32; crate::chat::KINDS + 2] = [CHANNEL_TABS, TELL_ALERT, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, CHAT_TAB_RAID];
+pub(super) const CHAT_TABS_PC: [i32; crate::chat::KINDS + 2] = [CHANNEL_TABS, TELL_ALERT, CHAT_TAB_LFG, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, CHAT_TAB_RAID];
 
 /// Heals and buffs on the player with an enemy targeted (`Play::self_cast`).
-pub(crate) const SELF_CAST: i32 = 520;
+pub(crate) const SELF_CAST: i32 = 920;
 
 /// A teammate picked with an enemy targeted is whom heals go to (`allyplay`).
-pub(crate) const ALLY_TARGET: i32 = 521;
+pub(crate) const ALLY_TARGET: i32 = 921;
 
 /// Loot & Inventory's: Loot at the Mouse the mouse's, and Loot Notices.
 pub(super) const LOOT_INVENTORY: &[i32] = &{ const N: usize = LOOT_INVENTORY_PAD.len() + 2; with::<N>(LOOT_INVENTORY_PAD, INVENTORY_STYLE, &[LOOT_AT_MOUSE, LOOT_NOTICES]) };
@@ -635,8 +636,12 @@ fn shown_page(name: &str) -> Option<&'static [i32]> {
 }
 
 /// Row `item` stepped by `d`, if it is one of its own: each is seen from the next frame.
-pub(super) fn stone_step(item: i32, d: i32, c: &mut crate::settings::StoneOptions) -> bool {
+pub(super) fn stone_step(item: i32, d: i32, c: &mut crate::settings::ClientOptions) -> bool {
     match item {
+        CHAT_TAB_LFG if lfg_opens(c) => {
+            let t = &mut c.chat_tabs[crate::chat::Kind::Lfg.index()];
+            *t = if *t == crate::chat::LFG_CLOSED { crate::chat::LFG_TAB } else { crate::chat::LFG_CLOSED };
+        }
         THEME => c.theme = c.theme.other(),
         ACCENT => c.accent = c.accent.step(d),
         NOTICES => c.notices = !c.notices,
@@ -669,11 +674,17 @@ pub(super) fn stone_slider(item: i32) -> Option<(f32, Option<u16>)> {
     (item == HOVER_CARD).then(|| ((v as f32 - least) / (most - least), Some(v as u16)))
 }
 
+/// With Channel Tabs on LFG has its own tab, and its row opens or closes it.
+fn lfg_opens(c: &crate::settings::ClientOptions) -> bool {
+    c.pc_mode && c.chat_channels
+}
+
 /// What row `item` says it is at, if it is one of its own.
 pub(super) fn stone_value(vui: &Vui, item: i32) -> Option<Vec<u16>> {
-    let c = crate::settings::client().stone;
+    let c = crate::settings::client();
     let on_off = |on: bool| wide(vui.words.get(if on { 551 } else { 552 }, vui.language));
     Some(match item {
+        CHAT_TAB_LFG if lfg_opens(&c) => wide(if crate::settings::lfg_open() { "Open" } else { "Closed" }),
         THEME => wide(c.theme.name()),
         ACCENT => wide(c.accent.name()),
         NOTICES => on_off(c.notices),
@@ -703,6 +714,9 @@ pub(super) fn stone_note(item: i32) -> Option<String> {
 pub(super) fn stone_chat_note(item: i32) -> Option<String> {
     if item == CHANNEL_TABS {
         return Some("A tab for each channel: Say, Party, Guild...".to_string());
+    }
+    if item == CHAT_TAB_LFG && lfg_opens(&crate::settings::client()) {
+        return Some("Everyone hears it. Closed takes its tab away".to_string());
     }
     if item == TELL_ALERT {
         return Some("For a tell in a tab you are not on".to_string());

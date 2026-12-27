@@ -2,6 +2,25 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-26 · An LFG channel
+
+- New chat channel: LFG, for finding a group. Everyone hears it, as they do a shout. It needs a
+  server that has the channel.
+- It has its own tab, next to Tells. Type in that tab to talk in LFG, or type /l and your message
+  from anywhere. /l alone makes it the channel you talk in, and so does Community, Chat Modes, LFG.
+- Don't want it? Click the cross on its tab, or type /l off. /l on brings it back. It is also in
+  Settings, Chat, LFG.
+- Like the other tabs, it can have a window of its own.
+- The chat tabs stay put now when you click from one to the next, and in a narrow chat box they
+  take two rows, so you can still read them.
+
+## 2026-12-26 · From the official client
+
+- Were Form Armor: were forms drawn wearing your armor, robe and cape. It is off until you turn it
+  on, in Settings, Graphics.
+- There can be four chat tabs of your own, up from three, with Channel Tabs off.
+- On a controller, the second item bar works without Stacked Spell Bars.
+
 ## 2026-12-26 · You won't miss a tell
 
 PC interface only.

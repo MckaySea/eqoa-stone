@@ -237,6 +237,9 @@ struct Puppet {
     /// Dressed as a player's character (`dressed_as_player`: a player's, or a
     /// server's mercenary's): a merc told after it was made is made anew.
     player: bool,
+    /// Made with nothing worn, a were form (`bare_were`): Were Form Armor
+    /// turned on or off makes it anew.
+    bare: bool,
     /// Feet on Slopes' fit of its legs to the ground (`feet`).
     plant: crate::feet::Plant,
     /// Whether it treads the ground as it was last posed, near the eye and its
@@ -376,6 +379,9 @@ pub struct FrameTimings {
     pub packets: f64,
     pub creatures: f64,
 }
+
+/// What a line for LFG is answered with while it is closed.
+const LFG_CLOSED_LINE: &str = "LFG is closed. Type /l on to open it.";
 
 pub struct Play {
     pub session: Session,
@@ -2059,8 +2065,8 @@ fn build_puppet_in(lib: &Library, g: &mut Gpu, e: &net::entity::Entity, look: Op
         return None;
     }
     // a player in a were form wears nothing (Live petition 5988): no armour,
-    // robe or helm drawn over the were's body (`racebody::were_form`)
-    let were = player && e.creature.as_ref().is_some_and(|c| crate::racebody::were_form(e.drawn_model, &c.name, races));
+    // robe or helm drawn over the were's body (`racebody::drawn_bare`)
+    let were = bare_were(e, player, races);
     // (the puppet keeps the look it was given, so the same look next time is
     // no change: `apply_view`'s `redo`)
     let given = look;
@@ -2191,7 +2197,7 @@ fn build_puppet_in(lib: &Library, g: &mut Gpu, e: &net::entity::Entity, look: Op
                     if !trims.is_empty() {
                         g.renderer.set_trims(g.device, g.queue, &mut gpu, &model, &trims, &textures);
                     }
-                    let mut p = Puppet { id: e.id, model: e.drawn_model, look: given, sprite, anims, rand, gpu, fp_body_requested: body_wanted, fp_body, attached, held, projectile, name_at: None, pick_box: None, slot4_at: None, actor_m: Matrix44::identity(), centre: Matrix44::identity(), weapons, trail: Default::default(), first: true, shown: false, era, textures: crate::texpack::generation(), device: crate::gpulost::device(), cape: None, lights: None, race_look, tint, petdye, pet_particles, aura, pieces, wisp, wisp_rig, prop, player, plant: Default::default(), treads: false };
+                    let mut p = Puppet { id: e.id, model: e.drawn_model, look: given, sprite, anims, rand, gpu, fp_body_requested: body_wanted, fp_body, attached, held, projectile, name_at: None, pick_box: None, slot4_at: None, actor_m: Matrix44::identity(), centre: Matrix44::identity(), weapons, trail: Default::default(), first: true, shown: false, era, textures: crate::texpack::generation(), device: crate::gpulost::device(), bare: were, cape: None, lights: None, race_look, tint, petdye, pet_particles, aura, pieces, wisp, wisp_rig, prop, player, plant: Default::default(), treads: false };
                     p.set_casts();
                     Some(p)
                 })
@@ -2256,14 +2262,20 @@ fn wear_cape(lib: &Library, g: &mut Gpu, p: &mut Puppet, want: Option<net::cape:
     p.set_casts();
 }
 
+/// Whether `e`, a player's character (`player`), is drawn with nothing worn:
+/// a were form, Were Form Armor off (`racebody::drawn_bare`).
+fn bare_were(e: &net::entity::Entity, player: bool, races: Option<&net::creation::Creation>) -> bool {
+    player && e.creature.as_ref().is_some_and(|c| crate::racebody::drawn_bare(e.drawn_model, &c.name, races))
+}
+
 /// The cape `e` wears by what the server sent (`capes_in_view`): only a
 /// player's character, only while the session took capes.
 fn cape_of(session: &net::session::Session, e: &net::entity::Entity) -> Option<net::cape::Cape> {
     if !session.capes || !a_player(e) {
         return None;
     }
-    // a were form wears none (Live petition 5988, `racebody::were_form`)
-    if e.creature.as_ref().is_some_and(|c| crate::racebody::were_form(e.drawn_model, &c.name, session.creation.as_ref())) {
+    // a were form wears none (Live petition 5988, `racebody::drawn_bare`)
+    if e.creature.as_ref().is_some_and(|c| crate::racebody::drawn_bare(e.drawn_model, &c.name, session.creation.as_ref())) {
         return None;
     }
     session.capes_in_view.get(&e.id).copied()
@@ -2504,7 +2516,8 @@ fn apply_view(lib: &Library, g: &mut Gpu, p: &mut Option<Puppet>, e: &net::entit
     // piece's aura (`aura::pieces`), or a merc told or no longer
     // (`dressed_as_player`): made anew
     let r = match p.as_ref() {
-        Some(p) if r != Redo::Build && (p.tint != tint_of(e) || p.petdye != petdye_of(e) || p.pieces != pieces_of(e) || p.player != player) => Redo::Build,
+        // or Were Form Armor turned on or off (`bare_were`)
+        Some(p) if r != Redo::Build && (p.tint != tint_of(e) || p.petdye != petdye_of(e) || p.pieces != pieces_of(e) || p.player != player || p.bare != bare_were(e, player, races)) => Redo::Build,
         _ => r,
     };
     // Spread rebuilds that only change the texture pack across frames.
@@ -2521,7 +2534,7 @@ fn apply_view(lib: &Library, g: &mut Gpu, p: &mut Option<Puppet>, e: &net::entit
         Redo::Build => Some(std::mem::replace(p, build_puppet(lib, g, e, look, slot, game_ms, races, player, jumps, body_wanted))),
         Redo::Items => {
             // a were form's helm stays off (`build_puppet_in`)
-            let bare = e.creature.as_ref().filter(|c| player && crate::racebody::were_form(e.drawn_model, &c.name, races)).map(|c| net::entity::Creature { armor: [0; 6], ..c.clone() });
+            let bare = e.creature.as_ref().filter(|_| bare_were(e, player, races)).map(|c| net::entity::Creature { armor: [0; 6], ..c.clone() });
             if let Some(p) = p.as_mut()
                 && let (Some(cs), Some(c)) = (&p.sprite, bare.as_ref().or(e.creature.as_ref()))
             {
@@ -8397,8 +8410,7 @@ impl Play {
     }
 
     fn chat_piece(t: usize) -> crate::hudlayout::Piece {
-        use crate::hudlayout::Piece;
-        match t { 1 => Piece::Chat1, 2 => Piece::Chat2, 3 => Piece::Chat3, 4 => Piece::Chat4, 5 => Piece::Chat5, 6 => Piece::Chat6, 7 => Piece::Chat7, 8 => Piece::Chat8, 9 => Piece::Chat9, 10 => Piece::Chat10, _ => Piece::Chat }
+        crate::hudlayout::Piece::of_chat(t)
     }
 
     fn chat_pane_point(at: (f64, f64), size: (u32, u32), t: usize) -> [f32; 2] {
@@ -8428,6 +8440,10 @@ impl Play {
             for t in (1..=crate::chat::PANES).rev() {
                 let p = Self::chat_pane_point(at, size, t);
                 let Some(pane) = c.pane_mut(t) else { continue };
+                if pane.close_at(p) {
+                    self.open_lfg(false);
+                    return true;
+                }
                 if pane.control_at(p) {
                     c.set_detached(t, false);
                     c.activity(now);
@@ -8443,6 +8459,10 @@ impl Play {
                     self.open_talk(Some(t));
                     return true;
                 }
+            }
+            if c.close_at(Self::chat_point(at, size)) {
+                self.open_lfg(false);
+                return true;
             }
             if c.control_at(Self::chat_point(at, size)) {
                 c.activity(now);
@@ -8984,6 +9004,11 @@ impl Play {
             if text.split(' ').next().is_some_and(|w| w.eq_ignore_ascii_case("#bug") || w.eq_ignore_ascii_case("#feature")) {
                 self.send_bug_note();
             }
+            // LFG kept as the channel and closed since: said nowhere
+            if self.channel == crate::chat::LFG_MODE && !crate::settings::lfg_open() && !text.starts_with('#') {
+                self.add_chat_here(LFG_CLOSED_LINE.into(), [1.0; 4]);
+                return;
+            }
             let l = Self::wire_links(&wide, links, 0, 0);
             self.send_channel_line(self.channel, text, &l);
             return;
@@ -9014,7 +9039,9 @@ impl Play {
             return;
         }
         if let Some(channel) = Channel::command(&cmd) {
-            if let Some(mode) = channel.mode() {
+            if channel == Channel::Lfg {
+                self.lfg_channel_line(text, &rest, &Self::wire_links(&wide, links, 0, 0));
+            } else if let Some(mode) = channel.mode() {
                 self.session.send_op_byte(0x000E, mode);
                 self.send_channel_line(mode, &rest, &Self::wire_links(&wide, links, rest_at, 0));
                 self.session.send_op_byte(0x000E, self.channel);
@@ -9199,9 +9226,58 @@ impl Play {
             }
             return;
         }
+        // the LFG channel closed (`settings::lfg_open`): not shown, in any tab
+        if !crate::settings::lfg_open() && crate::chat::kind_of(&text, color) == crate::chat::Kind::Lfg {
+            return;
+        }
         eprintln!("chat: {text}");
         self.house_hears(&text, color);
         self.add_chat(text, color);
+    }
+
+    /// `/l` (`chat`'s LFG): alone, plain text goes to it; `/l off` closes the channel in this client and
+    /// `/l on` opens it, here and on the server (a PS2's `/l off` is kept
+    /// there); any other text is said in it, the line as typed. What it answers
+    /// goes to the tab looked at: System's own tab would hide it.
+    fn lfg_channel_line(&mut self, text: &str, rest: &str, links: &[net::itemlink::Linked]) {
+        let word = rest.trim();
+        if word.eq_ignore_ascii_case("off") {
+            self.open_lfg(false);
+        } else if word.eq_ignore_ascii_case("on") {
+            self.open_lfg(true);
+            self.send_channel_line(0, text, links);
+        } else if word.is_empty() {
+            self.choose_lfg();
+        } else if !crate::settings::lfg_open() {
+            self.add_chat_here(LFG_CLOSED_LINE.into(), [1.0; 4]);
+        } else {
+            self.send_channel_line(0, text, links);
+        }
+    }
+
+    /// The LFG channel closed, said how to open it again, or opened (the
+    /// server answers that one).
+    fn open_lfg(&mut self, open: bool) {
+        if let Err(e) = crate::settings::set_lfg_open(open) {
+            crate::say(&format!("chat: could not save LFG: {e}"));
+        }
+        if !open {
+            // plain text goes back to say, as on leaving a group it went to
+            if self.channel == crate::chat::LFG_MODE {
+                self.group_changed(0);
+            }
+            self.add_chat_here(LFG_CLOSED_LINE.into(), [1.0; 4]);
+        }
+    }
+
+    /// LFG the channel plain text goes to (`/l` alone, the menus'
+    /// `chat::MSG_LFG`), as Say or Shout is; closed, how to open it instead.
+    fn choose_lfg(&mut self) {
+        if crate::settings::lfg_open() {
+            self.group_changed(crate::chat::LFG_MODE);
+        } else {
+            self.add_chat_here(LFG_CLOSED_LINE.into(), [1.0; 4]);
+        }
     }
 
     /// A line's speaker, a player's name a click opens a tell to
@@ -10108,12 +10184,14 @@ impl Play {
         if state <= 4 {
             let text = self.word_text(595 + state as i32);
             self.add_chat_here(text, [1.0; 4]);
+        } else if state == crate::chat::LFG_MODE {
+            self.add_chat_here("Chat Mode: LFG.".into(), [1.0; 4]);
         }
     }
 
     /// R2 Channel Switch's step (`dir` -1 back, 1 on): the next channel plain
     /// text may go to, in the quick chat's order, Say, Group (in a group of
-    /// two or more), Shout, Guild (in a guild), round; set as the quick
+    /// two or more), Shout, Guild (in a guild), LFG (while open), round; set as the quick
     /// chat's entries set it (0x000E, its "Chat Mode" word in the box).
     fn chat_channel_step(&mut self, dir: i32) {
         let mut ways = vec![0u8];
@@ -10123,6 +10201,9 @@ impl Play {
         ways.push(3);
         if crate::guild::Cmds::can_member(&self.guild) == 0 {
             ways.push(4);
+        }
+        if crate::settings::lfg_open() {
+            ways.push(crate::chat::LFG_MODE);
         }
         let n = ways.len() as i32;
         let i = match ways.iter().position(|&c| c == self.channel) {
@@ -11295,7 +11376,7 @@ impl Play {
             let word = String::from_utf16_lossy(&draft[..end]);
             return crate::chat::Channel::command(&word).map_or("Command", |c| c.label());
         }
-        match self.channel { 1 => "Tell", 2 => "Group", 3 => "Shout", 4 => "Guild", _ => "Say" }
+        match self.channel { 1 => "Tell", 2 => "Group", 3 => "Shout", 4 => "Guild", crate::chat::LFG_MODE => "LFG", _ => "Say" }
     }
 
     /// A channel shortcut submitted on its own keeps the inline editor open
@@ -11320,7 +11401,10 @@ impl Play {
         if !body.is_empty() {
             return false;
         }
-        if let Some(mode) = channel.mode() {
+        if channel == Channel::Lfg {
+            self.choose_lfg();
+            self.edit.clear();
+        } else if let Some(mode) = channel.mode() {
             self.group_changed(mode);
             self.edit.clear();
         } else if channel == Channel::Tell {
@@ -11392,6 +11476,7 @@ impl Play {
             2 => 107,
             3 => 108,
             4 => 512,
+            crate::chat::LFG_MODE => return crate::ui::wide(&format!("LFG {}", w.get(522, 0))),
             _ => return Vec::new(),
         };
         crate::ui::wide(&format!("{} {}", w.get(word, 0), w.get(522, 0)))
@@ -11629,6 +11714,8 @@ impl Play {
                 }
             }
             0x0B03_0001 => self.group_changed(3),
+            // the client's own, beside them: LFG (`chat`)
+            crate::chat::MSG_LFG => self.choose_lfg(),
             // OpenPanel35: the who list asked for, and shown
             0x0B03_0004 => {
                 let req = self.who.open();
@@ -12289,8 +12376,10 @@ impl Play {
         }
     }
 
+    /// The second item quickbar (petition 7313): a second column beside the
+    /// items with Stacked Spell Bars, else a page of the carousel after them.
     fn second_item_bar_shown(&self) -> bool {
-        crate::settings::client().second_item_bar && self.stacked_bars()
+        crate::settings::client().second_item_bar
     }
 
     fn second_item_slots(&self) -> Option<[Option<usize>; crate::itemquickbar::SLOTS]> {
@@ -13527,7 +13616,7 @@ impl Play {
             let mut assets = assets;
             assets.glyphs = Some(crate::pointer::GlyphTable::new(&vui));
             self.hud = Some((vui, assets, crate::hud::Hud::new()));
-            self.wnd_chat = Some(crate::chat::WndChat::new());
+            self.wnd_chat.get_or_insert_with(crate::chat::WndChat::new);
         }
         // the texture pack's stand-ins read since, in the layer's place of
         // the surfaces' own (`UiAssets::poll`)
@@ -13944,7 +14033,7 @@ impl Play {
                 c.resize(pane_size(0), |s| measure(&r, s));
                 c.opacity = opts.chat_opacity;
                 c.typing = self.mode == 2 && self.edit.inline_chat;
-                c.set_channels(pc && opts.chat_channels);
+                c.set_channels(pc && opts.chat_channels, crate::settings::lfg_open());
                 c.set_tabs(opts.chat_tabs, opts.chat_tab_names);
                 c.set_wake_on_message(pc && opts.chat_wake_on_message);
                 c.set_wake_any_tab(opts.chat_wake_any_tab);
@@ -13952,6 +14041,7 @@ impl Play {
                 for t in 1..=crate::chat::PANES {
                     c.set_detached(t, pc && opts.chat_detached[t - 1]);
                 }
+                c.lfg_hint(now, |s| measure(&r, s));
                 for (text, color, at, links, name, here) in self.chat_pending.drain(..) {
                     let rr = &r;
                     if here {
@@ -14995,12 +15085,12 @@ impl Play {
         }
     }
 
-    /// `/tabname n name` (ticket 1951): chat tab n (1 to 3) named, eight
+    /// `/tabname n name` (ticket 1951): chat tab n (1 to 4) named, eight
     /// characters at most, kept at once; no name, its first kind's again.
     fn tabname_command(&mut self, arg: &str) {
         let (n, name) = arg.trim().split_once(' ').unwrap_or((arg.trim(), ""));
         let line = match n.parse::<usize>().ok().filter(|n| (1..=crate::chat::TABS).contains(n)) {
-            None => "To name a chat tab: /tabname 1 Loot (tabs 1 to 3, eight characters at most).".to_string(),
+            None => "To name a chat tab: /tabname 1 Loot (tabs 1 to 4, eight characters at most).".to_string(),
             Some(n) => {
                 let kept = crate::settings::set_chat_tab_name(n, name);
                 let shown = crate::chat::tab_name_text(&crate::chat::tab_name(name));
@@ -18973,6 +19063,9 @@ mod commands {
         assert_eq!(op(sends(&mut p, sets, 4), 0x22), Some(vec![0x22, 0x00, 4]), "bare hands taken up");
 
         let second = crate::hudmenu::SECOND_ITEMS_BAR;
+        // without Stacked Spell Bars the second item bar is in the carousel (petition 7313)
+        crate::settings::set_client(crate::settings::ClientOptions { stacked_bars: false, second_item_bar: true, ..crate::settings::client() });
+        assert!(p.hud_bars().second_item_bar && p.second_item_slots().is_some());
         crate::settings::set_client(crate::settings::ClientOptions { stacked_bars: true, second_item_bar: true, ..crate::settings::client() });
         let original_potion = p.dump.inventory.items[0].clone();
         let mut p = fresh();
@@ -20456,6 +20549,60 @@ mod commands {
         crate::settings::testing::reset(false);
     }
 
+    /// The LFG channel closed drops its lines and no shout, and says how to
+    /// open it to who types in it; open, its lines are shown.
+    #[test]
+    fn lfg_closed_drops_its_lines() {
+        crate::settings::testing::reset(false);
+        let mut p = play();
+        let blue = crate::chat::LFG_COLOR;
+        p.server_line("Ann tells LFG: one".into(), blue);
+        assert_eq!(last_line(&p), "Ann tells LFG: one");
+        p.lfg_channel_line("/l off", "off", &[]);
+        assert!(!crate::settings::lfg_open());
+        assert!(p.chat_pending.last().unwrap().5, "answered in the tab looked at");
+        let n = p.chat_pending.len();
+        p.server_line("Ann tells LFG: two".into(), blue);
+        assert_eq!(p.chat_pending.len(), n, "closed: dropped");
+        p.server_line("Ann shouts: three".into(), [63.0 / 255.0, 1.0, 63.0 / 255.0, 1.0]);
+        assert_eq!(last_line(&p), "Ann shouts: three");
+        p.lfg_channel_line("/l hi", "hi", &[]);
+        assert_eq!(last_line(&p), "LFG is closed. Type /l on to open it.");
+        p.lfg_channel_line("/l on", "on", &[]);
+        p.server_line("Ann tells LFG: four".into(), blue);
+        assert_eq!(last_line(&p), "Ann tells LFG: four");
+        crate::settings::testing::reset(false);
+    }
+
+    /// LFG the channel plain text goes to (Jibrish, 2026-12-26): by the menus'
+    /// message, a quick chat's command 34 and `/l` alone; closed it is not to be
+    /// had, and closing it while kept goes back to say. The control: Shout by
+    /// its own.
+    #[test]
+    fn lfg_as_the_default_channel() {
+        crate::settings::testing::reset(false);
+        let mut p = play();
+        let wide = crate::ui::wide("|34");
+        assert_eq!(crate::quickchat::command(&wide), Some((crate::chat::MSG_LFG, 0)));
+        p.do_action(crate::chat::MSG_LFG, 0);
+        assert_eq!((p.channel, last_line(&p), p.inline_label()), (5, "Chat Mode: LFG.", "LFG"));
+        p.start_actions(vec![(0x0B03_0001, 0)]);
+        assert_eq!(p.channel, 3, "the control: Shout, off the start menu");
+        p.start_actions(vec![(crate::chat::MSG_LFG, 0)]);
+        assert_eq!(p.channel, 5, "Community > Chat Modes > LFG");
+        p.group_changed(3);
+        assert!(p.inline_shortcut("/L"));
+        assert_eq!(p.channel, 5, "the PC chat box's /l, Enter");
+        p.group_changed(0);
+        p.lfg_channel_line("/l", "", &[]);
+        assert_eq!(p.channel, 5, "/l alone");
+        p.lfg_channel_line("/l off", "off", &[]);
+        assert_eq!(p.channel, 0, "closed: back to say");
+        p.do_action(crate::chat::MSG_LFG, 0);
+        assert_eq!((p.channel, last_line(&p)), (0, LFG_CLOSED_LINE));
+        crate::settings::testing::reset(false);
+    }
+
     /// R2 held with □ (2026-12-09): the next chat tab, round to Main again,
     /// in either interface; □ without R2 is play's and shows no tab.
     #[test]
@@ -20494,7 +20641,7 @@ mod commands {
     /// R2 Channel Switch (the server owner, 2026-11-18): off, as by default,
     /// R2 held with left and right changes no channel (the controls: R2 alone
     /// opens and closes the history as ever); on, right steps Say, Shout,
-    /// Guild (in a guild), Say, left back, each said in the box (words 595+),
+    /// Guild (in a guild), LFG (while open), Say, left back, each said in the box,
     /// and R2 let go is the game's; a loot roll's strip up keeps right.
     #[test]
     fn r2_with_left_and_right_steps_the_channel_when_on() {
@@ -20528,9 +20675,15 @@ mod commands {
         tap(&mut p, 137);
         assert_eq!((p.channel, last_line(&p)), (4, "(word 599)"), "right: Guild");
         tap(&mut p, 137);
+        assert_eq!((p.channel, last_line(&p)), (5, "Chat Mode: LFG."), "right: LFG");
+        tap(&mut p, 137);
         assert_eq!((p.channel, last_line(&p)), (0, "(word 595)"), "right: round to Say");
         tap(&mut p, 136);
-        assert_eq!(p.channel, 4, "left: back to Guild");
+        assert_eq!(p.channel, 5, "left: back to LFG");
+        crate::settings::set_lfg_open(false).unwrap();
+        p.group_changed(0);
+        tap(&mut p, 136);
+        assert_eq!(p.channel, 4, "LFG closed: left of Say is Guild");
         assert_eq!(p.mode, 33, "the history still held");
         r2(&mut p, false);
         assert_eq!(p.mode, 0, "R2 let go as ever");

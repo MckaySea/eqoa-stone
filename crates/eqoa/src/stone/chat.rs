@@ -8,7 +8,7 @@ pub fn copy_picked() -> bool {
 }
 
 /// Every tab besides Main: those, and a channel's each (`CHANNEL_TABS`).
-pub const PANES: usize = TABS + 7;
+pub const PANES: usize = TABS + CHANNEL_TABS.len();
 
 impl ChatSize {
     /// The same box in the PC skin (`chatlook`).
@@ -17,10 +17,28 @@ impl ChatSize {
     }
 }
 
+impl Tabs {
+    /// The tab LFG's lines go to, 0 for Main or none (closed).
+    pub(super) fn lfg_at(&self) -> usize {
+        match self.channels {
+            true if self.alert.lfg_off => 0,
+            true => channel_tab(Kind::Lfg),
+            false => self.routes[Kind::Lfg.index()] as usize,
+        }
+    }
+}
+
 impl WndChat {
+    /// LFG is what this window shows: its tab, or its own window.
+    pub(super) fn lfg_shown(&self) -> bool {
+        if self.pane_title.is_some() { self.lfg_pane } else { self.tabs.active > 0 && self.tabs.lfg_at() == self.tabs.active }
+    }
+
     /// Channel Tabs on or off (`CHANNEL_TABS`): on, the player's own routes wait.
-    pub fn set_channels(&mut self, on: bool) {
+    /// `lfg`: the LFG channel is open (`settings::lfg_open`), and has its tab.
+    pub fn set_channels(&mut self, on: bool, lfg: bool) {
         self.tabs.channels = on;
+        self.tabs.alert.lfg_off = !lfg;
         self.tabs_changed();
     }
 
@@ -30,8 +48,10 @@ impl WndChat {
             // Its saved detach preference can take effect again when rerouted.
             if !self.tabs.exists(t) { self.set_detached(t, false); }
             let name = self.tabs.name(t);
+            let lfg = self.tabs.lfg_at() == t;
             if let Some(pane) = self.panes[t - 1].as_mut() {
                 pane.pane_title = Some(name);
+                pane.lfg_pane = lfg;
             }
         }
         if !self.tabs.exists(self.tabs.active) {

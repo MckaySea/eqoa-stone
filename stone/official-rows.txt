@@ -270,3 +270,5 @@
 435 Copy Keybinds Code
 433 Paste Settings Code
 440 First Person Body
+507 Were Form Armor
+510 LFG

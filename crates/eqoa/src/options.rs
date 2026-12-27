@@ -1250,7 +1250,7 @@ impl WndOptions {
                     }
                 };
                 match self.item {
-                    i if stone_step(i, d, &mut c.stone) => {}
+                    i if stone_step(i, d, &mut c) => {}
                     item if crate::accessibility::Vision::item(item) => {
                         c.vision.change(item, d);
                     }
@@ -1489,6 +1489,9 @@ impl WndOptions {
                     // Feet on Slopes: the legs fitted or not from the next
                     // frame (`feet`)
                     FEET_ON_SLOPES => c.feet_on_slopes = !c.feet_on_slopes,
+                    // Were Form Armor: each were form made anew at once
+                    // (`play::bare_were`)
+                    WERE_FORM_ARMOR => c.were_form_armor = !c.were_form_armor,
                     // Footprints: laid from the next frame, or all let go
                     // (`viewer`, `footprints`)
                     FOOTPRINTS => c.footprints = !c.footprints,
@@ -1705,12 +1708,16 @@ impl WndOptions {
                     // back (`WndOptions::keep`)
                     AUTO_SAVE => c.auto_save = !c.auto_save,
                     // the Chat Tabs rows (ticket 1951): the kind's lines to
-                    // Main or a tab, round Main and the three, from the next
+                    // Main or a tab, round Main and the four (LFG's closed too,
+                    // after the last), from the next
                     // line (`chat::WndChat::set_tabs`)
                     item if chat_tab_kind(item).is_some() => {
                         let k = chat_tab_kind(item).unwrap_or(0);
-                        let n = crate::chat::TABS as i32 + 1;
-                        c.chat_tabs[k] = (c.chat_tabs[k] as i32 + if d < 0 { n - 1 } else { 1 }).rem_euclid(n) as u8;
+                        let closed = crate::chat::TABS as i32 + 1;
+                        let n = closed + i32::from(item == CHAT_TAB_LFG);
+                        let at = if c.chat_tabs[k] == crate::chat::LFG_CLOSED { closed } else { c.chat_tabs[k] as i32 };
+                        let to = (at + if d < 0 { n - 1 } else { 1 }).rem_euclid(n);
+                        c.chat_tabs[k] = if to == closed { crate::chat::LFG_CLOSED } else { to as u8 };
                     }
                     // Auto-Cast and Auto Target (`autocast`): from the next
                     // game frame
@@ -2794,7 +2801,7 @@ impl WndOptions {
                 pc_cursor::ARROW => Some("The blue menu arrow, pointing up and left".to_string()),
                 CURSOR_SIZE if crate::settings::client().pc_cursor.is_system() => Some("Size applies to custom cursors".to_string()),
                 SPELL_BAR_SIZE => Some("Also adjustable by dragging in Move HUD".to_string()),
-                ITEM_QUICKBARS if !crate::settings::pc_mode() => Some("Shown with Stacked Spell Bars".to_string()),
+                ITEM_QUICKBARS if !crate::settings::pc_mode() => Some("Unstacked, a page after the items".to_string()),
                 _ => None,
             },
             Note::ChatTabs if let Some(n) = stone_chat_note(self.item) => Some(n),
@@ -3211,6 +3218,7 @@ const THEIR_ITEMS: &[(i32, &str)] = &[
     (RESET_TOUCH, "Reset Touch Layout"),
     (TOUCH_LAYOUT, "Button Layout"),
     (CHAT_TAB_RAID, "Raid"),
+    (CHAT_TAB_LFG, "LFG"),
     (TARGET_LEVEL, "Target Level"),
     (WEATHER, "Weather"),
     (WEAPON_SWAP_BACK, "Weapon Swap Back"),
@@ -3289,6 +3297,7 @@ const THEIR_ITEMS: &[(i32, &str)] = &[
     (MAP_HD, "HD Map"),
     (FEET_ON_SLOPES, "Feet on Slopes"),
     (FOOTPRINTS, "Footprints"),
+    (WERE_FORM_ARMOR, "Were Form Armor"),
     (FIELD_OF_VIEW, "Field of View"),
     (MAX_BRIGHTNESS, "Max Brightness"),
     (SATURATION, "Saturation"),
@@ -3349,8 +3358,9 @@ const OFF_HERE: &str = "Off on this server";
 const DEFAULT_OFF_HERE: &str = "Off by default on this server";
 
 const CHAT_TAB_RAID: i32 = 109;
+const CHAT_TAB_LFG: i32 = 510;
 /// One Chat Tabs row for each kind, in `chat::Kind::ALL`'s order.
-const CHAT_TAB_ITEMS: [i32; crate::chat::KINDS] = [92, 93, 94, 95, 96, 97, 98, 99, 100, 101, CHAT_TAB_RAID];
+const CHAT_TAB_ITEMS: [i32; crate::chat::KINDS] = [92, 93, 94, 95, 96, 97, 98, 99, 100, 101, CHAT_TAB_RAID, CHAT_TAB_LFG];
 
 /// The kind (`chat::Kind::ALL`'s index) a Chat Tabs row sends to a tab.
 fn chat_tab_kind(item: i32) -> Option<usize> {
@@ -3566,6 +3576,7 @@ pub(crate) const FEET_ON_SLOPES: i32 = 343;
 /// Footprints' (the owner's of 2026-12-16, off by default): prints in sand and
 /// snow (`footprints`), under Feet on Slopes. 500, past every other.
 pub(crate) const FOOTPRINTS: i32 = 500;
+const WERE_FORM_ARMOR: i32 = 507;
 /// Hold to Scroll's (Heirloom petition 4830, off by default): a direction held
 /// on a controller keeps walking the ability bar, on HUD's Action Bars page.
 pub(crate) const HOLD_SCROLL: i32 = 501;
@@ -3873,7 +3884,7 @@ const ALL_CATEGORIES: [Category; 48] = [
     // shows the farther ground
     Category { name: "World", items: &[20, WORLD_DISTANCE, IMPROVED_WATER, CHARACTER_REFLECTIONS, IMPROVED_SKY, 25, TERRAIN_BLENDING, WET_SURFACES], note: Note::World, folder: F_GRAPHICS },
     Category { name: "Foliage", items: &[36, FOLIAGE_DENSITY, FOLIAGE_DISTANCE, FOLIAGE_REACTS, PROCEDURAL_GRASS], note: Note::None, folder: F_GRAPHICS },
-    Category { name: "Characters", items: &[23, 24, 12, 46, FEET_ON_SLOPES, FOOTPRINTS], note: Note::Server, folder: F_GRAPHICS },
+    Category { name: "Characters", items: &[23, 24, 12, 46, FEET_ON_SLOPES, FOOTPRINTS, WERE_FORM_ARMOR], note: Note::Server, folder: F_GRAPHICS },
     Category { name: "Texture Packs", items: TEXTURES, note: Note::Textures, folder: F_GRAPHICS },
     // HUD: its layout, its size and sharpness, the spell and utility bars,
     // the windows of the player's own state, the group's and raid's bars, the
@@ -4384,6 +4395,7 @@ fn value_text(vui: &Vui, item: i32) -> Option<Vec<u16>> {
         35 => on_off(c.mipmaps),
         46 => on_off(c.shadows),
         FEET_ON_SLOPES => on_off(c.feet_on_slopes),
+        WERE_FORM_ARMOR => on_off(c.were_form_armor),
         FOOTPRINTS => on_off(c.footprints),
         IMPROVED_WATER => on_off(c.improved_water),
         CHARACTER_REFLECTIONS => on_off(c.character_reflections),
@@ -4441,6 +4453,8 @@ fn value_text(vui: &Vui, item: i32) -> Option<Vec<u16>> {
             let t = c.chat_tabs[chat_tab_kind(item).unwrap_or(0)] as usize;
             if t == 0 {
                 wide("Main")
+            } else if t == crate::chat::LFG_CLOSED as usize {
+                wide("Closed")
             } else {
                 let own = crate::chat::tab_name_text(&c.chat_tab_names[t - 1]);
                 wide(&if own.is_empty() { format!("Tab {t}") } else { format!("{t}: {own}") })
@@ -7173,7 +7187,7 @@ mod tests {
     /// page has no Texture Packs nor Display Mode and Multi-boxing a row
     /// less): sorted by what the player looks at, no
     /// folder lists more than `FOLDER_MOST` and no page more than nine rows
-    /// but Chat Tabs' eleven.
+    /// but Chat Tabs' twelve.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn each_folder_holds_its_kind() {
@@ -7208,7 +7222,7 @@ mod tests {
                     ("Effects", vec!["Spell Effect Limit", "Particle Style", "Ambient Effects", "Ground Fog Style", "Weather"]),
                     ("World", vec!["Fog", "World Distance", "Improved Water", "Character Reflections", "Improved Sky", "World Art", "Terrain Blending", "Wet Surfaces"]),
                     ("Foliage", vec!["Foliage Shown", "Foliage Density", "Foliage Distance", "Foliage Reacts", "Procedural Grass"]),
-                    ("Characters", vec!["Characters Shown", "Draw Distance", "Level of Detail", "Round Shadows", "Feet on Slopes", "Footprints"]),
+                    ("Characters", vec!["Characters Shown", "Draw Distance", "Level of Detail", "Round Shadows", "Feet on Slopes", "Footprints", "Were Form Armor"]),
                     ("Texture Packs", textures.clone()),
                 ],
                 "Graphics: how the world is drawn, every row Dynamic Lighting carries on its page, under it"
@@ -7239,7 +7253,7 @@ mod tests {
             };
             assert_eq!(
                 of(&["Chat"]),
-                vec![("Chat Window", chat), ("Chat Tabs", if pc { vec!["Channel Tabs", "Tell Alert"] } else { Vec::new() }.into_iter().chain(["Say", "Tells", "Group", "Guild", "Shouts", "Combat", "Loot", "Rolls", "Experience", "System", "Raid"]).collect())],
+                vec![("Chat Window", chat), ("Chat Tabs", if pc { vec!["Channel Tabs", "Tell Alert", "LFG"] } else { Vec::new() }.into_iter().chain(["Say", "Tells", "Group", "Guild", "Shouts", "Combat", "Loot", "Rolls", "Experience", "System", "Raid"]).chain((!pc).then_some("LFG")).collect())],
                 "Chat, pc={pc}"
             );
             assert_eq!(
