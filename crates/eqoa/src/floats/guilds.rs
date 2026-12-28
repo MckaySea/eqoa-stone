@@ -485,7 +485,7 @@ fn body(p: &mut Pane, y: f32, end: f32, s: &str, c: [f32; 4]) {
 }
 
 /// A tick in ink.
-fn check(p: &mut Pane, x: f32, y: f32, c: [f32; 4]) {
+pub fn check(p: &mut Pane, x: f32, y: f32, c: [f32; 4]) {
     let t = |u: f32, v: f32| [x + 8.0 * u, y + 8.0 * v];
     p.poly([t(0.02, 0.50), t(0.18, 0.36), t(0.42, 0.62), t(0.36, 0.94)], c);
     p.poly([t(0.36, 0.94), t(0.34, 0.62), t(0.88, 0.02), t(1.02, 0.18)], c);

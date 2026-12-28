@@ -84,7 +84,8 @@ fn offline_color_vision() {
     for k in [key::DOWN, key::DOWN, key::DOWN, key::CROSS] { press(&mut p, k); }
     // Search follows the last folder even when Touch or Mercenaries is hidden.
     for _ in 0..12 { press(&mut p, key::DOWN); }
-    for k in [key::UP, key::CROSS, key::CROSS, key::RIGHT] { press(&mut p, k); }
+    // (One-Handed is the first of its pages)
+    for k in [key::UP, key::CROSS, key::DOWN, key::CROSS, key::RIGHT] { press(&mut p, k); }
     capture(&mut p, (640,480), "color-vision.png");
     assert_eq!(settings::client().vision.value(crate::accessibility::MODE), "Deuteranopia");
     for k in [key::TRIANGLE, key::DOWN, key::CROSS, key::LEFT] { press(&mut p, k); }
@@ -96,9 +97,58 @@ fn offline_color_vision() {
     assert_eq!(settings::client().vision.value(crate::accessibility::MODE), "Custom");
 }
 
+/// One-Handed Mode: the strip on either side in both interfaces and at the
+/// sizes' ends, what it asks, the Action Menu's pages and the options' pages.
+#[test]
+#[ignore = "manual real-disc offline GPU, One-Handed Mode"]
+fn offline_one_handed() {
+    use crate::onehand::{Layout, Press, Settings};
+    use crate::settings;
+    let (lib, source, out) = offline_assets();
+    settings::testing::reset(false);
+    hudlayout::testing_reset();
+    settings::set_ui_mode(false).unwrap();
+    let mut p = fixture_play();
+    p.session.conn = None;
+    let mut world = World::new(lib, &source, &mut p);
+    let set = |s: Settings| settings::set_client(settings::ClientOptions { onehand: s, ..settings::client() });
+    let mut capture = |p: &mut Play, size: Size, file: &str| {
+        for _ in 0..12 {
+            p.one_hand_frame(glam::Vec3::ZERO);
+            world.frame(p, size);
+        }
+        crate::texpack::write_png(&out.join(file), size.0, size.1, &world.pixels(p, size)).unwrap();
+    };
+    let on = |layout| Settings { layout, ..Default::default() };
+    capture(&mut p, (960, 540), "oh-off.png");
+    for (l, name) in [(Layout::Mouse, "mouse"), (Layout::LeftKeys, "left"), (Layout::RightPad, "rightpad")] {
+        set(on(l));
+        capture(&mut p, (960, 540), &format!("oh-{name}.png"));
+    }
+    set(Settings { size: 200, ..on(Layout::RightKeys) });
+    capture(&mut p, (640, 480), "oh-largest-4x3.png");
+    set(on(Layout::Mouse));
+    p.action_menu();
+    for page in 0..5 {
+        capture(&mut p, (960, 540), &format!("oh-menu{page}.png"));
+        p.one_hand_press(Press::Page(1));
+    }
+    p.action_menu();
+    settings::set_ui_mode(true).unwrap();
+    set(on(Layout::Mouse));
+    capture(&mut p, (1920, 1080), "oh-pc.png");
+    // what it asks, where the server limits it
+    p.session.automation = Some(net::session::Automation { off: 0x3F, splits: true, pressed: true, ..Default::default() });
+    p.one_hand_ask();
+    capture(&mut p, (960, 540), "oh-asks.png");
+    p.session.automation = None;
+    p.open_options();
+    capture(&mut p, (640, 480), "oh-options.png");
+}
+
 // Keep one static world, camera and GPU for every input and timed observation.
 // This also makes the terrain behind each chat pane a stable pixel reference.
-struct World {
+pub(super) struct World {
     lib: esf::Library,
     walker: crate::walker::Walker,
     stream: crate::stream::Streamer,
@@ -110,7 +160,7 @@ struct World {
 }
 
 impl World {
-    fn new(mut lib: esf::Library, source: &crate::viewer::Source, p: &mut Play) -> Self {
+    pub(super) fn new(mut lib: esf::Library, source: &crate::viewer::Source, p: &mut Play) -> Self {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
         let (device, queue) = pollster::block_on(adapter.request_device(&render::packed::device_descriptor(&adapter))).unwrap();
@@ -130,15 +180,16 @@ impl World {
         Self { lib, walker, stream, body, renderer, device, queue, view }
     }
 
-    fn frame(&mut self, p: &mut Play, size: Size) {
+    pub(super) fn frame(&mut self, p: &mut Play, size: Size) {
         let (projection, view) = self.walker.view(size.0 as f32 / size.1 as f32);
         self.view.view_proj = projection * view;
         self.view.eye = self.walker.eye_position();
+        p.attach_ui(&mut self.renderer, &self.device, &self.queue, render::TARGET_FORMAT, &self.lib);
         p.map_frame(&self.walker, &self.lib, &self.device, &self.queue, render::TARGET_FORMAT, size, 1./30., [0.; 4]);
         p.hud(self.renderer.ui.as_mut().unwrap(), &self.walker, i64::from(p.session.now()), self.view.view_proj, size, true);
     }
 
-    fn pixels(&mut self, p: &Play, size: Size) -> Vec<u8> {
+    pub(super) fn pixels(&mut self, p: &Play, size: Size) -> Vec<u8> {
         let items: Vec<_> = self.stream.draws().chain(std::iter::once(render::Draw::Model(&self.body))).collect();
         render::capture_around(&self.device, &self.queue, &mut self.renderer, size.0, size.1, &self.view, &items, None, None,
             |encoder, color, depth, render_size| p.map.draw_mini(&self.device, encoder, color, depth, size, render_size))
@@ -737,6 +788,112 @@ fn offline_mail_icon() {
     p.mail_status(&[1, 1, 0, 0, 0]);
     for _ in 0..4 { world.frame(&mut p, size); }
     assert_eq!(rect(Piece::Mail), moved, "placed, it stays there with mail");
+    crate::settings::testing::reset(false);
+    hudlayout::testing_reset();
+}
+
+/// The group finder's icon at the minimap's corner and its window, both pages, the
+/// seat picker, in both interfaces; a click on the icon opens the window and one
+/// beside it the map.
+#[test]
+#[ignore = "manual real-disc offline GPU, the group finder"]
+fn offline_group_finder() {
+    use crate::groupfinder::{Asker, Listing, Mate, Standing, tests::{group, list, looker, players, standing}};
+    use crate::pointer::key::{CIRCLE, CROSS, TRIANGLE};
+    let (lib, source, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    hudlayout::testing_reset();
+    let mut p = fixture_play();
+    p.session.conn = None;
+    p.session.group_finder = true;
+    let mut world = World::new(lib, &source, &mut p);
+    let healer = 0b11_1000_0000;
+    let mut groups = vec![
+        group(1, "Kardinal", (1, 60), "Lower Guk, bring a light. Two hours or so"),
+        group(2, "Bramblefoot", (1, 60), "Need a bard!"),
+        group(3, "Yulia", (1, 60), ""),
+        group(4, "Ponce", (1, 60), "Class quest help, then XP till late tonight ok"),
+        group(5, "Xandar", (1, 60), "2 healers and a tank for Permafrost"),
+        group(6, "Shadowmender", (1, 60), "All damage welcome"),
+        group(7, "Last", (1, 60), "Scrolled off"),
+    ];
+    groups[1].at_once = true;
+    groups[3].asked = true;
+    groups[5].fits = false;
+    let mine = Standing {
+        listed: Some(Listing { at_once: false, min: 45, max: 60, seats: [healer, 1 << 11 | 1 << 12, (1 << 15) - 1], note: "Lower Guk, bring a light. Two hours or so".into() }),
+        may: true,
+        mates: vec![Mate { name: "Bramblefoot".into(), class: 9, level: 50, seat: 0 }],
+        asking: vec![Asker { id: 1, name: "Yulia".into(), class: 12, level: 49 }, Asker { id: 2, name: "Xandar".into(), class: 3, level: 55 }],
+        looking: None,
+    };
+    let mut looking: Vec<_> = [("Yulia", 12, 36), ("Xandar", 3, 33), ("Shadowmender", 8, 38), ("Ponce", 14, 30), ("Kardinal", 0, 41), ("Last", 6, 50)].iter().enumerate().map(|(i, l)| looker(i as u32, l.0, l.1, l.2)).collect();
+    looking[0].auto = true;
+    looking[2].auto = true;
+    looking[1].invited = true;
+    for (pc, size) in [(false, (960, 720)), (true, (960, 540)), (false, (640, 480))] {
+        crate::settings::set_ui_mode(pc).unwrap();
+        hudlayout::testing_reset();
+        p.mode = 0;
+        let tag = format!("finder-{}-{}", if pc { "pc" } else { "pad" }, size.0);
+        let mut shot = |p: &mut Play, name: &str| {
+            for _ in 0..6 { world.frame(p, size); }
+            crate::texpack::write_png(&out.join(format!("{tag}-{name}.png")), size.0, size.1, &world.pixels(p, size)).unwrap();
+        };
+        p.group_finder_data(&standing(&Standing { may: true, ..Default::default() }));
+        shot(&mut p, "icon");
+        p.group_finder_data(&standing(&mine));
+        shot(&mut p, "icon-asked");
+        let hud = &p.hud.as_ref().unwrap().2;
+        let map = rect(Piece::Minimap);
+        assert_eq!(hud.pick([(map[0] + map[2]) / 2., (map[1] + map[3]) / 2.]), Some(crate::hud::Pick::Minimap));
+        let corner = (0..60).flat_map(|y| (0..60).map(move |x| [map[0] - 20. + x as f32, map[3] - 40. + y as f32])).filter(|&q| hud.pick(q) == Some(crate::hud::Pick::GroupFinder)).count();
+        assert!(corner > 200, "{tag}: the icon can be clicked, {corner}");
+        p.open_group_finder();
+        shot(&mut p, "asking");
+        p.group_finder_data(&standing(&Standing { asking: Vec::new(), ..mine.clone() }));
+        shot(&mut p, "waiting");
+        p.group_finder_data(&standing(&mine));
+        p.group_finder_key(CIRCLE, true);
+        p.group_finder_data(&standing(&Standing { may: true, ..Default::default() }));
+        p.group_finder_data(&list(3, &groups));
+        p.group_finder_data(&players(3, &looking));
+        shot(&mut p, "list");
+        p.group_finder_key(crate::pointer::key::LEFT, true);
+        p.group_finder_key(crate::pointer::key::LEFT, false);
+        shot(&mut p, "other-level");
+        p.group_finder_key(crate::pointer::key::RIGHT, true);
+        p.group_finder_key(crate::pointer::key::RIGHT, false);
+        p.group_finder_data(&list(3, &[]));
+        shot(&mut p, "empty");
+        p.group_finder_data(&standing(&Standing { may: true, looking: Some(true), ..Default::default() }));
+        shot(&mut p, "looking");
+        p.group_finder_data(&standing(&Standing { may: true, ..Default::default() }));
+        p.group_finder_key(CIRCLE, true);
+        shot(&mut p, "players");
+        let full: Vec<_> = ["Bramblefoot", "Yulia", "Xandar"].iter().map(|n| Mate { name: n.to_string(), class: 9, level: 34, seat: 0 }).collect();
+        p.group_finder_data(&standing(&Standing { mates: full, ..Default::default() }));
+        shot(&mut p, "players-full");
+        p.group_finder_key(CIRCLE, true);
+        p.group_finder_key(CIRCLE, true);
+        p.group_finder_data(&list(3, &groups));
+        shot(&mut p, "list-grouped");
+        p.group_finder_data(&standing(&Standing { may: true, ..Default::default() }));
+        p.group_finder_key(CIRCLE, true);
+        p.group_finder_key(CIRCLE, true);
+        shot(&mut p, "mine");
+        p.group_finder_key(CROSS, true);
+        shot(&mut p, "pick");
+        for k in [crate::pointer::key::DOWN, CROSS] {
+            p.group_finder_key(k, true);
+            p.group_finder_key(k, false);
+        }
+        shot(&mut p, "classes");
+        p.group_finder_key(TRIANGLE, true);
+        p.group_finder_key(TRIANGLE, true);
+        shot(&mut p, "closed");
+        assert_eq!(p.mode, 0);
+    }
     crate::settings::testing::reset(false);
     hudlayout::testing_reset();
 }

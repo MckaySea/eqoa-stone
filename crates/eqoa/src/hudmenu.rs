@@ -701,6 +701,8 @@ fn draw_count(r: &mut dyn Raster, e: &Entry, cell: [i32; 4], a: f32) {
 /// One with a picture is drawn already, as an ability is (`macro_entry`; the
 /// plate where the disc's art lacks it); a square is its colour alone.
 pub(crate) fn draw_macro_gem(r: &mut dyn Raster, rect: [i32; 4], plate: &Plate, a: f32, low: bool) {
+    // its name is the player's own (`lang`)
+    let _keep = lang::keep();
     let name = &plate.name;
     if crate::macroicon::picture(plate.icon).is_some_and(|(front, _)| r.has(front as u32)) {
         return;
@@ -748,12 +750,33 @@ pub(crate) fn draw_macro_gem(r: &mut dyn Raster, rect: [i32; 4], plate: &Plate, 
     r.draw_string_scaled(at, [1.0, 1.0, 1.0, a], &s, scale);
 }
 
+/// The Smart Button's next ability: two outlines, dark and bright, so it
+/// stands out by its weight and not by a colour alone.
+fn draw_next_mark(r: &mut dyn Raster, c: [i32; 4]) {
+    if r.skin(vi::ui::Skin::Slot(7), [c[0], c[1]], [c[2] - c[0], c[3] - c[1]], 1.0) {
+        return;
+    }
+    outline(r, [c[0] - 1, c[1] - 1, c[2] + 1, c[3] + 1], [0.0, 0.0, 0.0, 1.0]);
+    outline(r, c, [0.35, 1.0, 0.95, 1.0]);
+    outline(r, [c[0] + 1, c[1] + 1, c[2] - 1, c[3] - 1], [0.35, 1.0, 0.95, 1.0]);
+}
+
 /// A one-pixel outline of rectangle `c` (x0, y0, x1, y1) in `color`.
 fn outline(r: &mut dyn Raster, c: [i32; 4], color: [f32; 4]) {
     let [x0, y0, x1, y1] = c;
     for [a, b] in [[[x0, y0], [x1, y0 + 1]], [[x0, y1 - 1], [x1, y1]], [[x0, y0], [x0 + 1, y1]], [[x1 - 1, y0], [x1, y1]]] {
         r.fill_fan(color, [a, [b[0], a[1]], b, [a[0], b[1]]]);
     }
+}
+
+/// The chosen slot's outline on the Stacked Spell Bars and the Utility Bars
+/// until Slot Highlight picks another colour.
+pub(crate) const SLOT_GOLD: [f32; 4] = [1.0, 0.85, 0.3, 1.0];
+
+/// The outline's colour: Slot Highlight's (petition 7366), the gold at
+/// Default.
+pub(crate) fn slot_highlight() -> [f32; 4] {
+    crate::numcolor::swatch(crate::settings::client().slot_highlight).unwrap_or(SLOT_GOLD)
 }
 
 /// The menus and which is up (`m_hudSel`), and whether the items' stack
@@ -767,6 +790,8 @@ pub struct HudMenus {
     pub pc_defs: [MenuDef; 2],
     live: bool,
     pub auto: Vec<i64>,
+    /// the ability the Smart Button uses next (`onehand`), marked
+    pub next: Option<i64>,
     /// Stacked Spell Bars are drawn (the module's doc): the pointer reads
     /// the stacked rows' cells (`stacked`), not the carousel's.
     pub stacked: bool,
@@ -964,6 +989,7 @@ impl Default for HudMenus {
             pc_defs: std::array::from_fn(|_| MenuDef { count: 10, entries: vec![Entry::default(); 10] }),
             live: false,
             auto: Vec::new(),
+            next: None,
             stacked: false,
             stacked_hits: Vec::new(),
             utility_hits: Vec::new(),
@@ -1248,6 +1274,10 @@ impl HudMenus {
                     let rect = if pc { [x + 2, y + 2, cw - 4, ch - 4] } else { [icon[0], icon[1], s(22), s(22)] };
                     draw_cooldown(vui, r, rect, left);
                 }
+                if e.msg == 0x8060000 && self.next == Some(e.id) {
+                    let rect = if pc { [x + 1, y + 1, x + cw - 2, y + ch - 2] } else { [icon[0] - 2, icon[1] - 2, icon[0] + s(22) + 1, icon[1] + s(22) + 1] };
+                    draw_next_mark(r, rect);
+                }
                 // come ready: a flash that goes out
                 if pc && let Some(&at_ms) = self.ready.get(&e.id).filter(|_| e.msg == 0x8060000) {
                     let gone = (self.cooldowns.now - at_ms) as f32 / READY_MS as f32;
@@ -1258,7 +1288,7 @@ impl HudMenus {
                 if menu < MENUS && menu == up && n == self.menus[menu].sel {
                     let rect = if pc { [x + 1, y + 1, x + cw - 2, y + ch - 2] } else { [icon[0] - 2, icon[1] - 2, icon[0] + s(22) + 1, icon[1] + s(22) + 1] };
                     if !(pc && r.skin(vi::ui::Skin::Slot(1), at, [cw, ch], 1.0)) {
-                        outline(r, rect, [1.0, 0.85, 0.3, 1.0]);
+                        outline(r, rect, slot_highlight());
                     }
                 }
                 if pc && self.hover == Some((menu, n)) && !r.skin(vi::ui::Skin::Slot(2), at, [cw, ch], 1.0) {
@@ -1459,7 +1489,7 @@ impl HudMenus {
             }
             draw_count(r, &e, c, 1.0);
             if menu == up && n == self.menus[menu].sel && !r.skin(vi::ui::Skin::Slot(1), [c[0], c[1]], [c[2] - c[0], c[3] - c[1]], 1.0) {
-                outline(r, [icon[0] - 2, icon[1] - 2, icon[0] + s(22) + 1, icon[1] + s(22) + 1], [1.0, 0.85, 0.3, 1.0]);
+                outline(r, [icon[0] - 2, icon[1] - 2, icon[0] + s(22) + 1, icon[1] + s(22) + 1], slot_highlight());
             }
         }
         if equipment { self.equipment_hits = cells; } else { self.utility_hits = cells; }
@@ -2327,6 +2357,56 @@ mod tests {
         h.draw_stacked(&vui, &mut r, 320, 216, four, Layout::Columns);
         let frames: Vec<f32> = r.0.iter().filter(|&&(_, size, _)| size == [cw, ch]).map(|f| f.2).collect();
         assert!(frames.len() == 20 && frames.iter().all(|&a| a == 0.0), "{frames:?}");
+        crate::settings::testing::reset(false);
+    }
+
+    /// Slot Highlight (petition 7366): the chosen slot of the stacked bars and
+    /// of the Utility Bars is outlined in the colour picked, one outline of
+    /// four strips each; the gold until one is.
+    #[test]
+    fn the_chosen_slot_is_outlined_in_the_colour_picked() {
+        struct Rec(Vec<[f32; 4]>);
+        impl Raster for Rec {
+            fn blit(&mut self, _: u32, _: u32, _: [i32; 2], _: [i32; 2], _: [i32; 2], _: i32, _: f32) {}
+            fn stretch_blit(&mut self, _: u32, _: u32, _: [i32; 2], _: [i32; 2], _: [i32; 2], _: [i32; 2], _: i32, _: f32) {}
+            fn fill_fan(&mut self, c: [f32; 4], _: [[i32; 2]; 4]) {
+                self.0.push(c);
+            }
+            fn blit_full(&mut self, _: u32, _: u32, _: [i32; 2], _: i32, _: f32) {}
+            fn draw_string(&mut self, _: [i32; 2], _: [f32; 4], _: &[u16]) {}
+            fn draw_centered_string(&mut self, _: [i32; 2], _: [f32; 4], _: &[u16], _: u32) {}
+            fn string_width(&self, s: &[u16]) -> i32 {
+                s.len() as i32 * 8
+            }
+            fn point_size(&self) -> i32 {
+                16
+            }
+            fn viewport(&self) -> [i32; 4] {
+                [0, 0, 640, 448]
+            }
+            fn set_viewport(&mut self, _: [i32; 4]) {}
+        }
+        crate::settings::testing::reset(false);
+        let vui = crate::pointer::testing::vui();
+        let bars = Bars { abilities: 1, gear: false, second_item_bar: false };
+        let mut h = HudMenus::default();
+        h.defs[0] = MenuDef { count: 5, entries: Vec::new() };
+        h.defs[ITEMS] = MenuDef { count: 4, entries: Vec::new() };
+        let drawn = |h: &mut HudMenus, menu: usize| {
+            h.sel = menu as i32;
+            let mut r = Rec(Vec::new());
+            if menu == ITEMS {
+                h.draw_utility(&vui, &mut r, bars, UtilityLayout::Below, [216, 320]);
+            } else {
+                h.draw_stacked(&vui, &mut r, 320, 216, bars, Layout::Stacked);
+            }
+            r.0
+        };
+        assert_eq!((drawn(&mut h, 0), drawn(&mut h, ITEMS)), (vec![SLOT_GOLD; 4], vec![SLOT_GOLD; 4]), "the gold");
+        let cyan = crate::numcolor::from_key("cyan").unwrap();
+        crate::settings::set_client(crate::settings::ClientOptions { slot_highlight: cyan, ..crate::settings::client() });
+        let c = crate::numcolor::swatch(cyan).unwrap();
+        assert_eq!((drawn(&mut h, 0), drawn(&mut h, ITEMS)), (vec![c; 4], vec![c; 4]), "the colour picked");
         crate::settings::testing::reset(false);
     }
 

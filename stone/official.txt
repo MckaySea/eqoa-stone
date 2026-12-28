@@ -1,1 +1,1 @@
-95f4c2747b3d465ed5563768730c7a04ab928fa2 2026-12-26 Were Form Armor: draw were forms wearing armour, robe and cape (petition 7319)
+ab030b272baadbcfeda4e42536cf340f16d43df4 2026-12-28 A/D Keys: D turns the view to the right in every camera

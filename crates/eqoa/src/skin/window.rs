@@ -166,7 +166,25 @@ pub fn hud(r: &mut UiRaster, piece: Skin, at: [i32; 2], size: [i32; 2], alpha: f
                     paint::shape(r, white, Shape::Round, at, 3.5, faded([0.043, 0.052, 0.076, 0.78], alpha));
                     paint::shape(r, white, Shape::Ring, at, 3.5, faded(EDGE, alpha));
                 }
-                1 => paint::shape(r, white, Shape::Ring, at, 3.5, faded(GOLD, alpha)),
+                // in Slot Highlight's colour, where it has one
+                1 => {
+                    let ink = match crate::hudmenu::slot_highlight() {
+                        c if c == crate::hudmenu::SLOT_GOLD => GOLD,
+                        c => {
+                            // (it is picked to be seen: a dark edge under it)
+                            paint::shape(r, white, Shape::Ring, [at[0] - 0.9, at[1] - 0.9, at[2] + 1.8, at[3] + 1.8], 4.2, [0.0, 0.0, 0.0, 0.9 * alpha]);
+                            c
+                        }
+                    };
+                    paint::shape(r, white, Shape::Ring, at, 3.5, faded(ink, alpha));
+                }
+                // the one the Smart Button uses next: by its weight, not its colour alone
+                7 => {
+                    let grown = |by: f32| [at[0] - by, at[1] - by, at[2] + 2.0 * by, at[3] + 2.0 * by];
+                    paint::shape(r, white, Shape::Ring, grown(1.6), 4.8, [0.0, 0.0, 0.0, alpha]);
+                    paint::shape(r, white, Shape::Ring, grown(0.7), 4.0, faded(super::hand::NEXT, alpha));
+                    paint::shape(r, white, Shape::Ring, grown(-0.2), 3.4, faded(super::hand::NEXT, alpha));
+                }
                 // out of reach, too little power, just come ready
                 3 | 4 if alpha > 0.0 => {
                     let c = if kind == 3 { [0.78, 0.08, 0.08] } else { [0.08, 0.20, 0.85] };

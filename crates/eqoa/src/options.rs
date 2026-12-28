@@ -181,6 +181,13 @@
 //!   `camstyle::turn_speed`), Screen Shake and First Person Body (Off by
 //!   default; On: the player's own arms, weapon and lower body drawn in
 //!   first person, `play::fp_body_geometry`, Heirloom ticket 4021);
+//! - VR (Early Alpha), on Windows, a warning always under its rows:
+//!   VR Headset (Off by default; On, at a second press: the game in a VR
+//!   headset from its next start, `vr`) and Snap Turn (Smooth, 30 Degrees by
+//!   default, 45 Degrees: how far a push turns in it, `vr::snap`) and Motion
+//!   Controllers (Right Hand by default, Left Hand, Off: the hand that
+//!   points, `vr::hands`) and Fill Window (On by default: the desktop window
+//!   filled with the left eye's picture; Off: all of it, between black bars);
 //! - Characters: Level of Detail (On: the game's levels of an LOD body; Off:
 //!   its near level out to its off distance, `lod.rs`), NPC/PC Display (a
 //!   slider and its number: the NPCs and players kept in view, the game's 24
@@ -682,7 +689,7 @@ fn search_lines(results: &[(usize, i32)]) -> Vec<String> {
     if results.is_empty() {
         return vec!["Nothing matches: try other words".to_string()];
     }
-    let mut out: Vec<String> = results.iter().take(SEARCH_MOST).map(|&(c, i)| format!("{} - {}", label_of(i), category(c).name)).collect();
+    let mut out: Vec<String> = results.iter().take(SEARCH_MOST).map(|&(c, i)| format!("{} - {}", lang::text(label_of(i)), lang::text(category(c).name))).collect();
     if results.len() > SEARCH_MOST {
         out.push(format!("{} more: add a word", results.len() - SEARCH_MOST));
     }
@@ -722,7 +729,7 @@ impl WndOptions {
         self.search.sel = 0;
         self.search.open = true;
         let lines = search_lines(&self.search.results).len();
-        Self::extended_window(vui, r, &self.window, &mut self.search.window, 440, lines, &format!("{SEARCH}: {q}"));
+        Self::extended_window(vui, r, &self.window, &mut self.search.window, 440, lines, &format!("{}: {q}", lang::text(SEARCH)));
     }
 
     /// Row `item` of page `c` opened as the folders would open it: its
@@ -1254,6 +1261,7 @@ impl WndOptions {
                     item if crate::accessibility::Vision::item(item) => {
                         c.vision.change(item, d);
                     }
+                    item if crate::onehand::Settings::item(item) => cues.push(if c.onehand.change(item, d) { 11 } else { 9 }),
                     pc_cursor::SYSTEM..=pc_cursor::ARROW => c.pc_cursor.select(self.item),
                     CURSOR_SIZE => cues.push(if c.pc_cursor.step_size(d) { 11 } else { 9 }),
                     12 => c.lod = !c.lod,
@@ -1275,6 +1283,17 @@ impl WndOptions {
                     SHOW_FPS => c.show_fps = !c.show_fps,
                     // Update Notices (`update::asks`)
                     29 => c.update_notices = !c.update_notices,
+                    // Language (`language`): the words read at the next start,
+                    // their file downloaded now if it is not here (`langpack`)
+                    LANGUAGE => match crate::language::step(c.language, d) {
+                        Some(l) => {
+                            c.language = l;
+                            crate::langpack::pick(l);
+                        }
+                        None => cues.push(9),
+                    },
+                    // Auto Download (`langpack::open`)
+                    LANGUAGE_AUTO => c.language_auto = !c.language_auto,
                     // Overlapping Names: the plates kept from the next
                     // frame (`play::labels`)
                     34 => c.overlapping_names = !c.overlapping_names,
@@ -1376,6 +1395,9 @@ impl WndOptions {
                     // Strafe Speed: Retail or Match Forward, the walk's from
                     // the next frame (`walker::move_stick_matched`)
                     STRAFE_SPEED => c.strafe_match = !c.strafe_match,
+                    // Stick Dead Zone: Default, then 5% to 60%, round; the
+                    // pads' from the next frame (`input::Gamepads::poll`)
+                    STICK_DEAD_ZONE_ROW => c.stick_dead_zone = crate::input::step_dead_zone(c.stick_dead_zone, d),
                     // Foliage Density: Retail, 2x, 3x round (the swatches
                     // grown again at the next frame, `flora::Flora::frame`)
                     FOLIAGE_DENSITY => {
@@ -1535,6 +1557,44 @@ impl WndOptions {
                     // next frame, nothing made again (`render::rt::Dark`)
                     DARK_PLACES => c.dark_places = (c.dark_places as i32 + d.signum()).rem_euclid(2) as u8,
                     TRACED_REFLECTIONS => c.traced_reflections = !c.traced_reflections,
+                    // VR Headset: read as the game starts (`vr::headset::open`)
+                    // off at once, on at a second press: the page's warning
+                    // (`VR_WARNING`) taken first (`arm`)
+                    VR_HEADSET => {
+                        if c.vr_headset {
+                            c.vr_headset = false;
+                        } else if self.arm(cues) {
+                            c.vr_headset = true;
+                            cues.push(8);
+                        }
+                    }
+                    // Snap Turn: from the next push (`viewer::App::sticks`)
+                    SNAP_TURN => {
+                        let all = crate::settings::SNAP_TURNS;
+                        let at = all.iter().position(|&v| v == c.snap_turn).unwrap_or(0) as i32;
+                        c.snap_turn = all[(at + d.signum()).rem_euclid(all.len() as i32) as usize];
+                    }
+                    // Motion Controllers: from the next frame (`viewer::App::vr_hands`)
+                    VR_HAND => {
+                        use crate::vr::hands::Main;
+                        let all = [Main::Right, Main::Left, Main::Off];
+                        let at = all.iter().position(|&v| v == c.vr_hand).unwrap_or(0) as i32;
+                        c.vr_hand = all[(at + d.signum()).rem_euclid(3) as usize];
+                    }
+                    // View Lock: off at once, on at a second press, as it can
+                    // make one sick; from the next frame (`vr::lock`)
+                    VR_LOCK => {
+                        if c.vr_lock {
+                            c.vr_lock = false;
+                        } else if self.arm(cues) {
+                            c.vr_lock = true;
+                            cues.push(8);
+                        }
+                    }
+                    // Voice Commands: from the next hold (`vr::voice`)
+                    VR_VOICE => c.vr_voice = !c.vr_voice,
+                    // Fill Window: from the next frame (`vr::headset`)
+                    VR_FILL => c.vr_fill = !c.vr_fill,
                     // Shadow Distance: a step of 125 from the game's 250 to
                     // 1000, the shadows' reach from the next frame (`viewer`)
                     57 => {
@@ -1685,6 +1745,9 @@ impl WndOptions {
                     // Spell Bar Opacity (ticket 1953): the stacked bars' frames
                     // from the next frame (`hudmenu::HudMenus::draw_stacked`)
                     SPELL_BAR_OPACITY => slide(&mut c.spell_bar_opacity, 0, 100, 10),
+                    // Slot Highlight (petition 7366): the chosen slot's outline
+                    // from the next frame (`hudmenu::slot_highlight`)
+                    SLOT_HIGHLIGHT => c.slot_highlight = crate::numcolor::step(c.slot_highlight, d),
                     // Spell Bar Layout (2026-11-18): Stacked or 2 Columns, the
                     // stacked bars from the next frame
                     // (`hudmenu::HudMenus::draw_stacked`)
@@ -2150,13 +2213,14 @@ impl WndOptions {
         self.armed = None;
         let cat = category(c);
         let path = self.path();
-        let long = cat.items.len() > STANDARD_PAGE_ITEMS;
+        let entries = page_entries(cat);
+        let long = entries > STANDARD_PAGE_ITEMS;
         // the Preset page's its menu entry's, "Graphics: High"
         let title = if cat.name == PRESET_PAGE { preset_label(&crate::settings::client()) } else { titled(&path, cat.name) };
         if long {
-            Self::extended_window(vui, r, &self.window, &mut self.window2, 440, cat.items.len(), &title);
+            Self::extended_window(vui, r, &self.window, &mut self.window2, 440, entries, &title);
         } else {
-            self.page_window(vui, r, menu_rows(cat.items.len()));
+            self.page_window(vui, r, menu_rows(entries));
             self.window2.set_title(Some(&wide(&title)));
         }
     }
@@ -2304,7 +2368,7 @@ impl WndOptions {
             2 => self.draw_sound(vui, r, o),
             3 => {
                 // A long page has its own title and takes the menu's place.
-                if self.cat.is_none_or(|c| category(c).items.len() <= STANDARD_PAGE_ITEMS) {
+                if self.cat.is_none_or(|c| page_entries(category(c)) <= STANDARD_PAGE_ITEMS) {
                     let p = self.path();
                     // the deepest menu open, a folder's one page over the menu above it
                     if self.grp.is_none() || p.get(..1).is_some_and(|f| lone(f).is_some()) {
@@ -2664,6 +2728,10 @@ impl WndOptions {
             self.armed = None;
         }
         let labels: Vec<Vec<u16>> = cat.items.iter().map(|&i| {
+            // ("Track" is also the quest journal's, to follow a quest)
+            if i == MUSIC_TRACK && lang::on() {
+                return wide(&lang::text("Music track"));
+            }
             wide(if i == 22 && crate::settings::pc_mode() { "Spell Bar Rows" } else { label_of(i) })
         }).collect();
         let values: Vec<Option<Vec<u16>>> = cat.items.iter().map(|&i| transfer_row(i).map_or_else(|| value_text(vui, i), |row| Some(wide(&self.transfer.value(row))))).collect();
@@ -2692,7 +2760,12 @@ impl WndOptions {
                 self.window2.text_box(vui, r, &s, 40, k + 1, end - 40, 1, UI_COLORS[(self.row == k) as usize], 0x10);
             }
         }
-        let legend = cat.items.len() as i32 + 2;
+        if cat.note == Note::Vr {
+            let at = cat.items.len() as i32 + 2;
+            self.window2.text_box(vui, r, &wide(VR_WARNING_HEAD), 40, at, width - 80, 1, VR_WARNING_COLOR, 8);
+            self.window2.text_box(vui, r, &wide(VR_WARNING), 40, at + 1, width - 80, VR_WARNING_ROWS, UI_COLORS[0], 0);
+        }
+        let legend = page_entries(cat) as i32 + 2;
         self.back_legend(vui, r, legend);
         if let Some(note) = self.page_note(c) {
             self.legend_note(vui, r, legend, &note);
@@ -2721,6 +2794,10 @@ impl WndOptions {
                 "Press again to rebuild"
             } else if preset_of_row(self.item).is_some() {
                 "Press again to apply"
+            } else if self.item == VR_HEADSET {
+                "Press again if you accept"
+            } else if self.item == VR_LOCK {
+                "Can cause nausea: press again"
             } else {
                 "Press again to reset"
             }
@@ -2728,7 +2805,19 @@ impl WndOptions {
         }
         if let Some(n) = stone_note(self.item) { return Some(n) }
         match CATEGORIES[c].note {
-            Note::Movement => (self.item == PLAYERS_PASS).then(|| "Always on in Heroic Raids".to_string()),
+            Note::Vr => Some(match self.item {
+                VR_HEADSET => "Takes effect at next start",
+                VR_HAND => "The hand that points",
+                VR_LOCK => "Moving your head moves nothing",
+                VR_VOICE => "Say \"voice help\" for the list",
+                VR_FILL => "No black bars on the PC screen",
+                _ => "Turning in the headset",
+            }.to_string()),
+            Note::Movement => match self.item {
+                PLAYERS_PASS => Some("Always on in Heroic Raids".to_string()),
+                STICK_DEAD_ZONE_ROW => Some("Raise it if a stick drifts".to_string()),
+                _ => None,
+            },
             Note::Reads => Some(touch_note(self.item, &crate::settings::client().touch_opts(), crate::touch::drawn_here).unwrap_or_else(crate::input::reads)),
             Note::Server => self.server_note.clone().filter(|_| matches!(self.item, 23 | 24)),
             Note::Scale => match self.item {
@@ -2812,9 +2901,11 @@ impl WndOptions {
                 AUTO_SAVE => Some("Back saves your changes".to_string()),
                 item => transfer_row(item).map(|row| self.transfer.note(row)),
             },
-            Note::ColorVision => Some("Auto follows mode or contrast".to_string()),
+            Note::ColorVision => Some(if self.item == SLOT_HIGHLIGHT { "The chosen slot on the bars" } else { "Auto follows mode or contrast" }.to_string()),
             Note::CustomColors => Some("Editing enables Custom".to_string()),
+            Note::OneHand => Some("Controls page changes its keys".to_string()),
             Note::None => None,
+            Note::Language => Some(crate::language::note(crate::settings::language())),
             Note::World => (self.item == CHARACTER_REFLECTIONS).then(|| mirror_note(&crate::settings::client())),
         }
     }
@@ -3075,6 +3166,15 @@ const CENTER: [i32; 2] = [320, 246];
 /// and shown on the page of the category that lists it (`CATEGORIES`).
 const THEIR_ITEMS: &[(i32, &str)] = &[
     (600, "Colorblind Mode"),
+    (crate::onehand::LAYOUT, "One-Handed Mode"),
+    (crate::onehand::BUTTON, "Smart Button"),
+    (crate::onehand::BARS, "Smart Button Uses"),
+    (crate::onehand::HEAL, "Heal Below"),
+    (crate::onehand::ATTACK, "Starts the Attack"),
+    (crate::onehand::REACH, "Go To Target Stops"),
+    (crate::onehand::STRIP, "On-Screen Buttons"),
+    (crate::onehand::SIZE, "On-Screen Button Size"),
+    (crate::onehand::HISTORY, "Chat History Key"),
     (601, "High Contrast"),
     (602, "Con labels"),
     (603, "Combat signs"),
@@ -3142,6 +3242,8 @@ const THEIR_ITEMS: &[(i32, &str)] = &[
     (26, "VSync"),
     (27, "Name Distance"),
     (29, "Update Notices"),
+    (LANGUAGE, "Language"),
+    (LANGUAGE_AUTO, "Auto Download"),
     (30, "Text Filter"),
     (32, "Playback Device"),
     (33, "Display Mode"),
@@ -3210,6 +3312,7 @@ const THEIR_ITEMS: &[(i32, &str)] = &[
     (100, "Experience"),
     (101, "System"),
     (SPELL_BAR_OPACITY, "Spell Bar Opacity"),
+    (SLOT_HIGHLIGHT, "Slot Highlight"),
     (PETS_PASS, "Walk Through Pets"),
     (PLAYERS_PASS, "Walk Through Players"),
     (SHARED_SHORTCUTS, "Shared Shortcuts"),
@@ -3277,6 +3380,7 @@ const THEIR_ITEMS: &[(i32, &str)] = &[
     (OWN_PLATE, "Own Name Plate"),
     (COACH_TALK, "Coach Talk on Arrival"),
     (STRAFE_SPEED, "Strafe Speed"),
+    (STICK_DEAD_ZONE_ROW, "Stick Dead Zone"),
     (TARGET_OF_TARGET, "Target of Target"),
     (300, crate::minimapcolor::LABELS[0]),
     (301, crate::minimapcolor::LABELS[1]),
@@ -3339,6 +3443,18 @@ const THEIR_ITEMS: &[(i32, &str)] = &[
     (RAY_TRACING, "Ray Tracing"),
     (TRACED_LIGHT, "Traced Light"),
     (TRACED_REFLECTIONS, "Traced Reflections"),
+    #[cfg(windows)]
+    (VR_HEADSET, "VR Headset"),
+    #[cfg(windows)]
+    (SNAP_TURN, "Snap Turn"),
+    #[cfg(windows)]
+    (VR_HAND, "Motion Controllers"),
+    #[cfg(windows)]
+    (VR_LOCK, "View Lock"),
+    #[cfg(windows)]
+    (VR_VOICE, "Voice Commands"),
+    #[cfg(windows)]
+    (VR_FILL, "Fill Window"),
     (DARK_PLACES, "Dark Places"),
     (AUTO_WEAPON_SWAP, "Auto Weapon Swap"),
     (TRANSFER_SAVE, "Save to Account"),
@@ -3369,6 +3485,8 @@ fn chat_tab_kind(item: i32) -> Option<usize> {
 
 /// Spell Bar Opacity's item (a player's ticket 1953).
 const SPELL_BAR_OPACITY: i32 = 102;
+/// Slot Highlight's (petition 7366).
+const SLOT_HIGHLIGHT: i32 = 296;
 /// Pets Pass Through's item (Thorinoak's ticket 1977).
 const PETS_PASS: i32 = 103;
 const PLAYERS_PASS: i32 = 441;
@@ -3520,6 +3638,26 @@ pub(crate) const TRACED_LIGHT: i32 = 404;
 /// (`render::rt::reflect`), after Traced Light's row. 405, the next free
 /// (420 and 430 to 433 are other branches').
 pub(crate) const TRACED_REFLECTIONS: i32 = 405;
+/// The VR Headset page's items (Extended > System, on Windows): the game in a
+/// VR headset from its next start (`vr`), and how far a push turns in it
+/// (`vr::snap`). 530 to 533: 507 is Were Form Armor's, and others below are open branches'.
+const VR_HEADSET: i32 = 530;
+const SNAP_TURN: i32 = 531;
+/// The hand that points (`vr::hands`).
+const VR_HAND: i32 = 532;
+/// The desktop window filled with an eye's picture (`vr::headset`).
+const VR_FILL: i32 = 533;
+/// The picture held to the head (`vr::lock`), and `vr::voice`. (534 to 540 are
+/// near other open branches'.)
+const VR_LOCK: i32 = 550;
+const VR_VOICE: i32 = 551;
+/// VR Headset's page's warning, always on it (Jibrish, 2026-12-26: "the menus
+/// need to CLEARLY say this is an early alpha"): its heading, and its words in
+/// `VR_WARNING_ROWS` rows. VR Headset turns on at a second press under it.
+const VR_WARNING_HEAD: &str = "EARLY ALPHA: USE WITH CARE";
+const VR_WARNING: &str = "VR is unfinished and may have bugs, freezes or flicker. It may cause nausea, dizziness or eye strain: stop at once if you feel unwell. You can't see the room around you: clear your play area and be aware of your surroundings.";
+const VR_WARNING_ROWS: i32 = 7;
+const VR_WARNING_COLOR: [f32; 4] = [0.6, 0.05, 0.02, 1.0];
 /// Dark Places' item (Extended > Graphics > Ray Tracing, 2026-12-07): how Traced Light's
 /// Bounce Light draws caves, dungeons and rooms (`render::rt::Dark`), after
 /// Traced Light's row. 406, the next free.
@@ -3533,6 +3671,12 @@ pub(crate) const DARK_PLACES: i32 = 406;
 pub(crate) const DPS_COLUMNS: i32 = 272;
 pub(crate) const DPS_SORT: i32 = 273;
 const SHOW_FPS: i32 = 274;
+/// Language's item (Extended > System > Language, 2026-12-25). 520, clear of
+/// the numbers open branches take.
+pub(crate) const LANGUAGE: i32 = 520;
+/// Auto Download's, under it: a language's file, and newer ones, fetched by a
+/// start in it (jibrish, 2026-12-26).
+pub(crate) const LANGUAGE_AUTO: i32 = 521;
 /// Own Name Plate's item (Heirloom petition 3081), with Name Plates' rows.
 /// 291, not the next free, as Damage Taken's 290 (`numcolor::TAKEN_ITEM`).
 const OWN_PLATE: i32 = 291;
@@ -3551,6 +3695,8 @@ const MERC_RAID: i32 = 472;
 /// `qol::AUTO_CAST` turns them off with the automation.
 pub(crate) const COACH_TALK: i32 = 292;
 pub(crate) const STRAFE_SPEED: i32 = 293;
+/// Stick Dead Zone (petition 7358): `input::step_dead_zone`.
+const STICK_DEAD_ZONE_ROW: i32 = 295;
 pub(crate) const TARGET_OF_TARGET: i32 = 294;
 /// Foliage's rows (Heirloom petition 3197, 2026-11-26): Foliage Density
 /// (Retail, 2x, 3x: `vi::flora::System::density`) and Foliage Reacts (Off,
@@ -3608,7 +3754,7 @@ const PRESET_PAGE: &str = "Preset";
 /// The Preset page's entry in the Graphics menu and its title: "Graphics:"
 /// and the preset `c`'s rows are ("Graphics: High"), Custom when none.
 fn preset_label(c: &ClientOptions) -> String {
-    format!("{}: {}", F_GRAPHICS[0], crate::presets::Preset::of(c).map_or("Custom", |p| p.name()))
+    format!("{}: {}", lang::text(F_GRAPHICS[0]), lang::text(crate::presets::Preset::of(c).map_or("Custom", |p| p.name())))
 }
 
 /// The preset a Preset row puts on.
@@ -3763,9 +3909,15 @@ const SLOW_UNFOCUSED: i32 = 82;
 /// What a category's page says beside its Back legend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Note {
+    /// that the language chosen is the next start's (`language::note`)
+    Language,
+    /// where a one-handed layout's keys are changed (`onehand`)
+    OneHand,
     ColorVision,
     CustomColors,
     None,
+    /// that VR Headset waits for the next start, and where Snap Turn is
+    Vr,
     Movement,
     /// what Character Reflections needs, or does, while it is chosen
     /// (`mirror_note`)
@@ -3856,7 +4008,7 @@ const F_ACCESS: &[&str] = &["Accessibility"];
 /// Extended's pages, each a page of `MENU_MOST` rows at most, in their
 /// folders' order. A row the server turns off says so on its page
 /// (`page_note`); a row neither interface shows here is in no page.
-const ALL_CATEGORIES: [Category; 48] = [
+const ALL_CATEGORIES: [Category; 51] = [
     // Graphics: Display (natively Display Mode first, F3 20261024-201507: full
     // screen was F11's alone), the picture's quality, the lights with every
     // row Dynamic Lighting carries under it, the effects, the world, its
@@ -3921,7 +4073,7 @@ const ALL_CATEGORIES: [Category; 48] = [
     // Gameplay
     // First Person Body (Heirloom ticket 4021) under Screen Shake
     Category { name: "Camera", items: &[15, THIRD_PERSON_TURN, FIRST_PERSON_TURN, 18, FIRST_PERSON_BODY], note: Note::None, folder: F_GAMEPLAY },
-    Category { name: "Movement & Travel", items: &[AD_KEYS, STRAFE_SPEED, PETS_PASS, PLAYERS_PASS, COACH_TALK], note: Note::Movement, folder: F_GAMEPLAY },
+    Category { name: "Movement & Travel", items: &[AD_KEYS, STRAFE_SPEED, STICK_DEAD_ZONE_ROW, PETS_PASS, PLAYERS_PASS, COACH_TALK], note: Note::Movement, folder: F_GAMEPLAY },
     Category { name: "Loot & Inventory", items: &[AUTO_LOOT, INVENTORY_STYLE, BAG_SORT, COMPARE_GEAR], note: Note::None, folder: F_GAMEPLAY },
     // the Music Player (2026-12-19): the disc's music in the zone's place
     Category { name: "Music Player", items: &[MUSIC_PLAYER, MUSIC_TRACK, MUSIC_SHUFFLE, MUSIC_REPEAT], note: Note::None, folder: F_GAMEPLAY },
@@ -3937,13 +4089,18 @@ const ALL_CATEGORIES: [Category; 48] = [
     Category { name: "Touch Layout", items: &[MOVE_TOUCH, TOUCH_LAYOUT, RESET_TOUCH], note: Note::TouchLayout, folder: F_TOUCH },
     // System: the client itself, what is kept and shared, several windows
     Category { name: "Updates & Loading", items: &[29, 38, 84], note: Note::None, folder: F_SYSTEM },
+    // the words' language, taken at the next start
+    Category { name: "Language", items: &[LANGUAGE, LANGUAGE_AUTO], note: Note::Language, folder: F_SYSTEM },
     // what is kept and shared, Settings Transfer's rows (`acctsettings`) after
     // the two that were here
     Category { name: "Saving & Sharing", items: &[AUTO_SAVE, SHARED_SHORTCUTS, TRANSFER_SAVE, TRANSFER_LOAD, TRANSFER_COPY, TRANSFER_COPY_UI, TRANSFER_COPY_KEYS, TRANSFER_PASTE], note: Note::Shortcuts, folder: F_SYSTEM },
     Category { name: "Multi-boxing", items: MULTIBOX, note: Note::Reads, folder: F_SYSTEM },
+    Category { name: "VR (Early Alpha)", items: VR, note: Note::Vr, folder: F_SYSTEM },
     // the frame count (a page's; `PERFORMANCE`)
     Category { name: "Performance", items: PERFORMANCE, note: Note::None, folder: F_SYSTEM },
-    Category { name: "Color Vision", items: &[600, 601, 602, 603, 604, 605, 607, 608], note: Note::ColorVision, folder: F_ACCESS },
+    Category { name: "One-Handed", items: crate::onehand::ITEMS, note: Note::OneHand, folder: F_ACCESS },
+    // Slot Highlight (petition 7366) with the colours, though no mode moves it
+    Category { name: "Color Vision", items: &[600, 601, 602, 603, 604, 605, 607, 608, SLOT_HIGHLIGHT], note: Note::ColorVision, folder: F_ACCESS },
     Category { name: "Name Tags", items: &[646, 647, 648, 649, 650], note: Note::ColorVision, folder: F_ACCESS },
     Category { name: "Custom Con Colors", items: &[610, 611, 612, 613, 614, 615], note: Note::CustomColors, folder: F_ACCESS },
     Category { name: "Custom Combat", items: &[616, 617, 618, 619, 620, 621, 622], note: Note::CustomColors, folder: F_ACCESS },
@@ -4079,7 +4236,7 @@ fn entry_names(es: &[Entry]) -> Vec<String> {
             // the Preset page's: the preset the rows are now
             Entry::Page(_) if e.name() == PRESET_PAGE => preset_label(&crate::settings::client()),
             Entry::Page(_) => e.name().to_string(),
-            Entry::Folder(f) => format!("{f} >"),
+            Entry::Folder(f) => format!("{} >", lang::text(f)),
         })
         .collect()
 }
@@ -4093,6 +4250,32 @@ fn lone(path: &[&str]) -> Option<usize> {
     }
 }
 
+/// Every page of Extended as the menus have it: its name, its rows, and the
+/// entry to press in each menu down to it (for a picture of each).
+#[cfg(test)]
+pub(crate) fn testing_pages() -> Vec<(&'static str, usize, Vec<usize>)> {
+    let mut out = Vec::new();
+    for (g, f) in top_folders().into_iter().enumerate() {
+        if let Some(c) = lone(&[f]) {
+            out.push((CATEGORIES[c].name, category(c).items.len(), vec![g]));
+            continue;
+        }
+        for (k, e) in entries(&[f]).into_iter().enumerate() {
+            match e {
+                Entry::Page(c) => out.push((CATEGORIES[c].name, category(c).items.len(), vec![g, k])),
+                Entry::Folder(i) => {
+                    for (n, e) in entries(&[f, i]).into_iter().enumerate() {
+                        if let Entry::Page(c) = e {
+                            out.push((CATEGORIES[c].name, category(c).items.len(), vec![g, k, n]));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// A row's place as a player reads it: "Extended > Combat > DPS Meter", the
 /// folders and the page that list it (both interfaces' rows); "Options >
 /// Sound" for the client's rows on the game's Sound page (`SOUND_ROWS`); none
@@ -4100,17 +4283,17 @@ fn lone(path: &[&str]) -> Option<usize> {
 /// moved is never named where it was.
 pub(crate) fn path_of(item: i32) -> Option<String> {
     if SOUND_ROWS.contains(&item) {
-        return Some(format!("Options > {}", SOUND_PAGE));
+        return Some(format!("{} > {}", lang::text("Options"), lang::text(SOUND_PAGE)));
     }
     let c = CATEGORIES.iter().find(|c| c.items.contains(&item))?;
-    Some(std::iter::once(EXTENDED).chain(c.folder.iter().copied()).chain(std::iter::once(c.name)).collect::<Vec<_>>().join(" > "))
+    Some(std::iter::once(EXTENDED).chain(c.folder.iter().copied()).chain(std::iter::once(c.name)).map(lang::text).collect::<Vec<_>>().join(" > "))
 }
 
 /// A window's title naming where it is: a folder's own name, or the folder it
 /// is in and its name ("Combat > Damage Numbers").
 fn titled(path: &[&str], name: &str) -> String {
     match path.last() {
-        Some(p) => format!("{p} > {name}"),
+        Some(p) => format!("{} > {}", lang::text(p), lang::text(name)),
         None => name.to_string(),
     }
 }
@@ -4124,6 +4307,13 @@ fn titled(path: &[&str], name: &str) -> String {
 const DISPLAY: &[i32] = &[33, 14, 26, 13, MAX_BRIGHTNESS, SATURATION, FIELD_OF_VIEW];
 #[cfg(target_arch = "wasm32")]
 const DISPLAY: &[i32] = &[14, 26, 13, MAX_BRIGHTNESS, SATURATION, FIELD_OF_VIEW];
+
+/// VR Headset's rows, where there is VR (`vr`); the page is listed nowhere
+/// else.
+#[cfg(windows)]
+const VR: &[i32] = &[VR_HEADSET, SNAP_TURN, VR_HAND, VR_LOCK, VR_VOICE, VR_FILL];
+#[cfg(not(windows))]
+const VR: &[i32] = &[];
 
 /// Performance's rows (jibrish, 2026-12-08: "make sure the option to turn on
 /// show fps or not is under options > extended > system", then "add it to
@@ -4258,6 +4448,12 @@ const fn menu_rows(entries: usize) -> i32 {
     entries as i32 + 3
 }
 
+/// The rows a category's page is sized for: its items, and on VR Headset's
+/// the warning under them, a row clear.
+const fn page_entries(cat: Category) -> usize {
+    cat.items.len() + if matches!(cat.note, Note::Vr) { 2 + VR_WARNING_ROWS as usize } else { 0 }
+}
+
 /// A standard page fits six items and its legend over the category menu.
 /// Longer pages take the menu's place and can be as tall as it can be.
 const STANDARD_PAGE_ITEMS: usize = 6;
@@ -4266,7 +4462,7 @@ const STANDARD_PAGE_ITEMS: usize = 6;
 const fn pages_fit(cats: &[Category]) -> bool {
     let mut i = 0;
     while i < cats.len() {
-        if cats[i].items.len() > MENU_MOST {
+        if page_entries(cats[i]) > MENU_MOST {
             return false;
         }
         i += 1;
@@ -4296,6 +4492,7 @@ fn value_text(vui: &Vui, item: i32) -> Option<Vec<u16>> {
     let on_off = |on: bool| wide(vui.words.get(if on { 551 } else { 552 }, vui.language));
     Some(match item {
         i if crate::accessibility::Vision::item(i) => wide(c.vision.value(i)),
+        i if crate::onehand::Settings::item(i) => wide(&c.onehand.value(i)),
         pc_cursor::SYSTEM..=pc_cursor::ARROW => wide(if item == c.pc_cursor.row() { "Selected" } else { "Select" }),
         CURSOR_SIZE => return None,
         12 => on_off(c.lod),
@@ -4324,6 +4521,8 @@ fn value_text(vui: &Vui, item: i32) -> Option<Vec<u16>> {
         26 => on_off(crate::settings::vsync()),
         SHOW_FPS => on_off(c.show_fps),
         29 => on_off(c.update_notices),
+        LANGUAGE => wide(lang::language(c.language).map_or("English", |l| l.name)),
+        LANGUAGE_AUTO => on_off(c.language_auto),
         41 => on_off(c.map),
         TOWN_MAP => on_off(c.town_map),
         MAP_HD => on_off(c.map_hd),
@@ -4371,6 +4570,10 @@ fn value_text(vui: &Vui, item: i32) -> Option<Vec<u16>> {
         MERC_NUMBERS => on_off(c.merc_numbers),
         COACH_TALK => on_off(c.coach_talk),
         STRAFE_SPEED => wide(if c.strafe_match { "Match Forward" } else { "Retail" }),
+        STICK_DEAD_ZONE_ROW => wide(&match c.stick_dead_zone {
+            0 => "Default".to_string(),
+            p => format!("{p}%"),
+        }),
         MASTER_VOLUME => wide(&format!("{}%", c.master_volume.min(100))),
         FOLIAGE_DENSITY => wide(match c.foliage_density {
             2 => "2x",
@@ -4408,6 +4611,19 @@ fn value_text(vui: &Vui, item: i32) -> Option<Vec<u16>> {
         56 => on_off(c.light_shadows),
         RAY_TRACING => on_off(c.ray_tracing),
         TRACED_REFLECTIONS => on_off(c.traced_reflections),
+        VR_HEADSET => on_off(c.vr_headset),
+        VR_LOCK => on_off(c.vr_lock),
+        VR_VOICE => on_off(c.vr_voice),
+        VR_FILL => on_off(c.vr_fill),
+        VR_HAND => wide(match c.vr_hand {
+            crate::vr::hands::Main::Right => "Right Hand",
+            crate::vr::hands::Main::Left => "Left Hand",
+            crate::vr::hands::Main::Off => "Off",
+        }),
+        SNAP_TURN => wide(&match c.snap_turn {
+            0 => "Smooth".to_string(),
+            d => format!("{d} Degrees"),
+        }),
         TRACED_LIGHT => wide(match c.traced_light {
             1 => "Sky",
             2 => "Bounce",
@@ -4481,6 +4697,7 @@ fn value_text(vui: &Vui, item: i32) -> Option<Vec<u16>> {
         ATTACK_ABILITIES => on_off(c.attack_abilities),
         R2_CHANNELS => on_off(c.r2_channels),
         HOLD_SCROLL => on_off(c.hold_scroll),
+        SLOT_HIGHLIGHT => wide(crate::numcolor::name(c.slot_highlight)),
         52 => on_off(c.dynamic_lighting),
         PERSONAL_LIGHT => on_off(c.personal_light),
         38 => wide(if c.loading_longer { "Longer" } else { "Instant" }),
@@ -4499,7 +4716,7 @@ fn value_text(vui: &Vui, item: i32) -> Option<Vec<u16>> {
 }
 
 /// The colour an Extended row's value is drawn in, none for the windows'
-/// own: a Number Colors row's colour (Default none).
+/// own: a Number Colors row's colour (Default none), Slot Highlight's.
 fn value_paint(item: i32) -> Option<[f32; 4]> {
     if crate::accessibility::Vision::item(item) {
         return crate::accessibility::current().swatch(item);
@@ -4507,6 +4724,9 @@ fn value_paint(item: i32) -> Option<[f32; 4]> {
     // a Minimap Colors row's too (petition 3092)
     if let Some(row) = crate::minimapcolor::row_of_item(item) {
         return crate::numcolor::swatch(crate::settings::client().minimap_colors[row]);
+    }
+    if item == SLOT_HIGHLIGHT {
+        return crate::numcolor::swatch(crate::settings::client().slot_highlight);
     }
     let row = crate::numcolor::row_of_item(item)?;
     crate::numcolor::swatch(crate::settings::client().number_colors[row])
@@ -5194,6 +5414,42 @@ mod tests {
         assert_eq!(volume_step(f(0.0), 1).0, 0.01);
         assert_eq!(volume_step(f(0.01), -1).0, 0.0);
         assert_eq!(volume_step(f(0.95), 1), F::ONE, "no further than 1");
+    }
+
+    /// Language: a page of its own under System, its value the language's own
+    /// name, the change the next start's, as its note says in the room there
+    /// is. Every language is there with no file of any on the device
+    /// (`langpack` fetches one that is picked; a unit test asks for nothing).
+    #[test]
+    fn language_under_system() {
+        use crate::pointer::testing::vui;
+        use crate::settings::{self, ClientOptions};
+        settings::testing::reset(false);
+        assert_eq!(path_of(LANGUAGE).as_deref(), Some("Extended > System > Language"));
+        assert_eq!(value_text(&vui(), LANGUAGE), Some(wide("English")));
+        let c = CATEGORIES.iter().position(|c| c.items.contains(&LANGUAGE)).unwrap();
+        let mut w = WndOptions { page: 3, cat: Some(c), item: LANGUAGE, ..Default::default() };
+        assert!(w.page_note(c).is_some_and(|n| n.chars().count() <= 30));
+        let mut cues = Vec::new();
+        w.change(&mut GameOptions::default(), 1, &mut cues, &mut Vec::new());
+        assert_eq!((settings::language(), cues.contains(&9)), ("es", false));
+        let mut round = vec!["en", "es"];
+        while settings::language() != "en" {
+            w.change(&mut GameOptions::default(), 1, &mut cues, &mut Vec::new());
+            round.push(settings::language());
+            assert!(w.page_note(c).is_some_and(|n| n.chars().count() <= 30));
+        }
+        assert_eq!(round, ["en", "es", "pt-BR", "fr", "de", "ru", "ja", "ko", "zh-CN", "pl", "tr", "en"]);
+        assert!(!lang::on(), "nothing changes until the next start");
+        settings::set_client(ClientOptions { language: "de", ..settings::client() });
+        assert_eq!(value_text(&vui(), LANGUAGE), Some(wide("Deutsch")));
+        assert!(settings::language_auto() && value_text(&vui(), LANGUAGE_AUTO).is_some());
+        w.row = 1;
+        w.change(&mut GameOptions::default(), 1, &mut cues, &mut Vec::new());
+        assert_eq!((settings::language_auto(), settings::language()), (false, "de"));
+        w.change(&mut GameOptions::default(), 1, &mut cues, &mut Vec::new());
+        assert!(settings::language_auto(), "and back: two values");
+        settings::testing::reset(false);
     }
 
     /// Show FPS (jibrish, 2026-12-08: "make sure the option to turn on show
@@ -7094,9 +7350,9 @@ mod tests {
         // a page opened from where `w` is: its rows walked, Back to its menu
         let walk = |w: &mut WndOptions, c: usize, menu: &[&str], keys: &mut dyn FnMut(&mut WndOptions, i32, &mut Vec<i32>), cues: &mut Vec<i32>| {
             let cat = category(c);
-            let long = cat.items.len() > STANDARD_PAGE_ITEMS;
+            let long = page_entries(cat) > STANDARD_PAGE_ITEMS;
             assert_eq!((w.cat, w.row), (Some(c), 0), "{}: its page", cat.name);
-            assert_eq!(w.window2.rows, if long { cat.items.len() as i32 + 3 } else { menu_rows(cat.items.len()) }, "{}: its window", cat.name);
+            assert_eq!(w.window2.rows, menu_rows(page_entries(cat)), "{}: its window", cat.name);
             // (the Preset page as its entry names it, "Graphics: Custom")
             let want = if cat.name == PRESET_PAGE { preset_label(&crate::settings::client()) } else { titled(menu, cat.name) };
             assert_eq!(w.window2.title.chars(), wide(&want), "{}: titled where it is", cat.name);
@@ -7159,6 +7415,20 @@ mod tests {
         assert!(!w.back(&mut cues), "the folders go back to the menu");
         assert_eq!((w.page, w.sel), (-1, 3));
         assert!(w.back(&mut cues), "and the menu closes");
+    }
+
+    /// Extended's names put together from two are each translated where they
+    /// are joined, a chosen row lit between its glyphs among them. The
+    /// control: joined first, "Combat > DPS Meter" and "Graphics: Custom" are
+    /// nothing the pack has.
+    #[test]
+    fn joined_names_are_translated_in_parts() {
+        let _l = lang::testing("xx", "u\tGraphics\tGrafik\nu\tCustom\tEigene\nu\tCombat\tKampf\nu\tDPS Meter\tDPS-Anzeige\nu\tDamage Numbers\tSchaden\nu\tExtended\tErweitert\n");
+        assert_eq!((&*lang::text("Combat > DPS Meter"), &*lang::text("Graphics: Custom")), ("Combat > DPS Meter", "Graphics: Custom"), "the control");
+        assert_eq!(titled(&["Combat"], "DPS Meter"), "Kampf > DPS-Anzeige");
+        assert_eq!(entry_names(&[Entry::Page(0), Entry::Folder("Damage Numbers")]), ["Grafik: Eigene", "Schaden >"]);
+        assert_eq!(lang::text("|qGraphics|w"), "|qGrafik|w");
+        assert_eq!(path_of(70).as_deref(), Some("Erweitert > Kampf > DPS-Anzeige"));
     }
 
     /// No folder of this tree is a single page (`lone` would open it with
@@ -7285,7 +7555,7 @@ mod tests {
                 of(&["Gameplay"]),
                 vec![
                     ("Camera", vec!["Camera Distance", "3rd Person Turn Speed", "1st Person Turn Speed", "Screen Shake", "First Person Body"]),
-                    ("Movement & Travel", vec!["A/D Keys", "Strafe Speed", "Walk Through Pets", "Walk Through Players", "Coach Talk on Arrival"]),
+                    ("Movement & Travel", vec!["A/D Keys", "Strafe Speed", "Stick Dead Zone", "Walk Through Pets", "Walk Through Players", "Coach Talk on Arrival"]),
                     ("Loot & Inventory", if pc { vec!["Auto-Loot", "Loot at the Mouse", "Loot Notices", "Inventory Style", "Bag Sort", "Compare Gear"] } else { vec!["Auto-Loot", "Inventory Style", "Bag Sort", "Compare Gear"] }),
                     ("Music Player", vec!["Music Player", "Track", "Shuffle", "Repeat"]),
                 ],
@@ -7308,8 +7578,11 @@ mod tests {
                 of(&["System"]),
                 vec![
                     ("Updates & Loading", vec!["Update Notices", "Loading Screens", "Loading Tips"]),
+                    ("Language", vec!["Language", "Auto Download"]),
                     ("Saving & Sharing", vec!["Auto-Save Settings", "Shared Shortcuts", "Save to Account", "Load from Account", "Copy Settings Code", "Copy UI Code", "Copy Keybinds Code", "Paste Settings Code"]),
                     ("Multi-boxing", vec!["Slow in Background", "Controller Focus", "Capture Controller"]),
+                    #[cfg(windows)]
+                    ("VR (Early Alpha)", vec!["VR Headset", "Snap Turn", "Motion Controllers", "View Lock", "Voice Commands", "Fill Window"]),
                     ("Performance", vec!["Show FPS"]),
                 ],
                 "System: the client itself"
@@ -7320,6 +7593,107 @@ mod tests {
             }
         }
         crate::settings::testing::reset(false);
+    }
+
+    /// VR Headset's page: Off by default and said to wait for the next start,
+    /// Snap Turn round its three choices either way, both kept by Save
+    /// Changes as the other rows are. The control: before it nothing is kept.
+    #[cfg(windows)]
+    #[test]
+    fn the_vr_rows_turn_and_are_kept() {
+        use crate::pointer::testing::{NullRaster, vui};
+        use crate::settings::{client, save, testing};
+        testing::reset(false);
+        let vui = vui();
+        let mut r = NullRaster;
+        let mut o = GameOptions::default();
+        let mut w = WndOptions::default();
+        let (mut cues, mut ups) = (Vec::new(), Vec::new());
+        w.open(&vui, &r, &o);
+        w.sel = 3;
+        w.key(&vui, &mut r, &mut o, key::CROSS, 0, &mut cues, &mut ups);
+        go(&mut w, &vui, &mut o, "VR (Early Alpha)");
+        let page = w.cat.unwrap();
+        assert_eq!((w.item, client().vr_headset), (VR_HEADSET, false), "Off by default");
+        assert_eq!(w.page_note(page).unwrap(), "Takes effect at next start");
+        w.key(&vui, &mut r, &mut o, key::RIGHT, 0, &mut cues, &mut ups);
+        // the warning first: a press asks, a row left asks again, the second turns it on
+        assert_eq!((client().vr_headset, w.page_note(page).unwrap().as_str(), cues.last()), (false, "Press again if you accept", Some(&11)));
+        w.key(&vui, &mut r, &mut o, key::DOWN, 0, &mut cues, &mut ups);
+        w.draw(&vui, &mut r, &o, &mut ups);
+        w.key(&vui, &mut r, &mut o, key::UP, 0, &mut cues, &mut ups);
+        w.draw(&vui, &mut r, &o, &mut ups);
+        w.key(&vui, &mut r, &mut o, key::RIGHT, 0, &mut cues, &mut ups);
+        assert!(!client().vr_headset, "left and come back to: asked again");
+        w.key(&vui, &mut r, &mut o, key::RIGHT, 0, &mut cues, &mut ups);
+        assert_eq!((client().vr_headset, value_text(&vui, VR_HEADSET)), (true, Some(wide(vui.words.get(551, vui.language)))));
+        w.key(&vui, &mut r, &mut o, key::DOWN, 0, &mut cues, &mut ups);
+        let mut turn = |k: i32| {
+            w.key(&vui, &mut r, &mut o, if k > 0 { key::RIGHT } else { key::LEFT }, 0, &mut cues, &mut ups);
+            (client().snap_turn, String::from_utf16(&value_text(&vui, SNAP_TURN).unwrap()).unwrap())
+        };
+        assert_eq!([1, 1, 1].map(&mut turn), [(45, "45 Degrees".into()), (0, "Smooth".into()), (30, "30 Degrees".into())]);
+        assert_eq!([-1, -1].map(&mut turn), [(0, "Smooth".into()), (45, "45 Degrees".into())]);
+        assert_eq!((w.item, w.page_note(page).unwrap().as_str()), (SNAP_TURN, "Turning in the headset"));
+        w.key(&vui, &mut r, &mut o, key::DOWN, 0, &mut cues, &mut ups);
+        let hand = || String::from_utf16(&value_text(&vui, VR_HAND).unwrap()).unwrap();
+        assert_eq!(hand(), "Right Hand");
+        w.key(&vui, &mut r, &mut o, key::RIGHT, 0, &mut cues, &mut ups);
+        assert_eq!(hand(), "Left Hand");
+        assert_eq!((w.item, w.page_note(page).unwrap().as_str()), (VR_HAND, "The hand that points"));
+        // View Lock asks too, and is off again at once; Voice Commands turns
+        w.key(&vui, &mut r, &mut o, key::DOWN, 0, &mut cues, &mut ups);
+        w.draw(&vui, &mut r, &o, &mut ups);
+        assert_eq!((w.item, client().vr_lock, w.page_note(page).unwrap().as_str()), (VR_LOCK, false, "Moving your head moves nothing"));
+        w.key(&vui, &mut r, &mut o, key::RIGHT, 0, &mut cues, &mut ups);
+        assert_eq!((client().vr_lock, w.page_note(page).unwrap().as_str()), (false, "Can cause nausea: press again"));
+        w.key(&vui, &mut r, &mut o, key::RIGHT, 0, &mut cues, &mut ups);
+        assert!(client().vr_lock);
+        w.key(&vui, &mut r, &mut o, key::RIGHT, 0, &mut cues, &mut ups);
+        assert!(!client().vr_lock, "off at once");
+        w.key(&vui, &mut r, &mut o, key::DOWN, 0, &mut cues, &mut ups);
+        w.draw(&vui, &mut r, &o, &mut ups);
+        assert_eq!((w.item, client().vr_voice, w.page_note(page).unwrap().as_str()), (VR_VOICE, false, "Say \"voice help\" for the list"));
+        w.key(&vui, &mut r, &mut o, key::RIGHT, 0, &mut cues, &mut ups);
+        assert!(client().vr_voice);
+        w.key(&vui, &mut r, &mut o, key::DOWN, 0, &mut cues, &mut ups);
+        w.draw(&vui, &mut r, &o, &mut ups);
+        assert_eq!((w.item, w.page_note(page).unwrap().as_str(), client().vr_fill), (VR_FILL, "No black bars on the PC screen", true));
+        w.key(&vui, &mut r, &mut o, key::RIGHT, 0, &mut cues, &mut ups);
+        assert!(!client().vr_fill);
+        let kept = || String::from_utf8(testing::kept("client.opt").unwrap_or_default()).unwrap();
+        assert!(!kept().contains("vr_headset"), "the control");
+        save(&o);
+        assert!(kept().contains("vr_headset=on\n") && kept().contains("snap_turn=45\n") && kept().contains("vr_fill=off\n"), "{}", kept());
+        testing::reset(false);
+    }
+
+    /// VR Headset's page says all of its warning, in the rows it has; off
+    /// again takes one press.
+    #[cfg(windows)]
+    #[test]
+    fn the_vr_page_warns() {
+        use crate::pointer::testing::{NullRaster, vui};
+        use crate::settings::{client, set_client, testing};
+        testing::reset(false);
+        for said in ["nausea", "dizziness", "surroundings", "stop at once", "unfinished"] {
+            assert!(VR_WARNING.contains(said), "{said}");
+        }
+        assert!(VR_WARNING_HEAD.contains("EARLY ALPHA"));
+        let vui = vui();
+        let mut r = NullRaster;
+        let mut o = GameOptions::default();
+        let mut w = WndOptions::default();
+        let (mut cues, mut ups) = (Vec::new(), Vec::new());
+        w.open(&vui, &r, &o);
+        w.sel = 3;
+        w.key(&vui, &mut r, &mut o, key::CROSS, 0, &mut cues, &mut ups);
+        go(&mut w, &vui, &mut o, "VR (Early Alpha)");
+        assert_eq!(w.window2.rows, menu_rows(VR.len() + 2 + VR_WARNING_ROWS as usize), "room for it");
+        set_client(crate::settings::ClientOptions { vr_headset: true, ..client() });
+        w.key(&vui, &mut r, &mut o, key::RIGHT, 0, &mut cues, &mut ups);
+        assert!(!client().vr_headset, "off at once");
+        testing::reset(false);
     }
 
     /// Slow in Background (petition 1634): On by default (since 2026-12-08),
@@ -7822,6 +8196,7 @@ mod tests {
         w.key(&vui, &mut r, &mut o, key::CROSS, 0, &mut cues, &mut ups);
         let by_name = |n: &str| CATEGORIES.iter().position(|c| c.name == n).unwrap();
         for (page, kind) in [
+            ("One-Handed", Note::OneHand),
             ("Color Vision", Note::ColorVision),
             ("Name Tags", Note::ColorVision),
             ("Custom Con Colors", Note::CustomColors),
@@ -7850,15 +8225,17 @@ mod tests {
             ("Saving & Sharing", Note::Shortcuts),
             ("Preset", Note::Preset),
             ("World", Note::World),
+            ("Language", Note::Language),
             // ray tracing's page, where its rows have come (client pull request 92)
             ("Ray Tracing", Note::Lighting),
+            ("VR (Early Alpha)", Note::Vr),
         ] {
             match CATEGORIES.iter().position(|c| c.name == page) {
                 Some(c) => assert_eq!(CATEGORIES[c].note, kind, "{page}"),
                 None => assert_eq!(page, "Ray Tracing", "{page}: a page of this tree"),
             }
         }
-        let listed = 28 + CATEGORIES.iter().any(|c| c.name == "Ray Tracing") as usize;
+        let listed = 31 + CATEGORIES.iter().any(|c| c.name == "Ray Tracing") as usize;
         assert_eq!(CATEGORIES.iter().filter(|c| c.note != Note::None).count(), listed, "the notes only");
         #[cfg(not(target_arch = "wasm32"))]
         {

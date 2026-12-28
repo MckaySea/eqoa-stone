@@ -141,7 +141,7 @@ pub struct Location {
 }
 
 /// `sClassIcons`: a class's icon in the stats column.
-const CLASS_ICONS: [(i32, i32); 15] = [(0, 23), (1, 19), (2, 18), (3, 21), (4, 16), (5, 11), (6, 20), (7, 13), (8, 22), (9, 12), (10, 15), (11, 17), (12, 14), (13, 24), (14, 251)];
+pub(crate) const CLASS_ICONS: [(i32, i32); 15] = [(0, 23), (1, 19), (2, 18), (3, 21), (4, 16), (5, 11), (6, 20), (7, 13), (8, 22), (9, 12), (10, 15), (11, 17), (12, 14), (13, 24), (14, 251)];
 
 /// `VIWndMainMenu`.
 pub struct MainMenu {
@@ -839,6 +839,9 @@ const DIM_LIT: [f32; 4] = [75.0 / 255.0, 95.0 / 255.0, 108.0 / 255.0, 1.0];
 /// sends gets that room and no more, where drawn whole it could run off the
 /// bar and out of the picture.
 pub fn fit_label(vui: &Vui, r: &dyn Raster, text: &[u16], tail: &[u16], w: i32) -> Vec<u16> {
+    let t = lang::tr(text);
+    let text = t.as_deref().unwrap_or(text);
+    let _keep = lang::keep();
     let whole = [text, tail].concat();
     if vui.string_width(r, &whole) <= w {
         return whole;
@@ -1284,7 +1287,7 @@ impl StartData {
         }
     }
 
-    /// Community > Guild > Guild List (`guildfinder`), the client's own entry,
+    /// Community > Guild > Find a Guild (`guildfinder`), the client's own entry,
     /// put last in every Guild menu (title word 512) or taken out. Its words are
     /// set at run time (`Menus::labels`): the game has none. The client shows it
     /// while the server offers the list (`guildfinderplay`).
@@ -1300,6 +1303,23 @@ impl StartData {
                     m.entries.remove(k);
                 }
                 _ => {}
+            }
+        }
+    }
+
+    /// Community > Group Finder (`groupfinder`), the client's own entry, put under
+    /// Group in every Community menu (title word 420) or taken out. Its words are set
+    /// at run time (`Menus::labels`): the game has none. The client shows it while the
+    /// server offers the finder (`groupfinderplay`).
+    pub fn set_group_finder(&mut self, on: bool) {
+        use crate::client_image::{Label, MenuEntry};
+        let msg = crate::groupfinder::MSG_GROUP_FINDER;
+        self.menus.labels.insert((msg, 0), Label { text: vi::ui::wide(crate::groupfinder::TITLE), ..Default::default() });
+        for m in self.menus.list.iter_mut().filter(|m| m.x04 == 420) {
+            m.entries.retain(|e| e.msg != msg);
+            if on {
+                let at = m.entries.iter().position(|e| e.word == 107).map_or(m.entries.len(), |k| k + 1);
+                m.entries.insert(at, MenuEntry { msg, id: 0, ..Default::default() });
             }
         }
     }
@@ -2100,7 +2120,32 @@ pub(crate) mod tests {
         }
     }
 
-    /// Community > Guild gains Guild List at its end while `set_guild_list` is
+    /// Community > Group Finder: under Group in every Community menu, once however
+    /// often it is set, and gone when taken out.
+    #[test]
+    fn the_group_finder_entry_goes_under_group() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../run/client.bin");
+        let Some(img) = std::fs::read(&path).ok().and_then(crate::client_image::ClientImage::from_bytes) else {
+            eprintln!("SKIP: no run/client.bin");
+            return;
+        };
+        let mut d = StartData::from_image(&img);
+        let community = |d: &StartData| -> Vec<Vec<(i32, u32)>> {
+            d.menus.list.iter().filter(|m| m.x04 == 420).map(|m| m.entries.iter().map(|e| (e.word, e.msg)).collect()).collect()
+        };
+        let disc = community(&d);
+        assert!(!disc.is_empty() && disc.iter().all(|m| m.iter().any(|e| e.0 == 107)), "the control: the disc's: {disc:?}");
+        d.set_group_finder(true);
+        d.set_group_finder(true);
+        for (m, before) in community(&d).iter().zip(&disc) {
+            let at = m.iter().position(|e| e.1 == crate::groupfinder::MSG_GROUP_FINDER).expect("put in");
+            assert_eq!((m.len(), m[at - 1].0), (before.len() + 1, 107));
+        }
+        d.set_group_finder(false);
+        assert_eq!(community(&d), disc, "taken out");
+    }
+
+    /// Community > Guild gains Find a Guild at its end while `set_guild_list` is
     /// on, reached from the root's Community; taken out again. Needs
     /// `run/client.bin` (SKIPs without).
     #[test]

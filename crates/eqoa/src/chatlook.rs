@@ -42,7 +42,7 @@ pub(super) fn hint() -> &'static str {
 }
 
 pub(super) fn is_hint(text: &[u16]) -> bool {
-    [HINT, LFG_HINT].iter().any(|h| text.iter().copied().eq(h.encode_utf16()))
+    [HINT, LFG_HINT].iter().any(|h| text.iter().copied().eq(h.encode_utf16()) || lang::on() && text.iter().copied().eq(lang::text(h).encode_utf16()))
 }
 
 /// Main has `kind`'s lines too: all but what hits and misses.

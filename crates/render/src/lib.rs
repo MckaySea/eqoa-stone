@@ -12,6 +12,7 @@
 //! second pass goes in model order, where the game's goes rooms, flora, then
 //! actors in the order its tree walk met them.
 
+pub mod ahead;
 pub mod ao;
 pub mod billboard;
 pub mod curve;
@@ -37,6 +38,7 @@ pub mod shell;
 pub mod skyglow;
 pub mod standin;
 mod modeltex;
+pub mod pieces;
 pub mod sunshadow;
 pub mod tattoo;
 pub mod text;
@@ -238,7 +240,7 @@ impl Retire {
         q.push_back(b);
         while q.len() > RETIRE_AFTER {
             if let Some(old) = q.pop_front() {
-                old.destroy();
+                pieces::destroy(old);
             }
         }
     }
@@ -1555,6 +1557,14 @@ pub struct Renderer {
     /// the renderer was made, unless set (`shot` sets its script's time, so a
     /// shot is the same picture every run).
     pub scroll_time: Option<f32>,
+    /// Which of how many views of one frame is drawn (`set_eye`), and the
+    /// clock all of them scroll by.
+    eye_pass: (u32, u32),
+    eye_time: Option<f32>,
+    /// What all of them see together, which the sun's shadow maps are fitted
+    /// to, and whether the sun casts in this frame (`set_eye`).
+    pub(crate) eyes_see: Option<Mat4>,
+    eyes_sun: std::cell::Cell<bool>,
     /// Material Detail on opaque world surfaces under Dynamic Lighting.
     /// Read each frame, without rebuilding models or pipelines.
     pub material_detail: bool,
@@ -1633,6 +1643,9 @@ pub struct Renderer {
     water_seen: std::cell::Cell<bool>,
     /// Where the camera looks from this frame (`set_camera_focus`).
     camera_focus: std::cell::Cell<Option<Vec3>>,
+    /// The programs compiled ahead of their use (`ahead`; a page makes none).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    ahead: ahead::Ahead,
 }
 
 /// What to draw this frame. The lights are the VU1 strip programs' uniforms:
@@ -1777,6 +1790,35 @@ pub(crate) fn blend_state(mode: usize) -> Option<wgpu::BlendState> {
         _ => return None,
     };
     Some(wgpu::BlendState { color, alpha: C { src_factor: Fa::Zero, dst_factor: Fa::One, operation: Op::Add } })
+}
+
+/// `blend_state` into a layer drawn apart from what will be behind it
+/// (`ui::covering`; cleared to nothing): colours multiplied by their alpha,
+/// alpha the share of what is behind that is hidden. Laid over it after, the
+/// colour is what drawing straight over it gives, but for 2. The fragment
+/// gives, for 0, alpha 1; for 4, `1 - As` as alpha; for 2, `Cs·As` and its
+/// mean as alpha: what is behind cannot be subtracted from, so it is dimmed by
+/// that share instead (exact over white, too little taken from what is darker).
+fn cover_state(mode: usize) -> wgpu::BlendState {
+    use wgpu::{BlendComponent as C, BlendFactor as Fa, BlendOperation as Op};
+    let over = C { src_factor: Fa::One, dst_factor: Fa::OneMinusSrcAlpha, operation: Op::Add };
+    let (color, alpha) = match mode {
+        1 => (C { src_factor: Fa::SrcAlpha, dst_factor: Fa::One, operation: Op::Add }, C { src_factor: Fa::Zero, dst_factor: Fa::One, operation: Op::Add }),
+        2 => (C { src_factor: Fa::One, dst_factor: Fa::One, operation: Op::ReverseSubtract }, over),
+        3 => (C { src_factor: Fa::SrcAlpha, dst_factor: Fa::OneMinusSrcAlpha, operation: Op::Add }, over),
+        4 => (C { src_factor: Fa::Zero, dst_factor: Fa::OneMinusSrcAlpha, operation: Op::Add }, over),
+        _ => (C::REPLACE, C::REPLACE),
+    };
+    wgpu::BlendState { color, alpha }
+}
+
+/// The 2D pipelines' target: blend `mode` over the frame (colour alone, the
+/// target's alpha kept), or into a layer of its own (`cover_state`).
+pub(crate) fn flat_target(format: wgpu::TextureFormat, mode: usize, cover: bool) -> wgpu::ColorTargetState {
+    match cover {
+        false => wgpu::ColorTargetState { format, blend: blend_state(mode), write_mask: wgpu::ColorWrites::COLOR },
+        true => wgpu::ColorTargetState { format, blend: Some(cover_state(mode)), write_mask: wgpu::ColorWrites::ALL },
+    }
 }
 
 /// A model layer's pipeline for blend `mode` (`blend_state`; the sky's with
@@ -2017,6 +2059,10 @@ impl Renderer {
             missing_textures: Default::default(),
             start: web_time::Instant::now(),
             scroll_time: None,
+            eye_pass: (0, 1),
+            eye_time: None,
+            eyes_see: None,
+            eyes_sun: Default::default(),
             material_detail: false,
             wetness: 0.0,
             format,
@@ -2049,6 +2095,7 @@ impl Renderer {
             water_gen: 0,
             water_seen: Default::default(),
             camera_focus: Default::default(),
+            ahead: Default::default(),
         }
     }
 
@@ -2745,7 +2792,7 @@ impl Renderer {
     /// the trails and the weather, which blend over them: call it after
     /// `draw_fans` and before `draw_billboards`.
     pub fn draw_plates(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, depth: &wgpu::TextureView, size: (u32, u32)) {
-        let Some(t) = self.text.as_ref().filter(|t| !t.plates.is_empty()) else { return };
+        let Some(t) = self.text.as_ref().filter(|t| !t.plates.is_empty() || !t.standing.is_empty()) else { return };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("plates"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -2788,7 +2835,8 @@ impl Renderer {
     #[allow(clippy::too_many_arguments)]
     fn text_pass(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, depth: &wgpu::TextureView, size: (u32, u32), over: bool, hud: bool) {
         let labels = self.text.as_ref().filter(|t| over && !t.labels.is_empty());
-        let overlay = self.overlay.as_ref().filter(|o| over && !o.is_empty());
+        // (the rings lie in the world: not in a layer apart from it)
+        let overlay = self.overlay.as_ref().filter(|o| over && !ui::is_covering() && !o.is_empty());
         let quads = self.ui.as_ref().filter(|u| hud && !u.quads.is_empty());
         if labels.is_none() && overlay.is_none() && quads.is_none() {
             return;
@@ -2974,6 +3022,33 @@ impl Renderer {
         self.draw_in(queue, encoder, target, depth, view, items, None);
     }
 
+    /// What is drawn from here on is view `k` of the `n` one frame is drawn
+    /// in, an eye each; (0, 1) unless set. The first alone begins a frame (the
+    /// pack's budget, the layers' clock), what is queued for a frame (`strips`,
+    /// `set_decor`) is let go by the last, and none reads the frame back
+    /// (`fog16`). Each writes the same uniforms: submit one before the next.
+    /// The shadow maps are drawn with the first, for all: `sees` is the view
+    /// and projection of what they see together (`View::eye` the same in each).
+    pub fn set_eye(&mut self, k: u32, n: u32, sees: Option<Mat4>) {
+        self.eyes_see = sees.filter(|_| n > 1);
+        if n <= 1 {
+            self.eye_time = None;
+        } else if k == 0 {
+            self.eye_time = Some(self.start.elapsed().as_secs_f32());
+        }
+        self.eye_pass = (k, n);
+    }
+
+    /// Whether no other view of this frame is drawn after this one.
+    pub(crate) fn last_eye(&self) -> bool {
+        self.eye_pass.0 + 1 >= self.eye_pass.1
+    }
+
+    /// The layers' scroll clock, in seconds.
+    fn time(&self) -> f32 {
+        self.scroll_time.or(self.eye_time).unwrap_or_else(|| self.start.elapsed().as_secs_f32())
+    }
+
     /// What its pipelines draw on: a window's own form, which is not every
     /// window's `TARGET_FORMAT`. What it is to draw into must be made in it.
     pub fn format(&self) -> wgpu::TextureFormat {
@@ -2987,6 +3062,40 @@ impl Renderer {
     #[allow(clippy::too_many_arguments)]
     pub fn draw_viewport(&self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, depth: &wgpu::TextureView, view: &View, items: &[Draw], rect: [u32; 4]) {
         self.draw_in(queue, encoder, target, depth, view, items, Some(rect));
+    }
+
+    /// What lies flat before one eye's finished world: the overlay
+    /// (`set_overlay`), then `quads` of the 2D layer's textures, as `draw_text`
+    /// draws them over a whole frame.
+    pub fn draw_before_eye(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, depth: &wgpu::TextureView, size: (u32, u32), quads: &[ui::Quad]) {
+        let overlay = self.overlay.as_ref().filter(|o| !o.is_empty());
+        let ui = self.ui.as_ref().filter(|_| !quads.is_empty());
+        if overlay.is_none() && ui.is_none() {
+            return;
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("before an eye"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        if let Some(o) = overlay {
+            o.draw(&mut pass);
+        }
+        if let Some(u) = ui {
+            u.draw_quads(device, &mut pass, size, quads);
+        }
     }
 
     /// The 2D layer's quads in `range` alone, over what the target holds
@@ -3017,7 +3126,9 @@ impl Renderer {
     fn draw_in(&self, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, depth: &wgpu::TextureView, view: &View, items: &[Draw], rect: Option<[u32; 4]>) {
         // a new frame for the pack's budget, and every stand-in the models
         // and groups drawn hold stamped as drawn in it (`packmem`)
-        self.pack.next_frame();
+        if self.eye_pass.0 == 0 {
+            self.pack.next_frame();
+        }
         let frame = self.pack.frame();
         for item in items {
             let holds = match item {
@@ -3034,7 +3145,7 @@ impl Renderer {
         let rel = view.from_eye().as_dmat4();
         // Improved Sky (`skyglow`): the world's frame only, under a sky
         let sky_look = skyglow::look().filter(|_| view.sky_view_proj.is_some() && rect.is_none());
-        let time = self.scroll_time.unwrap_or_else(|| self.start.elapsed().as_secs_f32());
+        let time = self.time();
         let uniform = FrameUniform {
             view_proj: rel.as_mat4().to_cols_array_2d(),
             // w: the mip levels and Texture Filtering (`texel_mode`)
@@ -3061,7 +3172,7 @@ impl Renderer {
             point_color: view.point.map_or(glam::Vec3::ZERO, |(_, _, c)| c)
                 .extend(if rect.is_none() { self.material_detail as i32 as f32 + self.wetness.clamp(0.0, 1.0) * 0.25 } else { 0.0 }).to_array(),
         };
-        queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&uniform));
+        pieces::write(queue, &self.frame_buf, 0, bytemuck::bytes_of(&uniform));
         if let Some(vp) = view.sky_view_proj {
             // the sky's view has no translation: its eye is the origin
             let mut sky = FrameUniform { view_proj: vp.to_cols_array_2d(), eye: [0.0, 0.0, 0.0, uniform.eye[3]], ..uniform };
@@ -3088,7 +3199,7 @@ impl Renderer {
                     sky.fog_color = c.extend(1.0).to_array();
                 }
             }
-            queue.write_buffer(&self.sky_frame_buf, 0, bytemuck::bytes_of(&sky));
+            pieces::write(queue, &self.sky_frame_buf, 0, bytemuck::bytes_of(&sky));
         }
         // Traced Light reads and writes its light for the world's frame only
         // (`rtgi`), not a window's 3D drawn into part of the target
@@ -3099,16 +3210,22 @@ impl Renderer {
         // and the world drawn through their pipelines while the sun casts
         // (`sunshadow`)
         let sun = match (view.lights.as_ref(), self.sun_drawn()) {
+            // (drawn with the first eye, for all of them: `set_eye`)
+            (Some(_), Some((_, s))) if self.eye_pass.0 > 0 => self.eyes_sun.get().then_some(s),
             (Some(_), Some((_, s))) if s.draw(self, queue, encoder, view, items) => Some(s),
             _ => None,
         };
+        if self.eye_pass.0 == 0 {
+            self.eyes_sun.set(sun.is_some());
+        }
         // Light Shadows: the frame's lights' maps, and the world drawn
         // through their receivers (with the sun's map too while Sun Shadows
         // are on, whose sun term is the strip programs' alone in a frame the
         // sun casts nothing: by night)
         let points = match (view.lights.as_ref(), self.points_drawn()) {
+            (Some(_), Some(p)) if self.eye_pass.0 > 0 => Some(p),
             (Some(_), Some(p)) => {
-                p.draw(self, queue, encoder, view, items, self.scroll_time.unwrap_or_else(|| self.start.elapsed().as_secs_f32()));
+                p.draw(self, queue, encoder, view, items, self.time());
                 if sun.is_none()
                     && let Some((_, s)) = self.sun_drawn()
                 {
@@ -3118,6 +3235,9 @@ impl Renderer {
             }
             _ => None,
         };
+        // the shadow maps' last, then each half of the models, are pieces of
+        // their own (`pieces`)
+        pieces::cut(encoder, 0);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("models"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -3185,7 +3305,7 @@ impl Renderer {
         // pipelines and its groups' runs through their lit bundles (`lit`)
         let lit = match (view.lights.as_ref(), self.lit.as_ref()) {
             (Some(l), Some(lit)) if self.lit_on => {
-                queue.write_buffer(&lit.buf, 0, bytemuck::bytes_of(&lit::LightsUniform::new(view.point, l, view.eye, view.view_proj)));
+                pieces::write(queue, &lit.buf, 0, bytemuck::bytes_of(&lit::LightsUniform::new(view.point, l, view.eye, view.view_proj)));
                 Some(lit)
             }
             _ => None,
@@ -3240,13 +3360,13 @@ impl Renderer {
                         let over = glam::DMat4::from_cols(glam::DVec4::X, -glam::DVec4::Y, glam::DVec4::Z, glam::DVec4::new(0.0, 2.0 * hr, 0.0, 1.0));
                         let turned = glam::DMat4::from_diagonal(glam::DVec4::new(-1.0, 1.0, 1.0, 1.0));
                         let m = FrameUniform { view_proj: (turned * rel * over).as_mat4().to_cols_array_2d(), ..uniform };
-                        queue.write_buffer(&self.mirror_frame_buf, 0, bytemuck::bytes_of(&m));
+                        pieces::write(queue, &self.mirror_frame_buf, 0, bytemuck::bytes_of(&m));
                         // Dynamic Lighting's lights, their screen tiles the
                         // mirror's (the same in the world: `over` there)
                         if let (Some(l), Some(lights)) = (lit, view.lights.as_ref()) {
                             let world = glam::Mat4::from_cols(glam::Vec4::X, -glam::Vec4::Y, glam::Vec4::Z, glam::Vec4::new(0.0, 2.0 * h, 0.0, 1.0));
                             let vp = turned.as_mat4() * view.view_proj * world;
-                            queue.write_buffer(&l.mirror_buf, 0, bytemuck::bytes_of(&lit::LightsUniform::new(view.point, lights, view.eye, vp)));
+                            pieces::write(queue, &l.mirror_buf, 0, bytemuck::bytes_of(&lit::LightsUniform::new(view.point, lights, view.eye, vp)));
                         }
                         [1.0, 1.0, 0.0, hr as f32]
                     }
@@ -3259,7 +3379,7 @@ impl Renderer {
                     march: water::MARCH,
                     mirror,
                 };
-                queue.write_buffer(&w.uniform, 0, bytemuck::bytes_of(&u));
+                pieces::write(queue, &w.uniform, 0, bytemuck::bytes_of(&u));
                 ready.is_some()
             }
             None => false,
@@ -3282,14 +3402,17 @@ impl Renderer {
         // Traced Light's passes go there too, over the same depth (`rtgi`):
         // drawn through Sun Shadows' traced receivers, which read them
         // the frame's time, for Traced Light's eye (its step by the seconds passed)
-        let time = self.scroll_time.unwrap_or_else(|| self.start.elapsed().as_secs_f32());
+        let time = self.time();
         let gi = match (shade, lit, rt::gi()) {
             (Shade::Sun(s), Some(l), Some(g)) if rect.is_none() => s.rt.as_ref().and_then(|r| r.gi.as_ref().filter(|x| x.take()).map(|x| (r, x, l, g))),
             _ => None,
         };
+        // the draws before this pass began
+        let mut from = 0;
         for deferred in [false, true] {
             if deferred && (ao || copy || gi.is_some()) {
                 drop(pass);
+                pieces::cut(encoder, draws - from);
                 // Traced Light's passes over the opaque half's depth (`rtgi`)
                 if let Some((r, x, l, g)) = gi {
                     x.run(r, encoder, queue, depth, &l.buf, rel, view, &g, time, self.camera_focus.get());
@@ -3306,28 +3429,21 @@ impl Renderer {
                         self.draw_mirror(encoder, w, &mirrored, lit);
                     }
                 }
-                pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("models, blended"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: target,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: depth,
-                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
+                pass = Self::models_on(encoder, "models, blended", target, depth);
+                from = draws;
             }
             // the pass's state, unset again by each bundle it executes
             let mut bound = false;
             let mut current = usize::MAX;
             for item in items {
+                // (a long pass goes on in another, over what this one drew,
+                // so that no piece of the frame is long: `pieces`)
+                if draws - from >= pieces::LONG && rect.is_none() && pieces::splits() {
+                    drop(pass);
+                    pieces::cut(encoder, draws - from);
+                    pass = Self::models_on(encoder, "models, on", target, depth);
+                    (from, bound, current) = (draws, false, usize::MAX);
+                }
                 match item {
                     Draw::Model(m) => {
                         if !seen(m) {
@@ -3388,6 +3504,12 @@ impl Renderer {
                         // pipelines as they are (map or traced, `sun_gen`)
                         let current = g.sun_gen == self.sun_gen;
                         for r in g.runs.iter().filter(shown) {
+                            if draws - from >= pieces::LONG && rect.is_none() && pieces::splits() {
+                                drop(pass);
+                                pieces::cut(encoder, draws - from);
+                                pass = Self::models_on(encoder, "models, on", target, depth);
+                                (from, bound) = (draws, false);
+                            }
                             let earlier = match (lit, sun, &r.sun, &r.lit) {
                                 (Some(_), Some(_), Some(b), _) if current => b,
                                 (Some(_), _, _, Some(b)) => b,
@@ -3410,6 +3532,27 @@ impl Renderer {
             }
         }
         self.drawn.set((drawn_models, draws));
+    }
+
+    /// A pass that goes on drawing models over what `target` and `depth` hold.
+    fn models_on<'e>(encoder: &'e mut wgpu::CommandEncoder, label: &str, target: &wgpu::TextureView, depth: &wgpu::TextureView) -> wgpu::RenderPass<'e> {
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(label),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        })
     }
 
     /// A model's aura shell (`shell`), if it has one and a pipeline was
@@ -4233,26 +4376,18 @@ impl Renderer {
         let layouts = [&self.material_layout, &self.palette_layout];
         let mut made: [Option<[wgpu::RenderPipeline; 2]>; 4] = Default::default();
         let (refused, said) = (&mut self.refused, &mut self.refusals);
-        if let Some(l) = self.lit.as_ref().filter(|_| w.lit.is_none()) {
-            made[0] = guarded(device, refused, said, WATER, || Some(w.lit_pipelines(device, lit::LIT_WGSL, false, layouts, &l.layout3)));
-        }
-        if let Some(s) = self.sun.as_ref().filter(|_| w.sun.is_none() && !refused.contains(&WATER)) {
-            made[1] = guarded(device, refused, said, WATER, || {
-                Some(match &s.water3 {
-                    // traced: the top level in its own group 3 (`Sun::water3`),
-                    // and with Traced Reflections the water's ray through it
-                    Some((layout3, _)) if s.water_rf => w.pipelines_over(device, &water::traced_source(&rt::vertex_return(&rt::receivers_wgsl_in(false)?)?)?, layouts, layout3),
-                    Some((layout3, _)) => w.lit_pipelines(device, &rt::receivers_wgsl_in(false)?, true, layouts, layout3),
-                    None => w.lit_pipelines(device, &sunshadow::receivers_wgsl()?, true, layouts, &s.layout3),
-                })
-            });
-        }
-        if let Some(p) = self.points.as_ref() {
-            if w.points.is_none() && !refused.contains(&WATER) {
-                made[2] = guarded(device, refused, said, WATER, || Some(w.lit_pipelines(device, &p.receivers.source, false, layouts, &p.receivers.layout3)));
-            }
-            if let Some(r) = p.with_sun.as_ref().filter(|_| w.both.is_none() && !refused.contains(&WATER)) {
-                made[3] = guarded(device, refused, said, WATER, || Some(w.lit_pipelines(device, &r.source, true, layouts, &r.layout3)));
+        let (lit, sun, points) = (self.lit.as_ref(), self.sun.as_ref(), self.points.as_ref());
+        // each lighting there is, but those the water has (`over_lighting`'s
+        // order)
+        let wanted = [
+            lit.is_some() && w.lit.is_none(),
+            sun.is_some() && w.sun.is_none(),
+            points.is_some() && w.points.is_none(),
+            points.is_some_and(|p| p.with_sun.is_some()) && w.both.is_none(),
+        ];
+        for (k, _) in wanted.iter().enumerate().filter(|w| *w.1) {
+            if !refused.contains(&WATER) {
+                made[k] = guarded(device, refused, said, WATER, || w.over_lighting(device, k, layouts, lit, sun, points));
             }
         }
         if made.iter().any(Option::is_some) {

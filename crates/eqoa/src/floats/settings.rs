@@ -311,10 +311,13 @@ impl Settings {
 pub fn rows(vui: &vi::ui::Vui, s: &Settings) -> Vec<Bind> {
     let b = crate::settings::binds();
     let pc = binds::pc_shortcuts();
+    // (a menu window's row that one of `play::SHORTCUTS` is already: only with a key on it)
+    let twin = |row: usize| binds::menu_of(row).is_some_and(|m| m == 0x0302_0000 || crate::play::SHORTCUTS.iter().any(|s| s.2 == m));
     (0..binds::ROWS.len())
+        .filter(|&row| !twin(row) || b.profile_key(row, pc).is_some_and(|k| !k.is_empty()))
         .filter_map(|row| {
             let label = crate::bindpage::label(vui, row);
-            let key = b.profile_key(row, pc).filter(|k| !k.is_empty()).map(binds::display).unwrap_or_default();
+            let key = b.profile_key(row, pc).filter(|k| !k.is_empty() && !crate::onehand::inner(k)).map(binds::display).unwrap_or_default();
             // the arrows in words: not every face has them
             let key = [('\u{2191}', "Up"), ('\u{2193}', "Down"), ('\u{2190}', "Left"), ('\u{2192}', "Right")].into_iter().fold(key, |k, (a, w)| k.replace(a, w)).replace("||", "|");
             let pad = crate::bindpage::pad_word(&b, row);

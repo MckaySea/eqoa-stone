@@ -28,6 +28,8 @@ impl UiAssets {
     /// be built.
     pub fn add_font(&mut self, ui: &mut Ui, device: &wgpu::Device, queue: &wgpu::Queue, font: &esf::font::Font) {
         self.face = Some(crate::skin::stone::sync());
+        crate::language::start();
+        self.disc = Some(std::rc::Rc::new(font.clone()));
         if !self.wear(ui, device, queue) {
             let f = crate::skin::font::disc(ui, device, queue, font);
             (self.font, self.bold, self.gilt) = (Some(f.font), f.bold, f.gilt);
@@ -40,6 +42,12 @@ impl UiAssets {
         let at = &mut self.faces[usize::from(stone)];
         if at.is_none() {
             *at = crate::skin::font::faces(ui, device, queue, stone);
+            // the letters they lack come as the disc's own would (`letters`)
+            if let (Some(f), Some(disc)) = (*at, &self.disc) {
+                for (i, of) in [Some(f.font), f.bold, f.gilt].into_iter().flatten().enumerate() {
+                    crate::letters::follow_face(ui, of, disc, i == 0);
+                }
+            }
         }
         let Some(f) = *at else { return false };
         (self.font, self.bold, self.gilt) = (Some(f.font), f.bold, f.gilt);

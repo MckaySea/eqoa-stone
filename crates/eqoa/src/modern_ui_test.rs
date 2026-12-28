@@ -1900,7 +1900,18 @@ fn chat_tabs_menus_search_and_the_pages_work() {
     d.click([g[0] + 20.0, g[1] + 8.0], true);
     assert_eq!(d.p.extras.menu.as_ref().expect("a player's menu").name, "Vaelstor");
     assert!(d.key(Typed::Escape) && d.p.extras.menu.is_none() && d.p.mode == 0);
+    // a letter to one, its name there already
+    d.p.open_player_menu("Vaelstor", None, [320.0, 150.0]);
+    d.frames(2);
+    d.key(Typed::Down);
+    d.key(Typed::Down);
+    d.key(Typed::Enter);
+    d.frames(3);
+    assert!(d.p.mode == 23 && d.p.mail_owns() && d.p.mail.testing_to() == "Vaelstor");
+    d.p.set_mode_zero();
+    d.frames(2);
     d.click([g[0] + 20.0, g[1] + 8.0], true);
+    d.key(Typed::Down);
     d.key(Typed::Down);
     d.key(Typed::Down);
     d.key(Typed::Enter);
@@ -2773,7 +2784,7 @@ fn say_links(p: &mut Play, names: &[(&str, u32)]) {
         text.push_str(name);
     }
     let now = p.session.now();
-    p.chat_pending.push((text, [1.0; 4], now, links, None, true));
+    p.chat_pending.push((text, [1.0; 4], now, links, None, true, None));
 }
 
 /// An item linked in the chat, clicked: the card its like has in the bags, beside the
@@ -3714,4 +3725,418 @@ fn offline_lfg_stone_png() {
     p.floats.settings.choose(4);
     p.floats.settings.look = Some(510);
     take(&mut lib, &src, &out, "lfg-options", 1500, p);
+}
+
+// ---- the Group Finder, One-Handed Mode and the keys of the official update ---------
+
+/// A finder as a server fills it: `n` of the groups, those looking, the player's standing.
+fn fill_finder(p: &mut Play, s: &crate::groupfinder::Standing, groups: bool) {
+    use crate::groupfinder::tests::{group, list, looker, players, standing};
+    p.session.group_finder = true;
+    p.group_finder_data(&standing(s));
+    if !groups {
+        p.group_finder_data(&list(3, &[]));
+        p.group_finder_data(&players(3, &[]));
+        return;
+    }
+    let mut g = vec![
+        group(5, "Vaelstor", (30, 40), "Crushbone, need a healer"),
+        group(6, "Aelwyn", (1, 60), "Anyone for Permafrost? We go until late, all welcome, bring cold gear"),
+        group(7, "Edrulian", (32, 36), ""),
+        group(8, "Isolde", (35, 35), "Freeport sewers"),
+        group(9, "Halvor", (10, 18), "Blackburrow gnolls"),
+        group(10, "Mirelda", (28, 38), "Need tank"),
+    ];
+    (g[0].at_once, g[2].asked, g[4].fits, g[5].fits) = (true, true, false, false);
+    p.group_finder_data(&list(3, &g));
+    let mut l = vec![looker(70, "Fenwyck", 9, 34), looker(71, "Kestrila", 7, 35), looker(72, "Thornwick", 13, 31), looker(73, "Sorinthe", 0, 40), looker(74, "Corvane", 5, 22)];
+    (l[0].auto, l[2].invited, l[3].refused) = (true, true, true);
+    p.group_finder_data(&players(3, &l));
+}
+
+fn mate(name: &str, class: u8, level: u8) -> crate::groupfinder::Mate {
+    crate::groupfinder::Mate { name: name.into(), class, level, seat: 0 }
+}
+
+fn asker(id: u32, name: &str, class: u8, level: u8) -> crate::groupfinder::Asker {
+    crate::groupfinder::Asker { id, name: name.into(), class, level }
+}
+
+/// The Group Finder by hand: its icon at the minimap brings it up over play and takes it
+/// away, the server told each time; looking for a group and letting it be; a group joined, an
+/// ask taken back; the groups that want others; someone invited; the player's own set up,
+/// a seat picked from its list, its levels and its note, listed, and changed while it is;
+/// those who ask let in and turned down; its keys; the page without the pop-ups.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_group_finder_by_hand() {
+    use crate::extras::field::Typed;
+    use crate::floats::{Act, grouper::Do};
+    use crate::groupfinder::{ANY, FinderUp, Listing, ROLES, Standing, ask_open};
+    let mut d = Desk::new();
+    let at = |d: &Desk, a: Act| -> [f32; 2] { mid(d.p.floats.hits.iter().rev().find(|h| h.win == Some(Win::Finder) && h.act == a).unwrap_or_else(|| panic!("{a:?} is not there")).rect) };
+    let there = |d: &Desk, a: Act| d.p.floats.hits.iter().any(|h| h.win == Some(Win::Finder) && h.act == a);
+    let sent = |d: &Desk| d.p.session.record.as_deref().and_then(|r| r.last()).map(|(_, m)| m.clone());
+    let own = |d: &mut Desk, d2: Do| {
+        let p = at(d, Act::Finder(d2));
+        d.click(p, false);
+        d.frames(2);
+    };
+    let tab = |d: &mut Desk, n: usize| {
+        let p = at(d, Act::Tab(n));
+        d.click(p, false);
+        d.frames(2);
+    };
+    d.p.session.conn = fixture_play().session.conn;
+    d.p.session.record = Some(Vec::new());
+    // a server without one: no icon, nothing of the entry
+    let icon = |d: &Desk| d.p.hud.as_ref().and_then(|h| h.2.finder_at());
+    assert!(icon(&d).is_none());
+    d.p.group_finder_action(crate::groupfinder::MSG_GROUP_FINDER);
+    d.frames(2);
+    assert!(!d.p.floats.is_open(Win::Finder) && d.p.mode == 0);
+    let alone = Standing { may: true, ..Default::default() };
+    fill_finder(&mut d.p, &alone, true);
+    d.frames(2);
+    // the icon: said what it is under the mouse, pressed, pressed again
+    let place = mid(icon(&d).expect("the icon at the minimap"));
+    d.point(place);
+    d.frames(1);
+    assert!(d.p.floats.finder_tip.is_some());
+    d.click(place, false);
+    d.frames(2);
+    assert!(d.p.floats.is_open(Win::Finder) && d.p.mode == 0 && !d.p.map.open, "a window, and play goes on");
+    assert_eq!(sent(&d), Some(ask_open(true)));
+    d.click(place, false);
+    d.frames(2);
+    assert!(!d.p.floats.is_open(Win::Finder));
+    assert_eq!(sent(&d), Some(ask_open(false)));
+    // the menu's entry; what the server says is not asked for twice
+    d.p.group_finder_action(crate::groupfinder::MSG_GROUP_FINDER);
+    d.frames(3);
+    assert!(d.p.floats.is_open(Win::Finder) && d.p.mode == 0);
+    assert_eq!(sent(&d), Some(ask_open(true)));
+    fill_finder(&mut d.p, &alone, true);
+    d.frames(2);
+    // looking for a group, with auto join
+    own(&mut d, Do::Look);
+    assert_eq!(sent(&d), FinderUp::Look(false).ask());
+    fill_finder(&mut d.p, &Standing { looking: Some(false), ..alone.clone() }, true);
+    d.frames(2);
+    own(&mut d, Do::Auto);
+    assert_eq!(sent(&d), FinderUp::Look(true).ask());
+    fill_finder(&mut d.p, &Standing { looking: Some(true), ..alone.clone() }, true);
+    d.frames(2);
+    own(&mut d, Do::Look);
+    assert_eq!(sent(&d), FinderUp::LookOff.ask());
+    fill_finder(&mut d.p, &alone, true);
+    d.frames(2);
+    // those that would take the player; one joined, one asked and taken back
+    assert!(there(&d, Act::Finder(Do::Join(5))) && there(&d, Act::Finder(Do::TakeBack(7))) && !there(&d, Act::Finder(Do::Pick(9))));
+    own(&mut d, Do::Join(6));
+    assert_eq!(sent(&d), FinderUp::Join(6).ask());
+    own(&mut d, Do::TakeBack(7));
+    assert_eq!(sent(&d), FinderUp::TakeBack(7).ask());
+    // the others too, which cannot be joined
+    own(&mut d, Do::Only);
+    assert!(there(&d, Act::Finder(Do::Pick(9))) && !there(&d, Act::Finder(Do::Join(9))));
+    let line = at(&d, Act::Field);
+    d.click(line, false);
+    d.typed("gnolls");
+    d.frames(2);
+    assert!(there(&d, Act::Finder(Do::Pick(9))) && !there(&d, Act::Finder(Do::Pick(5))));
+    assert!(d.key(Typed::Escape));
+    // the keys: down to one, Enter joins it, and nothing that would undo
+    d.p.floats.keyed = Some(Win::Finder);
+    assert!(d.p.floats_key("down") && d.p.floats_key("enter"));
+    assert_eq!(sent(&d), FinderUp::Join(5).ask());
+    // the players: someone invited, one who was is not again
+    tab(&mut d, 1);
+    assert!(!there(&d, Act::Finder(Do::Invite(72))) && !there(&d, Act::Finder(Do::Invite(73))));
+    own(&mut d, Do::Invite(70));
+    assert_eq!(sent(&d), FinderUp::Invite(70).ask());
+    let row = at(&d, Act::Finder(Do::Pick(71)));
+    d.click(row, true);
+    assert_eq!(d.p.extras.menu.as_ref().map(|m| m.name.as_str()), Some("Kestrila"), "a right click has the player's menu");
+    assert!(d.key(Typed::Escape));
+    // the player's own: the middle seat a healer's, the last one a wizard's or a druid's
+    tab(&mut d, 2);
+    own(&mut d, Do::Seat(1));
+    assert!(d.p.floats.grouper.picking());
+    own(&mut d, Do::Role(2));
+    assert!(!d.p.floats.grouper.picking());
+    own(&mut d, Do::Seat(2));
+    own(&mut d, Do::Class(13));
+    own(&mut d, Do::Class(7));
+    // a press off the list puts it away and does nothing else
+    let list = at(&d, Act::Finder(Do::List));
+    let before = sent(&d);
+    d.click(list, false);
+    assert!(!d.p.floats.grouper.picking() && sent(&d) == before);
+    own(&mut d, Do::Note);
+    d.typed("Crushbone, all night");
+    assert!(d.key(Typed::Enter));
+    own(&mut d, Do::Levels);
+    own(&mut d, Do::Level(0));
+    d.typed("30");
+    assert!(d.key(Typed::Enter));
+    own(&mut d, Do::Step(1, -1));
+    own(&mut d, Do::AtOnce);
+    own(&mut d, Do::List);
+    let mut want = Listing { at_once: true, min: 30, max: 59, seats: [ANY, ROLES[2].0, 1 << 13 | 1 << 7], note: "Crushbone, all night".into() };
+    assert_eq!(sent(&d), FinderUp::List(want.clone()).ask());
+    // listed: a change goes out by itself, once
+    let listed = |l: &Listing, asking: Vec<_>| Standing { listed: Some(l.clone()), may: true, mates: vec![mate("Vaelstor", 0, 34)], asking, ..Default::default() };
+    fill_finder(&mut d.p, &listed(&want, Vec::new()), true);
+    d.wait(700);
+    assert_eq!(sent(&d), FinderUp::List(want.clone()).ask(), "the same is not sent again");
+    own(&mut d, Do::AtOnce);
+    d.wait(700);
+    want.at_once = false;
+    assert_eq!(sent(&d), FinderUp::List(want.clone()).ask());
+    // those who ask: said over play while the window is away
+    fill_finder(&mut d.p, &listed(&want, vec![asker(70, "Fenwyck", 9, 34)]), true);
+    d.frames(1);
+    d.wait(450);
+    own(&mut d, Do::LetIn(70));
+    assert_eq!(sent(&d), FinderUp::LetIn(70).ask());
+    assert!(d.p.floats_escape() && !d.p.floats.is_open(Win::Finder));
+    d.p.extras.toasts.clear();
+    fill_finder(&mut d.p, &listed(&want, vec![asker(70, "Fenwyck", 9, 34), asker(71, "Kestrila", 7, 35)]), true);
+    d.frames(2);
+    assert_eq!(d.p.extras.toasts.shown().iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["Kestrila"]);
+    d.click(place, false);
+    d.wait(450);
+    assert_eq!(d.p.floats.grouper.tab, crate::floats::grouper::MINE, "up on those who ask");
+    own(&mut d, Do::TurnDown(71));
+    assert_eq!(sent(&d), FinderUp::TurnDown(71).ask());
+    own(&mut d, Do::Unlist);
+    assert_eq!(sent(&d), FinderUp::Unlist.ask());
+    // its size, as any window's; an invitation comes over play as ever
+    assert!(d.p.floats_key("tab") && d.p.floats.grouper.tab == 0);
+    d.frames(2);
+    // the way to the game's own search, where it is one's to open
+    let was = crate::live::features();
+    crate::live::set_features(crate::live::Features(Some(0x1B)));
+    d.p.group.leader = true;
+    own(&mut d, Do::Search);
+    d.frames(3);
+    crate::live::set_features(was);
+    assert!(d.p.floats.is_open(Win::Group) && d.p.floats.is_open(Win::Finder));
+    let back = mid(d.p.floats.hits.iter().find(|h| h.act == Act::Deed(crate::floats::roster::Deed::Finder)).expect("and from it").rect);
+    d.p.close_float(Win::Finder);
+    d.frames(2);
+    d.click(back, false);
+    d.frames(2);
+    assert!(d.p.floats.is_open(Win::Finder));
+    d.p.floats.close_all();
+    d.frames(2);
+    // the page, without the pop-ups
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.popups = false));
+    d.frames(2);
+    d.p.group_finder_action(crate::groupfinder::MSG_GROUP_FINDER);
+    d.frames(2);
+    assert!(d.p.group_finder_owns() && !d.p.floats.is_open(Win::Finder));
+    crate::settings::testing::reset(false);
+}
+
+/// The Group Finder for the eye.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_finder_png() {
+    use crate::floats::grouper::{Do, MINE, PLAYERS};
+    use crate::groupfinder::{Listing, ROLES, Standing};
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    let slate = crate::skin::stone::Theme::Slate;
+    let alone = Standing { may: true, ..Default::default() };
+    let own = Listing { at_once: false, min: 30, max: 40, seats: [ROLES[0].0, ROLES[2].0, 1 << 13 | 1 << 7], note: "Crushbone, need a healer".into() };
+    let base = |s: &Standing, groups: bool, tab: usize| {
+        let mut p = build();
+        fill_finder(&mut p, s, groups);
+        p.finder_popup();
+        fill_finder(&mut p, s, groups);
+        p.floats.grouper.go(tab);
+        p.floats.place(Win::Finder);
+        p
+    };
+    let sized = |p: &mut Play, size: [f32; 2]| {
+        p.floats.places.insert(Win::Finder, crate::floats::Place { at: [0.46, 0.30], percent: 100, size: Some(size) });
+    };
+    for (name, theme) in [("", kept.theme), ("-slate", slate)] {
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        let mut shot = |n: &str, p: Play| take(&mut lib, &src, &out, &format!("finder-{n}{name}"), 1500, p);
+        shot("find", base(&alone, true, 0));
+        let mut p = base(&Standing { looking: Some(true), ..alone.clone() }, true, 0);
+        p.floats.grouper.only();
+        p.floats.grouper.choose(6);
+        p.extras.float_at = Some([300.0, 230.0]);
+        shot("all", p);
+        shot("empty", base(&alone, false, 0));
+        shot("players", base(&alone, true, PLAYERS));
+        shot("mine", base(&alone, true, MINE));
+        let asking = vec![asker(70, "Fenwyck", 9, 34), asker(71, "Kestrila", 7, 35)];
+        let listed = Standing { listed: Some(own.clone()), may: true, mates: vec![mate("Vaelstor", 0, 34)], asking, ..Default::default() };
+        shot("listed", base(&listed, true, MINE));
+        let mut p = base(&Standing { asking: Vec::new(), ..listed.clone() }, true, MINE);
+        p.grouper_act(Do::Seat(2));
+        shot("pick", p);
+        shot("follower", base(&Standing { mates: vec![mate("Vaelstor", 0, 34), mate("Isolde", 9, 33)], ..Default::default() }, true, MINE));
+        let mut p = base(&listed, true, MINE);
+        sized(&mut p, Win::Finder.least());
+        shot("small", p);
+        let mut p = base(&listed, true, 0);
+        sized(&mut p, [640.0, 330.0]);
+        shot("wide", p);
+        // the icon alone: as it is, and with someone asking
+        let mut p = build();
+        fill_finder(&mut p, &alone, true);
+        shot("icon", p);
+        let mut p = build();
+        fill_finder(&mut p, &listed, true);
+        shot("icon-asking", p);
+        shot("none", { let mut p = build(); p.floats.raise(Win::Finder); p });
+    }
+    crate::settings::testing::reset(false);
+}
+
+/// One-Handed Mode in the PC interface for the eye, and Slot Highlight.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_hand_png() {
+    use crate::onehand::{Layout, Press, Settings};
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    let slate = crate::skin::stone::Theme::Slate;
+    for (name, theme) in [("", kept.theme), ("-slate", slate)] {
+        let with = |s: Settings| crate::settings::set_client(crate::settings::ClientOptions { onehand: s, ..kept.stone_with(|c| c.theme = theme) });
+        let mut shot = |n: &str, p: Play| take(&mut lib, &src, &out, &format!("hand-{n}{name}"), 1500, p);
+        with(Settings { layout: Layout::Mouse, ..Default::default() });
+        let mut p = build();
+        for _ in 0..3 { p.one_hand_frame(glam::Vec3::ZERO); }
+        p.auto_attack = true;
+        shot("strip", p);
+        let mut p = build();
+        for _ in 0..3 { p.one_hand_frame(glam::Vec3::ZERO); }
+        p.action_menu();
+        shot("menu", p);
+        let mut p = build();
+        for _ in 0..3 { p.one_hand_frame(glam::Vec3::ZERO); }
+        p.action_menu();
+        for _ in 0..3 { p.one_hand_press(Press::Page(1)); }
+        shot("spells", p);
+        with(Settings { layout: Layout::LeftKeys, size: 200, ..Default::default() });
+        shot("large", build());
+        crate::settings::set_client(crate::settings::ClientOptions { slot_highlight: crate::numcolor::from_key("cyan").unwrap(), ..kept.stone_with(|c| c.theme = theme) });
+        shot("highlight", build());
+        // the settings that came with it all
+        for (n, page, top) in [("set-access", "Accessibility", 0), ("set-access-more", "Accessibility", 14), ("set-system", "System", 0), ("set-system-more", "System", 14)] {
+            let mut p = build();
+            up(&mut p, &Win::Options);
+            p.floats.settings.choose(crate::options::groups().iter().position(|g| g.0 == page).unwrap());
+            p.floats.settings.top = top;
+            shot(n, p);
+        }
+    }
+    crate::settings::testing::reset(false);
+}
+
+/// One-Handed Mode's buttons by hand in the PC interface: the strip is at the left with
+/// the mouse's own hand, its buttons do what they say, the Action Menu's too; it is a
+/// piece of the HUD, moved as any other; and the start menu windows' own keys open the
+/// pop-ups here.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn one_hand_and_the_menu_keys_by_hand() {
+    use crate::hudlayout::{self as hud, Piece};
+    use crate::onehand::{ACTIONS, Layout, Press, Settings};
+    let mut d = Desk::new();
+    crate::settings::set_client(crate::settings::ClientOptions { onehand: Settings { layout: Layout::Mouse, ..Default::default() }, ..crate::settings::client() });
+    d.frames(3);
+    let strip = hud::drawn(Piece::OneHand).expect("the strip");
+    assert!(strip[2] < 240.0, "at the left: {strip:?}");
+    for other in [Piece::Chat, Piece::Player, Piece::Group, Piece::Pet, Piece::SpellBars] {
+        if let Some(o) = hud::drawn(other) {
+            assert!(o[0] >= strip[2] || strip[0] >= o[2] || o[1] >= strip[3] || strip[1] >= o[3], "clear of {other:?}: {o:?} {strip:?}");
+        }
+    }
+    let of = |d: &Desk, p: Press| mid(d.p.hud.as_ref().unwrap().2.testing_place(crate::hud::Pick::OneHand(p)).unwrap_or_else(|| panic!("{p:?} is not there")));
+    let next = of(&d, Press::Key("tab"));
+    d.click(next, false);
+    assert_eq!(d.p.one_hand_key(), Some("tab"));
+    // (its key goes to the window's own dispatch, which there is none of here)
+    d.p.action_menu();
+    d.frames(2);
+    assert!(d.p.action_menu_up());
+    let close = of(&d, Press::Close);
+    d.click(close, false);
+    assert!(!d.p.action_menu_up());
+    let actions = of(&d, Press::Key(ACTIONS));
+    d.click(actions, false);
+    assert_eq!(d.p.one_hand_key(), Some(ACTIONS));
+    crate::settings::set_client(crate::settings::ClientOptions { onehand: Settings::default(), ..crate::settings::client() });
+    d.frames(2);
+    assert!(hud::drawn(Piece::OneHand).is_none(), "off: nothing of it");
+    // the menu windows' keys
+    for (msg, w) in [(0x0200_0000, Win::Bags), (0x0801_0000, Win::Abilities), (0x0B0A_0000, Win::Quests), (0xAA00_0001, Win::Factions), (0x0302_0000, Win::Character)] {
+        d.p.menu_key(msg);
+        d.frames(3);
+        assert!(d.p.floats.is_open(w) && d.p.mode == 0, "{msg:#x}: {w:?}");
+        d.p.menu_key(msg);
+        d.frames(3);
+        assert!(!d.p.floats.is_open(w), "{msg:#x} again");
+    }
+    // the Start menu's button: the Escape menu, and away
+    d.p.open_start_menu(true);
+    d.frames(3);
+    assert!(d.p.floats.is_open(Win::Menu) && d.p.mode == 0);
+    d.p.floats.close_all();
+    crate::settings::testing::reset(false);
+}
+
+/// The settings the official update brought, in the pop-up: One-Handed's page, the
+/// language, VR and its warning, which is asked before it is on.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_new_settings_by_hand() {
+    use crate::floats::{Act, settings::Do};
+    let mut d = Desk::new();
+    d.p.open_options();
+    d.frames(3);
+    assert!(d.p.floats.is_open(Win::Options));
+    let look = |d: &mut Desk, words: &str| {
+        d.p.floats.settings.field.text = words.into();
+        d.frames(2);
+    };
+    let at = |d: &Desk, a: Act| d.p.floats.hits.iter().rev().find(|h| h.act == a).map(|h| mid(h.rect));
+    for (words, item) in [("one-handed mode", crate::onehand::LAYOUT), ("stick dead zone", 295), ("slot highlight", 296), ("language", 520)] {
+        look(&mut d, words);
+        assert!(at(&d, Act::Set(Do::Step(item, 1))).is_some(), "{words} is there");
+    }
+    look(&mut d, "one-handed mode");
+    let p = at(&d, Act::Set(Do::Step(crate::onehand::LAYOUT, 1))).unwrap();
+    d.click(p, false);
+    assert_eq!(crate::settings::client().onehand.layout, crate::onehand::Layout::Mouse);
+    if cfg!(windows) {
+        look(&mut d, "vr headset");
+        let p = at(&d, Act::Set(Do::Step(530, 1))).expect("VR Headset");
+        d.click(p, false);
+        assert!(d.p.floats.ask.is_some() && !crate::settings::client().vr_headset, "asked first");
+        let no = at(&d, Act::Answer(1)).unwrap();
+        d.click(no, false);
+        assert!(!crate::settings::client().vr_headset);
+        let p = at(&d, Act::Set(Do::Step(530, 1))).unwrap();
+        d.click(p, false);
+        let yes = at(&d, Act::Answer(0)).unwrap();
+        d.click(yes, false);
+        assert!(crate::settings::client().vr_headset);
+        let p = at(&d, Act::Set(Do::Step(530, 1))).unwrap();
+        d.click(p, false);
+        assert!(!crate::settings::client().vr_headset && d.p.floats.ask.is_none(), "off without a word");
+    }
+    crate::settings::testing::reset(false);
 }

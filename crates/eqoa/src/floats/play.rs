@@ -194,6 +194,11 @@ impl Play {
             Win::Trade => self.adopt_trade(),
             Win::Loot => self.adopt_loot(),
             Win::Options => self.adopt_settings(),
+            Win::Finder => {
+                // (its page asked for in the full windows' way: as its icon has it)
+                self.floats.close(w);
+                self.finder_popup();
+            }
             Win::Training => {
                 self.trainer_open = false;
                 self.floats.training.begin();
@@ -244,6 +249,7 @@ impl Play {
                 self.session.send(&m);
             }
         }
+        self.step_grouper();
         self.step_house();
         self.step_shops();
         self.step_training();
@@ -351,6 +357,7 @@ impl Play {
             }),
             hover: self.icon_under(),
             down: self.floats.icon_down,
+            finder: [self.finder_tip().is_some(), self.floats.is_open(Win::Finder)],
         }
     }
 
@@ -388,15 +395,16 @@ impl Play {
 
     /// What the icon under the mouse is, over it.
     pub(super) fn draw_icon_tip(&mut self, r: &mut UiRaster) {
-        let Some((i, at, off)) = self.floats.icon_tip else { return };
+        let (title, key, said, at, off) = match (self.floats.icon_tip, &self.floats.finder_tip) {
+            (Some((i, at, false)), _) => (i.title(), i.key().unwrap_or_default(), i.about().to_string(), at, false),
+            (Some((i, at, true)), _) => (i.title(), i.key().unwrap_or_default(), if i == crate::iconbar::Icon::Map { "The map is turned off in Settings." } else { "This server doesn't have it." }.to_string(), at, true),
+            // (the Group Finder's, at the minimap)
+            (None, Some((at, said))) => (crate::groupfinder::TITLE, String::new(), said.clone(), *at, false),
+            _ => return,
+        };
         let Some(mut c) = Canvas::new(r) else { return };
-        let title = i.title();
-        let key = i.key().unwrap_or_default();
         const W: f32 = 146.0;
-        let mut lines = crate::floats::pane::wrap(i.about(), W - 18.0, |s| c.width(0.54, s));
-        if off {
-            lines = crate::floats::pane::wrap(if i == crate::iconbar::Icon::Map { "The map is turned off in Settings." } else { "This server doesn't have it." }, W - 18.0, |s| c.width(0.54, s));
-        }
+        let lines = crate::floats::pane::wrap(&said, W - 18.0, |s| c.width(0.54, s));
         let h = 25.0 + lines.len() as f32 * 12.2 + 6.0;
         let [x0, y0, x1, y1] = c.screen();
         let x = ((at[0] + at[2]) / 2.0 - W / 2.0).clamp(x0 + 4.0, (x1 - 4.0 - W).max(x0 + 4.0));
@@ -480,6 +488,13 @@ impl Play {
             self.floats.hold = Some(Hold { win: hit.win, act: Act::Ground, from: f, shown, place, start, moved: false });
             return true;
         }
+        use crate::floats::grouper;
+        if self.floats.grouper.picking() && !matches!(hit.act, Act::Finder(grouper::Do::Seat(_) | grouper::Do::Role(_) | grouper::Do::Class(_) | grouper::Do::Card)) {
+            let now = self.session.now() as i64;
+            self.floats.grouper.pick(None, now);
+            self.floats.hold = Some(Hold { win: hit.win, act: Act::Ground, from: f, shown, place, start, moved: false });
+            return true;
+        }
         // the ability whose slots were up, clicked again: they only go
         let act = if again.is_some_and(|id| hit.act == Act::Ability(id)) { Act::Ground } else { hit.act };
         self.floats.hold = Some(Hold { win: hit.win, act, from: f, shown, place, start, moved: false });
@@ -517,6 +532,7 @@ impl Play {
                     Some(Win::Find) => self.floats.find.go(t),
                     Some(Win::Xp) => self.floats.xp.go(t),
                     Some(Win::Guilds) => self.floats.guilds.go(t),
+                    Some(Win::Finder) => self.floats.grouper.go(t),
                     _ => (self.floats.book.tab, self.floats.book.top) = (t, 0),
                 }
                 tick(self);
@@ -616,6 +632,7 @@ impl Play {
             Act::Chart(d) => self.chart_act(d),
             Act::Xp(d) => self.xp_act(d),
             Act::Guild(d) => self.guilds_act(d),
+            Act::Finder(d) => self.grouper_act(d),
             Act::Shop(d) => self.shop_act(d),
             Act::Swap(d) => self.swap_act(d),
             Act::Escape(d) => self.escape_act(d),
@@ -623,6 +640,10 @@ impl Play {
             Act::Scroll(..) => self.scroll_to(f),
             Act::Head(n) if hit.win == Some(Win::Factions) => {
                 self.floats.standings.sort_by(n);
+                tick(self);
+            }
+            Act::Head(n) if hit.win == Some(Win::Finder) => {
+                self.floats.grouper.sort_by(n);
                 tick(self);
             }
             Act::Head(n) if hit.win == Some(Win::Guilds) => {
@@ -723,6 +744,7 @@ impl Play {
             Win::Map => self.floats.chart.top = top,
             Win::Xp => self.floats.xp.top = top,
             Win::Guilds => self.floats.guilds.top = top,
+            Win::Finder => self.floats.grouper.scroll_to(top),
             // its list's, or that of what is said beside it
             Win::Find if shown.is_some_and(|s| Self::beside_list(&s, from)) => self.floats.find.read_top = top,
             Win::Find => self.floats.find.top = top,
@@ -829,6 +851,13 @@ impl Play {
                     self.floats.clicked = Some((now, h.act));
                 }
             }
+            Act::Finder(crate::floats::grouper::Do::Pick(_)) => {
+                if twice {
+                    self.grouper_act(crate::floats::grouper::Do::Message);
+                } else {
+                    self.floats.clicked = Some((now, h.act));
+                }
+            }
             Act::Person(_) => {
                 if let (true, Some(w)) = (twice, h.win) {
                     self.do_deed(w, Deed::Message);
@@ -874,6 +903,11 @@ impl Play {
             }
             Act::Guild(crate::floats::guilds::Do::One(n)) => {
                 if let Some(name) = self.guilds_one(n) {
+                    self.open_player_menu(&name, None, f);
+                }
+            }
+            Act::Finder(crate::floats::grouper::Do::Pick(id)) => {
+                if let Some(name) = self.grouper_one(id) {
                     self.open_player_menu(&name, None, f);
                 }
             }
@@ -945,6 +979,12 @@ impl Play {
             Win::Menu => self.floats.escape.scroll(-by),
             Win::Xp => self.floats.xp.scroll(-by),
             Win::Guilds => self.floats.guilds.scroll(-by),
+            // over a level it turns that; under a seat's list nothing goes
+            Win::Finder => match self.floats.hit(f).map(|h| h.act) {
+                Some(Act::Finder(crate::floats::grouper::Do::Level(n) | crate::floats::grouper::Do::Step(n, _))) => self.grouper_act(crate::floats::grouper::Do::Step(n, by)),
+                _ if self.floats.grouper.picking() => {}
+                _ => self.floats.grouper.scroll(-by),
+            },
             // over a level or the share it turns that
             Win::Group if matches!(self.floats.hit(f).map(|h| h.act), Some(Act::Level(_) | Act::Step(..))) => {
                 if let Some(Act::Level(n) | Act::Step(n, _)) = self.floats.hit(f).map(|h| h.act) {
@@ -1084,6 +1124,7 @@ impl Play {
                 return true;
             }
             Win::Guilds => return self.guilds_key(down, along),
+            Win::Finder => return self.grouper_key(down, along),
             Win::Factions if along != 0 => {
                 let to = 1 - self.floats.standings.sort.min(1);
                 self.floats.standings.sort_by(to);
@@ -1281,6 +1322,7 @@ impl Play {
             }
             Answer::Trade(false) => self.trade_cancel(),
             Answer::ResetKeys => self.reset_keys(),
+            Answer::Accept(item) => self.accept_setting(item),
             Answer::Assign(key, id) => {
                 self.floats.loot.picked = None;
                 self.loot_do(crate::loot::LootOut::Assign { key, id });
@@ -1465,6 +1507,9 @@ impl Play {
             (Win::Guild, Deed::Recruit) => self.guild_action(0x0B05_1000, 0),
             (Win::Guild, Deed::Find) => self.open_guilds(false),
             (Win::Guild, Deed::Applicants) => self.open_guilds(true),
+            (_, Deed::Finder) => {
+                self.finder_popup();
+            }
             (Win::Who, Deed::Refresh) => {
                 let req = if self.search_mode {
                     self.who.pending = true;
@@ -1660,7 +1705,7 @@ impl Play {
         }
         self.links.tidy_cards();
         self.links.stone.on = false;
-        if !crate::settings::pc_mode() || !self.links.is_open() || !matches!(self.mode, 0 | 2 | 33 | 38) || self.map.open || self.search.open || crate::hideui::hidden() || self.loading.up() || self.cutscene.active() {
+        if !crate::settings::pc_mode() || !self.links.is_open() || !(self.talking() || matches!(self.mode, 0 | 2 | 33 | 38)) || self.map.open || self.search.open || crate::hideui::hidden() || self.loading.up() || self.cutscene.active() {
             return;
         }
         let Some(mut c) = Canvas::new(r) else { return };
@@ -1830,6 +1875,7 @@ impl Play {
             Act::Xp(d) => self.xp_tip(d),
             Act::Find(d) => self.find_tip(vui, d),
             Act::Train(d) => self.train_tip(vui, d),
+            Act::Finder(d) => self.grouper_tip(d),
             // where someone the group search found is
             Act::Person(n) if self.floats.pointer.and_then(|p| self.floats.at(p)) == Some(Win::Group) => {
                 let l = self.floats.people.get(&Win::Group)?.lines.get(n)?;
@@ -1863,7 +1909,7 @@ impl Play {
         let mods = [mods.of(0), mods.of(1)];
         let titles: Vec<String> = self.quests.titles.iter().map(|t| String::from_utf16_lossy(t)).collect();
         let lists: std::collections::BTreeMap<Win, Vec<Line>> = self.floats.open.iter().filter(|w| w.lists_people()).map(|&w| (w, self.people_of(w, vui))).collect();
-        let names = if self.floats.is_open(Win::Group) || self.floats.is_open(Win::Auction) { self.group_names(vui) } else { Default::default() };
+        let names = if self.floats.is_open(Win::Group) || self.floats.is_open(Win::Auction) || self.floats.is_open(Win::Finder) { self.group_names(vui) } else { Default::default() };
         let kinds = if self.floats.is_open(Win::Auction) { self.house_kinds(vui) } else { Default::default() };
         let (banker, clock) = (self.banker_near().is_some(), self.session.now() as i64);
         let standing = self.session.group_reg.map(|g| [g.registered, g.invites_open]);
@@ -1928,6 +1974,9 @@ impl Play {
                 }
                 _ => String::new(),
             };
+            if w == Win::Group {
+                fl.people.entry(w).or_default().without = if self.session.group_finder { Vec::new() } else { vec![Deed::Finder] };
+            }
             if w == Win::Guild {
                 // someone in no guild has only a guild to find; an officer, who has applied
                 let (offered, member) = (self.session.guild_list, self.guild.in_guild);
@@ -2092,6 +2141,7 @@ impl Play {
                         fl.training.draw(&mut pane, &self.trainer_data(), &word);
                     }
                     Win::Guilds => fl.guilds.draw(&mut pane, &crate::floats::guilds::Said { list: &self.guild_list.data, offered: self.session.guild_list, now: clock }),
+                    Win::Finder => fl.grouper.draw(&mut pane, &crate::floats::grouper::Said { list: &self.group_finder.data, offered: self.session.group_finder, level: pl.level as i32, classes: &names[0], now: clock }),
                     Win::Xp => fl.xp.draw(&mut pane, &self.extras.xp, clock, crate::settings::client().xp_tracker),
                     Win::Factions => fl.standings.draw(&mut pane, self.faction_follow.name(), now),
                     Win::Mastery => fl.mastery.draw(&mut pane, &self.cm, &crate::floats::mastery::Said { tabs: &tabs, level: pl.level as i32, running: self.cm_wnd.running() }),

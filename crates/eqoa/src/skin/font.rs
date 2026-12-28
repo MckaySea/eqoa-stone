@@ -312,7 +312,7 @@ pub fn faces(ui: &mut render::ui::Ui, device: &render::wgpu::Device, queue: &ren
 
 /// The disc's own font, where the skin's cannot be built.
 pub fn disc(ui: &mut render::ui::Ui, device: &render::wgpu::Device, queue: &render::wgpu::Queue, font: &esf::font::Font) -> Faces {
-    Faces { font: ui.add_font(device, queue, font), bold: None, gilt: None }
+    Faces { font: crate::language::add_font(ui, device, queue, font), bold: None, gilt: None }
 }
 
 /// The Stone theme's words, for its tests.

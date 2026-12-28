@@ -226,7 +226,7 @@ impl Marker {
                 } else {
                     out.push((format!("Coach: {}", c.town), TITLE));
                     out.push((c.coachman.to_string(), TEXT));
-                    out.push((format!("To {}", list(c.to)), DROPS));
+                    out.push((lang::fill("To {}", &[&list(c.to)]), DROPS));
                 }
                 for p in ports::beside(i) {
                     out.extend(p.lines().into_iter().map(|l| (format!("Port here, {l}"), TEXT)));
@@ -391,6 +391,9 @@ pub fn under(world: i32, v: View, size: (u32, u32), s: [f32; 2], finger: bool) -
 /// widths, frame pixels); a word wider than that alone on its line.
 pub fn wrap(r: &dyn vi::ui::Raster, text: &str, most: i32) -> Vec<String> {
     let width = |s: &str| r.string_width(&vi::ui::wide(s));
+    if let Some(rows) = crate::language::wrap(text, most, width) {
+        return rows;
+    }
     let mut lines = Vec::new();
     let mut line = String::new();
     for word in text.split_whitespace() {
@@ -663,7 +666,7 @@ pub fn draw_lines_card(ui: &mut Ui, assets: &crate::ui::UiAssets, vui: &vi::ui::
         for (text, color) in card {
             lines.extend(wrap(&r, &text, CARD_WIDTH).into_iter().map(|l| (l, color)));
         }
-        let width = lines.iter().map(|(l, _)| r.string_width(&vi::ui::wide(l))).max().unwrap_or(0);
+        let width = lines.iter().map(|(l, _)| lang::plain(|| r.string_width(&vi::ui::wide(l)))).max().unwrap_or(0);
         (lines, r.point_size() + 3, width)
     };
     // clear of the marker (an XP badge's half width and more)
@@ -687,7 +690,7 @@ pub fn draw_lines_card(ui: &mut Ui, assets: &crate::ui::UiAssets, vui: &vi::ui::
     }
     for (k, (text, color)) in lines.iter().enumerate() {
         let at = [(x + pad).round() as i32, (y + pad + (k as i32 * line) as f32).round() as i32];
-        vui.draw_string_ex(&mut r, &vi::ui::wide(text), at[0], at[1], *color, true);
+        lang::plain(|| vui.draw_string_ex(&mut r, &vi::ui::wide(text), at[0], at[1], *color, true));
     }
 }
 
@@ -879,7 +882,7 @@ mod tests {
         // the FAQ's camps (go-eqoa-server's faq_camps_20261114.py), and its re-levelled camps at their creatures' levels in
         // the FAQ's box (Cracktooth's lone Biter Cracktooth, 30, left out)
         for (name, levels) in [("Frosteye Orcs (the excavation)", (54, 57)), ("Tae Ew Aggressors", (33, 37)), ("Desert Bandits", (60, 62)),
-            ("Frogloks (Burial Mounds)", (60, 63)), ("Mossmouth Goblins", (21, 30)), ("Cracktooth Orcs", (21, 28)),
+            ("Frogloks (Burial Mounds)", (60, 63)), ("Mossmouth Goblins", (21, 37)), ("Cracktooth Orcs", (21, 28)),
             ("Tae Ew (Brokenskull Rock)", (42, 47)), ("Gargoyle", (41, 50)), ("Tendora-Buki", (46, 50))]
         {
             assert!(CAMPS.iter().any(|c| c.name == name && c.levels == levels), "{name} {levels:?}");
@@ -897,7 +900,7 @@ mod tests {
         let camp = |name: &str| CAMPS.iter().find(|c| c.name == name && c.guide).unwrap();
         let siloths = camp("Siloths");
         assert_eq!(siloths.levels, (45, 50), "the siloths' levels on the server, raised to the guide's");
-        assert_eq!(camp("Pariah of Xragg").levels, (61, 64), "his children's, Overlord Xrag's 66 left out");
+        assert_eq!(camp("Pariah of Xragg").levels, (60, 64), "his children's, Overlord Xrag's 66 left out");
         assert_eq!(camp("Deathfist Citadel (DFC)").levels, (31, 40), "the control: its creatures', not the guide's 29-34");
         assert!(siloths.note.contains("Valuable ring drops"), "the guide's note kept: {}", siloths.note);
     }

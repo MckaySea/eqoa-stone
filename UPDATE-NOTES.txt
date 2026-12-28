@@ -5,6 +5,220 @@ in the same push as the changes it describes. The dev release's page shows them
 (`release/notes.sh`, from `.github/workflows/dev.yml`); an edit to this file alone
 is put on the page by `.github/workflows/notes.yml`.
 
+## 2026-12-28 · D turns right
+
+- **Fixed: with A/D Keys on Turn, D turned the view to the left and A to the right** in the Tether camera, unless you set
+  the Camera Pitch Axis to Inverted, and that turned the mouse round as well. D now turns the view to the right and A to
+  the left in every camera, with either setting. J, L and the controller's stick keep the original game's way.
+
+## 2026-12-28 · One-Handed Mode
+
+- **Play with one hand.** Options > Extended > Accessibility > One-Handed. Pick a layout: Mouse, the left or right side of
+  the keyboard, the number pad, or either half of a controller. Every key can be changed on the Controls page, and
+  Off brings your own keys back just as they were.
+- **Smart Button:** each press uses your next ready ability, and it is outlined on your bar before you press. Choose what
+  it uses in the Action Menu. On Slagbreath it shows your next ability; to have it cast, ask for control assistance
+  under Support.
+- **Go To Target** walks the last few steps to a nearby target you picked, and stops in reach, or at spell range for
+  casters and archers.
+- **Action Menu:** large buttons for everything else, from spells and items to your group, the camera, the map and
+  chat. Chat opens the on-screen keyboard when your layout has no letters.
+- **On-screen buttons** for the main actions, on the side your hand is on. Move them with Move HUD and make them larger on
+  the same page.
+- **Fewer holds:** attack and chat history are a tap on and a tap off, and Steering Lock turns with the mouse with nothing
+  held down.
+
+## 2026-12-28 · Group Finder
+
+- **New: the Group Finder.** Click the three people at the corner of the minimap, or use Community > Group Finder in the
+  Start menu. It lists the groups that want your class and level, each with a short note and one button.
+- **Look for group.** One press puts you on the Players list, where any group leader can invite you.
+- **Auto join.** Turn it on when you look for a group, and the first group with Auto join that fits takes you in without
+  asking. If there is none, you are grouped with others who have it on. Whoever pressed Look for group first goes first. It is off
+  until you turn it on, and it will not move you while you are away or dead.
+- **List your own group** on the My Group page, even when you are alone. Choose who you want for each of the three seats: a
+  role (tank, healer, damage, melee, caster), one class, or several. Write a note of up to 50 characters if you like. With
+  Auto join off, you answer Yes or No to each player who asks.
+- Your group stays listed until it is full, you take it off, or you log out. The icon turns gold while you are listed or
+  looking, and shows how many players are asking to join.
+- You see it on a server once that server has the Group Finder. The old group search and Register work as before.
+- **Damage numbers move at your frame rate.** They rose, grew and faded in 30 steps a second, as the original game's, so
+  they looked choppy on a fast display. Now they are drawn on their way at every frame, in both Combat Text styles.
+
+## 2026-12-28 · No long stop when lights and water first appear
+
+- **Fixed: the game could stand still for 2 to 13 seconds as you came into the world, or after an update**, with lights,
+  shadows or Improved Water on (Windows, Linux and Android, except with DirectX 12). Your graphics driver was building what
+  they are drawn with, and the game waited for it. That now happens beside the game: the world is there at once, and the
+  lights and the water come on by themselves a few seconds later.
+- **The HUD keeps its places for each shape of the window.** What you move in full screen stays in full screen, and the
+  window's arrangement comes back with the window.
+- **"Ignore Guild" stays on** when you log in again. Until now every login turned guild chat back on.
+- **The arrow keys and the controller's d-pad always work in menus**, whatever the Controls page says. One could lose
+  "right" there and then not get to it again. Defaults on that page also puts lost keys of the PC interface back.
+- **Item links in the chat can be clicked while a character's question is open**, so you can look at a quest's rewards
+  before you choose one.
+- The game knows guild chat and tells in the words of the original game's servers ("Name tells the guild: ..."), which the
+  servers will use from their next updates on.
+- **Bug reports now say why the graphics were lost**, and how often, when your graphics driver gave up.
+
+## 2026-12-28 · Fixed: the camera stuck looking down on your character
+
+- **Fixed: in third person the view could stick looking down on your character**, and the mouse would not move it until you zoomed into first person and back out. It started on steep ground. The mouse now moves the view from there at once, and back on flat ground the view returns to the angle you chose.
+- On a steep hill the camera now rises only as far as the ground makes it, once you have tilted the view yourself. It used to jump to nearly overhead.
+
+## 2026-12-28 · VR: no more black bars on the PC screen
+
+- **In VR, the game's window on your PC is now filled**, so recordings and streams have no black bars at the sides. The
+  top and bottom of the view are trimmed to fit. What you see in the headset is the same as before.
+- Prefer the whole view with the bars? Turn **Fill Window** off (Options > Extended > System > VR (Early Alpha)).
+
+## 2026-12-27 · Busy places run faster on a computer
+
+- **Towns, raids and other busy places run faster when you play on a computer**, with nothing looking different. The game
+  now spreads a frame's drawing work over several of your processor's cores; until now one core did nearly all of it. In
+  Freeport's busiest room on our test laptop a frame took about a third less time. How much you gain depends on your
+  computer, and most of it is where your processor, not your graphics card, holds the game back.
+- **Creatures cost less to show**, everywhere.
+- VR gains as much. The web page's and Android's drawing works as before.
+
+## 2026-12-27 · VR: hold the view still, and talk to the game (early alpha)
+
+- **New VR option: View Lock.** The picture stays fixed to your head, so moving the headset moves nothing. Play lying down or
+  without moving; the stick or the mouse does all of the turning. **It can cause nausea**, so it is Off to start with and asks
+  twice. To let go at once, hold the camera button (Select, or the stick you point with pressed in) or press the , key.
+- **New VR option: Voice Commands**, in English. Hold the ; key (on motion controllers, hold the walking stick pressed in), say one
+  command, such as "next target" or "use slot one", and the game does what that key does. "Voice help" lists them all. It is Off
+  to start with. The microphone is open only while you hold the button, and what you say stays on your PC.
+- **Hide the screen from your controllers in VR:** hold the grip and press the stick in. The H key does it too, as before.
+- Both options are in Options > Extended > System > VR (Early Alpha). Their keys can be changed on the Controls page.
+
+## 2026-12-27 · Web page: a game window behind another keeps its connection
+
+- Playing several characters in the web page: a window left behind another could fall further and further behind the server, seconds at first, and be logged out after a few minutes. It keeps up now.
+
+## 2026-12-27 · Fixed: the game froze indoors
+
+- **Fixed: the game could freeze for 8 seconds, or for a minute or more, inside a city or building.** It happened when
+  the camera came exactly level with a doorway, and Neriak, with its many doorways in a row, had it most. At high frame
+  rates it was more likely. A frozen game can also have been closed as "stopped working". Thank you to the players whose
+  reports showed where it happened.
+
+## 2026-12-27 · Mail from the Who list
+
+- **Mail in the Who list now works.** Pick a player in the list, choose Mail, and a letter to them opens with their name
+  filled in. Until now that choice did nothing.
+
+## 2026-12-27 · 64 more XP camps on the map
+
+- **The map marks 64 more XP camps**: every creature camp in Runnyeye, two snake pits in Northwestern Ro (a player told
+  us they were missing), and many more across Tunaria, Rathe and Odus. The camps were last collected before a lot of
+  creatures were added to the world.
+- **15 camps show their right levels again.** Icetomb, for one, said 46-49 and is 50-51.
+- Two camps where nothing stands any more are gone, and the snake pits' neighbor in Northwestern Ro is now marked as the
+  Nasehir's, who live there today.
+- **Community > Guild now has "Find a Guild"** for the guilds you can apply to. It was called Guild List, the same as
+  the game's own entry with your guild's members.
+
+## 2026-12-27 · Your moves and presses no longer wait in a crowd
+
+- **Fixed: with Characters Shown set high, the game could hold your own moves and presses back for seconds**, then send
+  them all at once. It happened when about 100 or more characters moved around you, in towns, raids and busy camps, and
+  it looked like lag. The settings from 104 up had it; the normal 48 did not. If you turned Characters Shown down because
+  of it (Options > Extended > Graphics > Characters), you can turn it up again.
+- **In busy places your moves and presses also go out a little sooner** with Characters Shown above the game's own 24.
+
+## 2026-12-27 · Reports name the step behind a long stop
+
+- **If the game stands still for a second or more, your bug report now names the one step that took longest.** Until now
+  it only said which part of the frame the time went in, and each part is many steps. A player's web page stood still for
+  14 seconds and that was all we had to go on. If the game stops on you like that, please send a report (F3) afterwards.
+
+## 2026-12-27 · A frozen game starts again by itself on Windows
+
+- **When your graphics driver stops answering, the game now closes and starts again by itself after a minute** (Windows).
+  One player had this twice in an hour: both of their windows stood dead until they closed them by hand. If it happens,
+  please install your graphics card's newest driver too: the game can only start again, not repair the driver.
+- **If your game freezes, its report now names the exact step it stopped in**, whether it was waiting or busy, and what
+  your graphics settings were.
+- **Crash reports from Windows now say where in the game the crash happened.** Until now most of that came through blank.
+- **Android: when the update will not install, the app now says why** in Android's own words, and has a button to download
+  the newest app instead. Until now it only said "The update is not installed", even when your phone had blocked it.
+- **Samsung phones: Auto Blocker stops the app's updates**, and the app now tells you so. Turn it off for the update
+  (Settings > Security and privacy > Auto Blocker) and back on afterwards.
+- Reports also carry your graphics driver's version. They still hold no account name, chat or folder names of yours, and
+  they go only to the server you play on, at your next login.
+
+## 2026-12-27 · Start opens the Start menu in PC mode
+
+- **Start on a controller now opens the Start menu in PC mode**, as Escape does. It used to open Settings, even after you
+  moved the Start menu to another button in Options > Controls.
+- **Settings is still there**: press F10, click **Settings**, or use Start > Options. To open it with a controller button,
+  give the **Settings** row one in Options > Controls.
+
+## 2026-12-27 · Controllers read twice on Windows
+
+- **Fixed: some controllers were read twice on Windows**, the second time with the sticks mixed up. Your character drifted
+  to the side or the camera turned by itself, and no dead zone helped. Logitech pads with the switch on **X** (F310, F510,
+  F710) had it, and some Xbox pads. If you set Controller Focus to Pad 1 to get around it, you can put it back on Auto.
+- **Fixed: some other controllers could make your character run off** when you switched to another program on Windows.
+
+## 2026-12-27 · Stick drift, keys for menus, and the Quest Helper
+
+- **New option: Stick Dead Zone** (Options > Extended > Gameplay > Movement & Travel). If a worn controller stick moves you
+  or the camera by itself, raise it until that stops.
+- **A key can open one menu.** The Controls page (press F1, or Options > Controls) has new rows that open Inventory,
+  Ability, Quest, Class Mastery, Factions, Character Summary and Mail. None has a key until you give it one. Press it
+  again to close the menu.
+- **New option: Slot Highlight** (Options > Extended > Accessibility > Color Vision): the color of the outline around the
+  chosen slot on the stacked spell bars and the utility bars. Gold is hard to see for some players; there are eleven more to pick.
+- **The Quest Helper is easy to get back.** Its key (U) hid the quest marks and the tracker without a word. It now says so
+  in the chat, and the map keeps its Quests button: click it and they are back.
+- **`/mastery` works in the chat line.** Type a mastery's name after it to buy its next ranks at once; the game asks first.
+- **A frozen game leaves a note.** If the game stops answering for 8 seconds, it writes down what it was doing and sends
+  that with the crash reports at your next login. A few of you freeze on the bridge in Neriak: this should help us find out
+  why.
+
+## 2026-12-26 · The game in ten languages
+
+- **You can play in another language.** Options > Extended > System > Language: Spanish, Brazilian Portuguese, French,
+  German, Russian, Japanese, Korean, Simplified Chinese, Polish or Turkish. Pick one, wait for the page to say it is
+  ready, and restart.
+- **It is optional.** A language is a download of about 1.5 MB, made only when you pick it. In English nothing is
+  downloaded and nothing changes.
+- **Auto Download**, under Language, keeps your language up to date when the game starts. Turn it off and only picking a
+  language downloads anything.
+- **You can type and read these languages in chat and mail**, with your own keyboard, the ones that make up a word as you
+  type (Japanese, Korean, Chinese) among them. Players on a PlayStation 2 see plain letters.
+- **These are first translations.** Mistakes are likely: tell us the line. What the server says in a fight, and most
+  spell descriptions, are still in English.
+
+## 2026-12-26 · VR headsets on Windows (early alpha)
+
+- **New: play in a PC VR headset.** In Options, open **Extended > System > VR (Early Alpha)**, read the
+  warning, press twice on **VR Headset** to accept it and turn it on, and choose **Save Changes**. Close the game, start
+  your headset's PC software (Quest Link, Virtual Desktop or SteamVR), then start the game. It is Off to start with.
+- **This is an early alpha: use with care.** It has only been tested in a simulated headset, not yet in a real one,
+  and may have bugs, freezes or flicker. It may cause nausea, dizziness or eye strain: stop at once if you feel
+  unwell. You can't see the room around you: clear your play area and be aware of your surroundings. Tell us what
+  works and what doesn't, with your headset's name.
+- **You sit in the world**, with your HUD on a clear panel in front of you, and names, damage numbers and target rings
+  at each creature's own distance. Login, loading screens and cutscenes show on a flat screen in front of you.
+- **Motion controllers.** Point with your main hand. The trigger targets what you point at, or clicks a window. The other
+  hand's stick walks and your main hand's stick turns. **Motion Controllers** picks the hand that points, or turns
+  them off. A gamepad, or the mouse and keyboard, still works.
+- **A gamepad's right stick** turns the view the way you push it in every camera while you're in the headset.
+- **Snap Turn** turns you 30 degrees at a time. Choose 45, or Smooth.
+- **VR: recentre** (the . key, or hold the menu button on Quest controllers) makes where you are looking straight
+  ahead. Index controllers have no menu button here, so use the . key or SteamVR's own recentre.
+- In the headset, fights don't turn your view for you in first person or with the follow camera.
+- **Shadows are ray traced in the headset** where your graphics card can, if you have Dynamic Lighting on with Sun
+  Shadows or Light Shadows.
+- Off in the headset for now: Improved Water, Character Reflections, Ambient Occlusion, Glow, Edge Smoothing, Traced
+  Light and Traced Reflections.
+- Only your first game window uses the headset.
+- Button prompts still show the PlayStation's symbols.
+
 ## 2026-12-26 · Were form armor, and the second item bar
 
 - **New option: Were Form Armor** (Options > Extended > Graphics > Characters), off by default. Turn it on and were forms are

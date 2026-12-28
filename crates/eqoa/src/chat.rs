@@ -295,7 +295,7 @@ impl ChatText {
 
     /// `LFG_HINT` the first line kept (`on`), or gone.
     fn set_hint(&mut self, on: bool, now: u32, measure: &impl Fn(&[u16]) -> i32) {
-        let hint = crate::ui::wide(look::hint());
+        let hint = crate::ui::wide(&lang::text(look::hint()));
         self.messages.retain(|m| m.channel != Kind::Lfg || !look::is_hint(&m.text));
         if on {
             let time = self.messages.front().map_or(now, |m| m.time);
@@ -305,6 +305,7 @@ impl ChatText {
     }
 
     fn wrap(&mut self, s: &[u16], c: [f32; 4], now: u32, width: impl Fn(&[u16]) -> i32, links: &[net::itemlink::ChatLink], name: Option<(u16, u16)>, channel: Kind) {
+        let _keep = lang::keep();
         self.src.clear();
         self.name = name;
         self.spans = links
@@ -346,7 +347,16 @@ impl ChatText {
             if at(s, pos) == 0 {
                 break;
             }
-            if self.lines[self.tail].text.get(n - 1) != Some(&(b' ' as u16)) && space > 0 {
+            // (the client's: text that has no spaces, Japanese's and Chinese's,
+            // breaks between its letters, not back at the last space before it;
+            // no other line has such a place)
+            let row = &self.lines[self.tail].text;
+            let letter = (space + 1..=n.min(row.len())).rev().find(|&k| k > 1 && lang::breaks(row[k - 1], row.get(k).copied().unwrap_or(at(s, pos))));
+            if let Some(k) = letter {
+                self.lines[self.tail].text.truncate(k);
+                self.src.truncate(k);
+                pos -= n - k;
+            } else if self.lines[self.tail].text.get(n - 1) != Some(&(b' ' as u16)) && space > 0 {
                 self.lines[self.tail].text.truncate(space);
                 self.src.truncate(space);
                 pos -= n - space - 1;
@@ -709,7 +719,10 @@ pub fn kind_of(text: &str, color: [f32; 4]) -> Kind {
     }
     let c = rgb(color);
     let has = |words: &[&str]| words.iter().any(|w| low.contains(w));
-    if c == [255, 127, 255] || has(&[" tells you, '", " whispers, '"]) || low.starts_with("you told ") || low.starts_with("you whisper to ") {
+    // "Ann tells you: hi" and "You tell Ann: hi" as the original's servers
+    // worded a tell (Live petition 7750), the quoted forms as ours did before
+    let told = spoken(&low, TELL_SPEECH) || low.strip_prefix(OWN_TELL).is_some_and(|line| spoken(line, SAID));
+    if c == [255, 127, 255] || told || has(&[" tells you, '", " whispers, '"]) || low.starts_with("you told ") || low.starts_with("you whisper to ") {
         return Kind::Tells;
     }
     if c == [128, 128, 255] || has(&[" tells the group"]) {
@@ -754,12 +767,12 @@ pub fn kind_of(text: &str, color: [f32; 4]) -> Kind {
 
 /// Whether a Tells line (`Kind::Tells`) is someone's tell or whisper to the
 /// player, what lights its tab's red dot: not the player's own as the server
-/// echoes it ("You told Ann, '...'", "You whisper to Ann, '...'") nor its
-/// automatic answer to one ("Automated reply: Ann has flagged themselves
-/// AFK."), go-eqoa-server's `handlers/chat.go` and `afk.go`.
+/// echoes it ("You tell Ann: ...", before it "You told Ann, '...'", "You whisper
+/// to Ann, '...'") nor its automatic answer to one ("Automated reply: Ann has
+/// flagged themselves AFK."), go-eqoa-server's `handlers/chat.go` and `afk.go`.
 fn tell_to_player(text: &str) -> bool {
     let low = text.trim_start().to_lowercase();
-    !["you told ", "you whisper to ", "automated reply: "].iter().any(|own| low.starts_with(own))
+    ![OWN_TELL, "you told ", "you whisper to ", "automated reply: "].iter().any(|own| low.starts_with(own))
 }
 
 /// The tags a drawn name may carry before it (go-eqoa-server's
@@ -775,7 +788,12 @@ const NAME_TAGS: [&str; 8] = ["[GM]", "[Test]", "[OG]", "[HC]", "[Banner]", "[AF
 const RAID_SPEECH: &str = " tells the raid: ";
 /// The LFG channel's (go-eqoa-server's `handlers/lfgchannel.go`).
 const LFG_SPEECH: &str = " tells LFG: ";
-const SPEECH: [&str; 9] = [LFG_SPEECH, " tells you, '", " whispers, '", " tells the group: ", RAID_SPEECH, " tells the guild: ", " shouts: ", " says, '", " says out of character, '"];
+/// A tell's, as the original's servers worded it (Live petition 7750: a player's
+/// picture of one); " tells you, '" is ours from before.
+const TELL_SPEECH: &str = " tells you: ";
+/// What the player's own tell starts with there, in lower case ("You tell Ann: hi").
+const OWN_TELL: &str = "you tell ";
+const SPEECH: [&str; 10] = [LFG_SPEECH, TELL_SPEECH, " tells you, '", " whispers, '", " tells the group: ", RAID_SPEECH, " tells the guild: ", " shouts: ", " says, '", " says out of character, '"];
 const SAID: &str = ": ";
 
 /// Words a server's notice starts with as a say starts with its speaker's name
@@ -815,7 +833,7 @@ fn untagged(s: &str) -> usize {
 /// Whether `name` could be a player's: an optional other shard's mark ("v.",
 /// `shardchat.Realm.Name`) and 3 to 15 letters (the server's creation rule,
 /// `isValidName`).
-fn player_name(name: &str) -> bool {
+pub fn player_name(name: &str) -> bool {
     let own = match name.split_once('.') {
         Some((realm, own)) => {
             if realm.is_empty() || realm.len() > 7 || !realm.bytes().all(|b| b.is_ascii_lowercase()) {
@@ -1286,17 +1304,27 @@ impl WndChat {
 
     /// `add_line` with the line's speaker's name (`speaker`), a click on which
     /// opens a tell to it.
+    #[cfg(test)]
     pub fn add_line_named(&mut self, text: &str, c: [f32; 4], now: u32, width: impl Fn(&[u16]) -> i32, links: &[net::itemlink::ChatLink], name: Option<(u16, u16)>) {
-        let kind = kind_of(text, c);
+        self.add_line_as(text, text, c, now, width, links, name);
+    }
+
+    /// `add_line_named` for a line shown as `text` and told by `english`, the
+    /// client's own before it was put in the player's language: its kind, and
+    /// so its tab, is the English one's (`kind_of` reads English).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_line_as(&mut self, text: &str, english: &str, c: [f32; 4], now: u32, width: impl Fn(&[u16]) -> i32, links: &[net::itemlink::ChatLink], name: Option<(u16, u16)>) {
+        let kind = kind_of(english, c);
         let mut t = self.tabs.routes[kind.index()] as usize;
         let mut twice = false;
         if self.tabs.channels {
             t = channel_tab(kind);
             twice = self.panes[t - 1].is_none() && look::on_main(kind);
         }
-        self.add_to_tab(t, text, c, now, &width, links, name, kind, twice && self.tabs.active == 0);
+        let told = tell_to_player(english);
+        self.add_to_tab(t, text, told, c, now, &width, links, name, kind, twice && self.tabs.active == 0);
         if twice {
-            self.add_to_tab(0, text, c, now, &width, links, name, kind, self.tabs.active == t);
+            self.add_to_tab(0, text, told, c, now, &width, links, name, kind, self.tabs.active == t);
         }
     }
 
@@ -1309,13 +1337,20 @@ impl WndChat {
     /// (`Play::group_changed`, Heirloom petition 4282: R2 Channel Switch did
     /// "nothing" with tabs on, its word sent to Say's tab, and under R2's
     /// held view out of sight until R2 was let go).
+    #[cfg(test)]
     pub fn add_line_here(&mut self, text: &str, c: [f32; 4], now: u32, width: impl Fn(&[u16]) -> i32, links: &[net::itemlink::ChatLink], name: Option<(u16, u16)>) {
+        self.add_line_here_as(text, text, c, now, width, links, name);
+    }
+
+    /// `add_line_here`, its kind `english`'s (`add_line_as`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_line_here_as(&mut self, text: &str, english: &str, c: [f32; 4], now: u32, width: impl Fn(&[u16]) -> i32, links: &[net::itemlink::ChatLink], name: Option<(u16, u16)>) {
         let wide: Vec<u16> = text.encode_utf16().collect();
         let here = self.history_mut();
         here.activity(now);
         let follow = here.scroll == 1 && here.rows_below() <= here.arrived;
         let seq = here.text.seq;
-        here.text.add_channel(&wide, c, now, width, links, name, kind_of(text, c));
+        here.text.add_channel(&wide, c, now, width, links, name, kind_of(english, c));
         if follow && !here.selecting() {
             here.set_scroll(1);
         } else if here.scroll == 1 {
@@ -1336,6 +1371,18 @@ impl WndChat {
     /// The tab shown (0 Main).
     pub fn tab(&self) -> usize {
         self.tabs.active
+    }
+
+    /// The lines tab `t` holds, as wrapped.
+    #[cfg(test)]
+    pub fn testing_lines(&self, t: usize) -> Vec<String> {
+        let Some(ring) = (if t == self.tabs.active { Some(&self.text) } else { self.tabs.parked[t].as_ref() }) else { return Vec::new() };
+        let (mut out, mut i) = (Vec::new(), ring.first());
+        while i != ring.end() {
+            out.push(ring.line(i).map_or_else(String::new, |l| String::from_utf16_lossy(&l.text).trim_end_matches('\0').to_string()));
+            i = ChatText::next(i);
+        }
+        out
     }
 
     /// The tabs there and their names, Main first, and whether each has lines unread.
@@ -1508,9 +1555,23 @@ impl WndChat {
         // The chat uses frame set 3, painted from logical top-left + 10: the
         // PC strip meets it; Controller keeps its tabs as they were.
         let (mut x, y) = if self.pc_tabs { (tl[0] + 14, tl[1] + 13 - h) } else { (tl[0] + 25, tl[1] - h + 2) };
-        let names: Vec<_> = shown.iter().map(|&t| crate::ui::wide(&self.tabs.name(t))).collect();
-        let widths: Vec<i32> = names.iter().map(|n| vui.string_width(ui, n)).collect();
-        let (gap, most) = tab_room(&widths, self.window.bottom_right()[0] - x);
+        let mut names: Vec<_> = shown.iter().map(|&t| crate::ui::wide(&self.tabs.name(t))).collect();
+        let mut widths: Vec<i32> = names.iter().map(|n| vui.string_width(ui, n)).collect();
+        let room = self.window.bottom_right()[0] - x;
+        // a language's names as they are drawn, so that a cut one is a piece
+        // of the translation; its short ones where the whole do not fit
+        let _keep = lang::on().then(|| {
+            let short = tab_room(&widths, room).1 != i32::MAX;
+            for n in &mut names {
+                let name = String::from_utf16_lossy(n);
+                let cut = short.then(|| lang::exact(&format!("{name} (tab)"))).flatten();
+                *n = crate::ui::wide(&cut.unwrap_or_else(|| lang::text(&name).into_owned()));
+            }
+            let keep = lang::keep();
+            widths = names.iter().map(|n| vui.string_width(ui, n)).collect();
+            keep
+        });
+        let (gap, most) = tab_room(&widths, room);
         for ((t, mut name), mut w) in shown.into_iter().zip(names).zip(widths) {
             if w > most {
                 // letters alone: three dots would take the room of two
@@ -1798,6 +1859,8 @@ impl WndChat {
         let vision = crate::accessibility::current();
         let mut row = (self.lines - 1).max(0);
         let mut i = ChatText::prev(it);
+        // the lines are what was said: never translated, nor measured so
+        let keep = lang::keep();
         let stop = ChatText::prev(self.text.first());
         while i != stop && row >= 0 {
             if let Some(l) = self.text.line(i)
@@ -1841,6 +1904,7 @@ impl WndChat {
             }
             i = ChatText::prev(i);
         }
+        drop(keep);
         self.draw_tabs(vui, ui);
         self.drag_on(dt);
         self.tell_copy();
@@ -2362,6 +2426,8 @@ mod tests {
         for (text, color, want) in [
             ("Ann tells you, 'hi'", rgb(255, 127, 255), Kind::Tells),
             ("You told Ann, 'hi'", rgb(255, 127, 255), Kind::Tells),
+            ("Ann tells you: hi", rgb(255, 127, 255), Kind::Tells),
+            ("You tell Ann: hi", rgb(255, 127, 255), Kind::Tells),
             ("Ann whispers, 'psst'", rgb(255, 127, 255), Kind::Tells),
             ("Ann tells the group: pull", rgb(128, 128, 255), Kind::Group),
             ("Ann tells the raid: pull", rgb(255, 140, 0), Kind::Raid),
@@ -2369,6 +2435,7 @@ mod tests {
             ("[H] Ann tells the raid: hold", rgb(255, 170, 110), Kind::Raid),
             ("**** tells the raid: ready", rgb(255, 140, 0), Kind::Raid),
             ("Ann: the guild's line", rgb(64, 255, 204), Kind::Guild),
+            ("Ann tells the guild: hi", rgb(64, 255, 204), Kind::Guild),
             ("Powerbrick shouts: yrs?", rgb(63, 255, 63), Kind::Shouts),
             ("Ann rolls 42 (1 to 100).", rgb(255, 215, 64), Kind::Rolls),
             ("Ann rolls 42 (1 to 100).", rgb(255, 140, 0), Kind::Rolls),
@@ -2390,6 +2457,14 @@ mod tests {
         assert_eq!(kind_of("Bob: Ann tells the raid: hi", white), Kind::Say);
         assert_eq!(kind_of("Bob tells the group: Ann tells the raid: hi", rgb(128, 128, 255)), Kind::Group);
         assert_eq!(kind_of("Ann tells you, 'hi'", white), Kind::Tells);
+        assert_eq!(kind_of("Ann tells you: hi", white), Kind::Tells);
+        assert_eq!(kind_of("[GM] Ann tells you: hi", white), Kind::Tells);
+        assert_eq!(kind_of("You tell Ann: hi", white), Kind::Tells);
+        // and the same words said, or in a line of no speaker, are no tell
+        assert_eq!(kind_of("Bob: Ann tells you: hi", white), Kind::Say);
+        assert_eq!(kind_of("Bob: you tell Ann: hi", white), Kind::Say);
+        assert_eq!(kind_of("Bob tells the group: Ann tells you: hi", rgb(128, 128, 255)), Kind::Group);
+        assert_eq!(kind_of("You tell the captain your name.", white), Kind::System);
         // petitions 2271 and 5262: a say (or a quick chat's line said) with
         // a combat, loot or experience word in it is a say; the controls:
         // the same words in a line of no speaker are what they were
@@ -2520,6 +2595,22 @@ mod tests {
         assert!(c.set_detached(4, true));
         c.set_tabs(routes, [['\0'; TAB_NAME_MOST]; TABS]);
         assert!(at(c.pane_mut(4).unwrap(), true).is_some(), "its detached pane");
+    }
+
+    /// Text without spaces fills its rows, and no row starts with what ends a
+    /// phrase; a line with spaces alone (the control, and Korean) breaks at
+    /// its last one as the game does. Nothing is lost.
+    #[test]
+    fn chinese_breaks_between_its_letters() {
+        let rows = |line: &str| {
+            let mut t = ChatText::new(30 + 100);
+            t.add_text(&crate::ui::wide(line), [1.0; 4], 0, |s| s.len() as i32 * 10);
+            (0..t.count()).map(|i| String::from_utf16_lossy(&t.line(i).unwrap().text)).collect::<Vec<_>>()
+        };
+        let line = "Wei: \u{4f60}\u{597d}\u{8c01}\u{60f3}\u{4e00}\u{3002}\u{8d77}\u{53bb}";
+        assert_eq!(rows(line), ["Wei: \u{4f60}\u{597d}\u{8c01}\u{60f3}", " \u{4e00}\u{3002}\u{8d77}\u{53bb}"]);
+        assert_eq!(rows("Bob: hello there you"), ["Bob:", " hello", " there you"]);
+        assert_eq!(rows("Min: \u{c548}\u{b155}\u{d558}\u{c138}\u{c694}\u{c548}\u{b155}"), ["Min:", " \u{c548}\u{b155}\u{d558}\u{c138}\u{c694}\u{c548}\u{b155}"]);
     }
 
     /// Ticket 1951: a kind sent to a tab goes there and not to Main; the tab
@@ -2700,6 +2791,7 @@ mod tests {
         routes[Kind::Combat.index()] = 2;
         c.set_tabs(routes, [['\0'; TAB_NAME_MOST]; TABS]);
         c.add_line("You told Ann, 'hi'", tell, 0, width, &[]);
+        c.add_line("You tell Ann: hi", tell, 0, width, &[]);
         c.add_line("Automated reply: Ann has flagged themselves AFK.", tell, 0, width, &[]);
         c.add_line("You hit a rat for 4 damage.", [1.0; 4], 0, width, &[]);
         assert!(c.tabs.unread[1] && c.tabs.unread[2], "both tabs green");
@@ -2724,7 +2816,7 @@ mod tests {
 
         // `/tab` shows a tab by `show_tab`: the same
         assert!(c.show_tab(0));
-        c.add_line("Bob tells you, 'one more'", tell, 0, width, &[]);
+        c.add_line("Bob tells you: one more", tell, 0, width, &[]);
         assert!(c.tabs.told[1]);
         assert!(c.show_tab(1) && !c.tabs.told[1], "/tab puts it out");
 
@@ -3882,6 +3974,8 @@ mod tests {
         assert_eq!(who("Ann: hello there", W).as_deref(), Some("Ann"), "a say");
         assert_eq!(who("Ann shouts: LFG Highpass", shout).as_deref(), Some("Ann"), "a shout");
         assert_eq!(who("Ann tells you, 'hi'", tell).as_deref(), Some("Ann"), "a tell");
+        assert_eq!(who("Ann tells you: hi", tell).as_deref(), Some("Ann"), "a tell as the original worded it");
+        assert_eq!(who("[HC]Ann tells you: hi", tell).as_deref(), Some("Ann"), "its tag left out");
         assert_eq!(who("Ann whispers, 'hi'", tell).as_deref(), Some("Ann"), "a whisper");
         assert_eq!(who("Ann tells the group: pull", group).as_deref(), Some("Ann"), "the group");
         assert_eq!(who("Ann tells the raid: pull", raid).as_deref(), Some("Ann"), "the raid");
@@ -3901,6 +3995,7 @@ mod tests {
         assert_eq!(who("Usage: /tell <name> <text>", W), None, "a notice's word");
         assert_eq!(who("Note: the ferry is late", W), None, "a notice's word");
         assert_eq!(who("You told Ann, 'hi'", tell), None, "the player's own tell");
+        assert_eq!(who("You tell Ann: hi", tell), None, "the player's own tell as the original worded it");
         assert_eq!(who("You: hi", W), None);
         assert_eq!(who("Ann: hello", [1.0, 0.0, 0.0, 1.0]), None, "a say's form in an error's red");
         assert_eq!(who("ann: hello", W), None, "a say's lower-case head");

@@ -133,6 +133,8 @@ pub struct State {
     pub hover: Option<Icon>,
     /// the mouse's button is down on it
     pub down: bool,
+    /// the Group Finder's at the minimap (`skin::finder`): under the mouse, and up
+    pub finder: [bool; 2],
 }
 
 impl State {

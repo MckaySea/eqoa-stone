@@ -2,6 +2,47 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-28 · Group Finder
+
+PC interface only. On servers that have a Group Finder.
+
+- A new window with three tabs. Find a Group lists the groups that need someone: their leader,
+  levels and note, and one click to join or ask. Look for a Group puts you on the list so groups
+  can invite you.
+- Players shows who is looking, with their class and level. Invite them from there.
+- My Group is your own listing: pick who you want for each open spot (a tank, a healer, or just the
+  classes you tick), the levels and a note. Whoever asks to join shows up beside it, with Yes and No.
+- Auto join skips the asking, for you or for your group.
+- Open it with the small icon on the corner of your minimap. A red number on it is how many are
+  waiting for your answer, and a notice tells you when someone new asks.
+- Group Search has a button to it, and it has one back.
+
+## 2026-12-28 · One-Handed Mode, in our look
+
+- The official client can now be played with one hand: Settings, Accessibility, One-Handed Mode.
+  Its buttons and its Actions menu are drawn in Stone and Slate to match everything else. The
+  buttons sit at the left, and you can move and size them like the rest of your screen.
+
+## 2026-12-28 · Also new
+
+- Right-click a player's name and pick Send Mail. The letter opens with their name filled in.
+- Settings has the official client's new rows: Language (ten to download), VR Headset, Stick Dead
+  Zone and Slot Highlight. VR Headset asks you before it turns on.
+- The keys you can now set for single menus open our windows.
+
+## 2026-12-28 · From the official client
+
+- Busy places run faster, and damage numbers move smoothly.
+- Your on-screen pieces remember their places for each shape of window.
+- Other languages' letters show in chat.
+- 64 more camps on the map.
+- Mail from the Who list opens a letter to that player.
+- Fixed: the game could freeze indoors, stand still as lights and water first came up, or hold your
+  moves back in a crowd.
+- The view no longer gets stuck looking down on your character, and D turns right in every camera.
+- "Ignore Guild" stays on when you log in again.
+- Start on a controller opens the Escape menu. The Controls page has a row for Settings.
+
 ## 2026-12-27 · Auction prices on your items
 
 PC interface only.

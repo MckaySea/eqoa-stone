@@ -181,6 +181,7 @@ impl WndOptions {
         o.compact = s.compact;
         o.no_damage = s.no_damage;
         crate::settings::set_client(self.saved_client);
+        crate::settings::drop_one_hand_changes();
         crate::settings::set_binds(self.saved_binds.clone());
         if self.spell_bar_scale_edited {
             crate::hudlayout::set_piece_scale_percent(crate::hudlayout::Piece::SpellBars, self.saved_spell_bar_scale);
@@ -289,7 +290,7 @@ impl WndOptions {
 
     /// An "Off" that has only an "On" beside it; one of several has other names.
     pub(super) fn two_ways(&self, _: &Vui, item: i32) -> bool {
-        !matches!(item, 16 | NPC_DEBUFFS | TEXTURE_FILTERING | GLOW | TRACED_LIGHT | PACK_COMPRESS | CHAT_FADE_DELAY | CHAT_WAKE_ON_MESSAGE | COMPARE_GEAR | ITEM_QUICKBARS | SPELL_BAR_LAYOUT | UTILITY_LAYOUT | COMBAT_TEXT | MOUSEOVER_CAST) && !crate::accessibility::Vision::item(item) && value_paint(item).is_none()
+        !matches!(item, crate::onehand::LAYOUT | VR_HAND | 16 | NPC_DEBUFFS | TEXTURE_FILTERING | GLOW | TRACED_LIGHT | PACK_COMPRESS | CHAT_FADE_DELAY | CHAT_WAKE_ON_MESSAGE | COMPARE_GEAR | ITEM_QUICKBARS | SPELL_BAR_LAYOUT | UTILITY_LAYOUT | COMBAT_TEXT | MOUSEOVER_CAST) && !crate::accessibility::Vision::item(item) && value_paint(item).is_none()
     }
 
     /// What group `g` lists: its pages under their names.
@@ -376,6 +377,25 @@ impl WndOptions {
     pub fn step_pop(&mut self, o: &mut GameOptions, item: i32, d: i32, cues: &mut Vec<i32>, ups: &mut Vec<OptionsUp>) {
         self.choose_pop(item);
         self.change(o, d, cues, ups);
+    }
+
+    /// What is asked before `item` is turned on, for one that is a risk to turn on: the
+    /// question, and its yes.
+    pub fn warned(item: i32) -> Option<(String, &'static str)> {
+        let c = crate::settings::client();
+        match item {
+            VR_HEADSET if !c.vr_headset => Some((format!("VR is an early alpha. {VR_WARNING}"), "Turn It On")),
+            VR_LOCK if !c.vr_lock => Some(("View Lock holds the picture to your head: moving it moves nothing, which can make you feel sick. Turn it off at once if it does.".to_string(), "Turn It On")),
+            _ => None,
+        }
+    }
+
+    /// `item` turned on, its warning taken.
+    pub fn accept_pop(&mut self, o: &mut GameOptions, item: i32, cues: &mut Vec<i32>, ups: &mut Vec<OptionsUp>) {
+        // (the full page's own way: once for the warning, once for yes)
+        while Self::warned(item).is_some() {
+            self.step_pop(o, item, 1, cues, ups);
+        }
     }
 
     /// `item` done, as ✕ does it.

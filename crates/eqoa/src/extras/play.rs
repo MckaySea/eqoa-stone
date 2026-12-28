@@ -173,7 +173,7 @@ impl Play {
             self.cues.push(Cue::Ui(11));
             return true;
         }
-        if self.mode == 0 && self.guilds_typed(k) {
+        if self.mode == 0 && (self.guilds_typed(k) || self.grouper_typed(k)) {
             return true;
         }
         if self.mode == 0 && self.floats.typing_in() == Some(crate::floats::Win::Find) {
@@ -573,7 +573,7 @@ impl Play {
         self.cues.push(Cue::Ui(13));
         // whoever it was may have gone since
         let id = m.id.filter(|&id| self.sees_entity(id));
-        if id.is_none() && !matches!(act, Act::Message | Act::Buddy | Act::Ignore) {
+        if id.is_none() && !matches!(act, Act::Message | Act::Mail | Act::Buddy | Act::Ignore) {
             self.add_chat_here(format!("{} is no longer in view.", m.name), [1.0, 0.25, 0.25, 1.0]);
             return;
         }
@@ -584,6 +584,7 @@ impl Play {
         };
         match (act, id) {
             (Act::Message, _) => self.tell_to(&m.name),
+            (Act::Mail, _) => self.write_to(&m.name),
             (Act::Buddy, _) => self.befriend(&m.name),
             (Act::Ignore, _) => self.session.send(&crate::social::Ignore::add(&m.name)),
             (Act::Target, Some(id)) => aim(self, id),

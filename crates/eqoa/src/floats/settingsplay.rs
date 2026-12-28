@@ -114,6 +114,11 @@ impl Play {
                     self.floats.settings.choose(n);
                     cues.push(11);
                 }
+                Do::Step(item, _) if crate::options::WndOptions::warned(item).is_some() => {
+                    let Some((words, yes)) = crate::options::WndOptions::warned(item) else { continue };
+                    self.floats.ask = Some(Ask { words, answers: vec![(yes.into(), Answer::Accept(item)), ("Never Mind".into(), Answer::Keep)] });
+                    cues.push(15);
+                }
                 Do::Step(item, by) => {
                     w.step_pop(o, item, by, &mut cues, &mut ups);
                     self.floats.settings.hearing = item == BATTLE;
@@ -169,6 +174,13 @@ impl Play {
     pub(super) fn clear_bind(&mut self, row: usize) {
         let mut cues = Vec::new();
         self.options_wnd.controls_pop(true).unbind(row, &mut cues);
+        self.cues.extend(cues.into_iter().map(Cue::Ui));
+    }
+
+    pub(super) fn accept_setting(&mut self, item: i32) {
+        let (mut cues, mut ups) = (Vec::new(), Vec::new());
+        self.options_wnd.accept_pop(&mut self.options, item, &mut cues, &mut ups);
+        self.option_ups(ups);
         self.cues.extend(cues.into_iter().map(Cue::Ui));
     }
 

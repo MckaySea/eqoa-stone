@@ -272,3 +272,22 @@
 440 First Person Body
 507 Were Form Armor
 510 LFG
+680 One-Handed Mode
+681 Smart Button
+682 Smart Button Uses
+683 Heal Below
+684 Starts the Attack
+685 Go To Target Stops
+686 On-Screen Buttons
+687 On-Screen Button Size
+688 Chat History Key
+520 Language
+521 Auto Download
+296 Slot Highlight
+295 Stick Dead Zone
+530 VR Headset
+531 Snap Turn
+532 Motion Controllers
+550 View Lock
+551 Voice Commands
+533 Fill Window

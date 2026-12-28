@@ -119,7 +119,7 @@ fn emblem(r: &mut UiRaster, white: usize, class: Option<i32>) {
 }
 
 /// Where a class's emblem is on the UI's sheet (texels x, y, w, h).
-pub(super) fn class_emblem(class: i32) -> Option<[f32; 4]> {
+pub(crate) fn class_emblem(class: i32) -> Option<[f32; 4]> {
     // warrior, ranger, paladin, shadowknight, monk, bard, rogue, druid,
     // shaman, cleric, magician, necromancer, enchanter, wizard, alchemist
     Some(match class {

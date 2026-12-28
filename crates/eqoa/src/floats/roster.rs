@@ -25,6 +25,8 @@ pub enum Deed {
     /// Find a Guild, and on it who has applied to the player's own (`guilds`)
     Find,
     Applicants,
+    /// the Group Finder, on a server that has one (`grouper`)
+    Finder,
 }
 
 impl Deed {
@@ -43,12 +45,13 @@ impl Deed {
             Deed::Refresh => "Refresh",
             Deed::Find => crate::guildfinder::TITLE,
             Deed::Applicants => "Applicants",
+            Deed::Finder => crate::groupfinder::TITLE,
         }
     }
 
     /// Done to a row, not to the list.
     pub fn needs_one(self) -> bool {
-        !matches!(self, Deed::Add | Deed::Recruit | Deed::Refresh | Deed::Find | Deed::Applicants)
+        !matches!(self, Deed::Add | Deed::Recruit | Deed::Refresh | Deed::Find | Deed::Applicants | Deed::Finder)
     }
 }
 
@@ -59,7 +62,7 @@ pub fn deeds(w: Win) -> &'static [Deed] {
         Win::Ignore => &[Deed::Remove, Deed::Add],
         Win::Guild => &[Deed::Message, Deed::Invite, Deed::Promote, Deed::Demote, Deed::Remove, Deed::Recruit, Deed::Find],
         Win::Who => &[Deed::Message, Deed::Invite, Deed::Befriend, Deed::Refresh],
-        Win::Group => &[Deed::Message, Deed::Invite, Deed::Befriend],
+        Win::Group => &[Deed::Message, Deed::Invite, Deed::Befriend, Deed::Finder],
         _ => &[],
     }
 }

@@ -23,6 +23,8 @@ const FIXTURE_SPELLS: [(&str, i64, i64, i64, i64, i64, i64, i64); 8] = [
 mod pc_window_test;
 #[path = "resized_hud_test.rs"]
 mod resized_hud_test;
+#[path = "language_shots_test.rs"]
+mod language_shots_test;
 #[path = "bag_view_test.rs"]
 mod bag_view_test;
 #[path = "modern_ui_test.rs"]
@@ -75,6 +77,16 @@ pub(super) fn fixture_play() -> Play {
     p.add_chat("Offline fixture: mixed-class spell examples, not a player loadout.".into(), [1.0; 4]);
     p.add_chat("Friend: Ready for adventure?".into(), [1.0; 4]);
     p
+}
+
+/// Whether the disc `fixture_play`'s tables come from is here: a build
+/// machine has none, and a test that is not its own shot then skips.
+pub(super) fn has_disc() -> bool {
+    let here = crate::disc(None).is_ok();
+    if !here {
+        eprintln!("SKIP: no disc (EQOA_ISO)");
+    }
+    here
 }
 
 pub(super) fn offline_assets() -> (esf::Library, crate::viewer::Source, std::path::PathBuf) {

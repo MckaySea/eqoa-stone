@@ -297,7 +297,7 @@ pub fn save_waypoints(w: &[(i32, [f32; 2])]) -> bool {
 // ---- the HUD's pieces where the player put them (`hudlayout`) ---------------------------
 
 /// The HUD's layout as this window keeps it (`hud.opt`, window n's
-/// `hud-<n>.opt`): `hudlayout::Layout::to_text`'s lines, empty when nothing
+/// `hud-<n>.opt`): `hudlayout::Shapes::to_text`'s lines, empty when nothing
 /// was moved. The client's own, kept the moment a drag ends or Reset HUD is
 /// chosen, never sent anywhere.
 pub fn hud_layout() -> String {
@@ -444,6 +444,17 @@ pub fn store_write(name: &str, b: &[u8]) -> Result<(), String> {
 /// the quest guide's).
 pub fn auto_cast_file() -> String {
     store::read(crate::autocast::FILE).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+}
+
+/// A file of One-Handed Mode's in play (`onehandplay`).
+pub fn one_hand_file(name: &str) -> String {
+    store::read(name).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+}
+
+pub fn save_one_hand_file(name: &str, text: &str) {
+    if let Err(e) = store::write(name, text.as_bytes()) {
+        crate::say(&format!("{name} was not kept: {e}"));
+    }
 }
 
 /// Keeps the auto slots' file: whether it was kept.
@@ -866,8 +877,9 @@ pub mod transfer {
 
     /// The other rows that name this device's own hardware, kept as they are
     /// as the graphics are: Output Device (Other > Sound), a sound device by
-    /// its name, which another computer does not have.
-    pub const DEVICE_KEYS: [&str; 1] = ["output"];
+    /// its name, which another computer does not have, and the VR Headset
+    /// page's.
+    pub const DEVICE_KEYS: [&str; 7] = ["output", "vr_headset", "snap_turn", "vr_hand", "vr_lock", "vr_voice", "vr_fill"];
 
     /// A line of `ClientOptions::to_text` that is a graphics row's, or a
     /// `DEVICE_KEYS` row's.
@@ -903,7 +915,7 @@ pub mod transfer {
         /// These settings with the lines every window keeps for itself
         /// (`rows_text` leaves them out) and the `DEVICE_KEYS` rows `device`'s.
         fn with_window_lines(self, d: ClientOptions) -> ClientOptions {
-            ClientOptions { controller: d.controller, slow_unfocused: d.slow_unfocused, capture: d.capture, background_sound: d.background_sound, update_notices: d.update_notices, output: d.output, ..self }
+            ClientOptions { controller: d.controller, slow_unfocused: d.slow_unfocused, capture: d.capture, background_sound: d.background_sound, update_notices: d.update_notices, language: d.language, language_auto: d.language_auto, output: d.output, vr_headset: d.vr_headset, snap_turn: d.snap_turn, vr_hand: d.vr_hand, vr_lock: d.vr_lock, vr_voice: d.vr_voice, vr_fill: d.vr_fill, ..self }
         }
     }
 
@@ -942,7 +954,7 @@ pub mod transfer {
         }
         if kind == Kind::Keys {
             // even the defaults' (no text): the code then puts the defaults back
-            out.push(("keys", super::binds().to_text().into_bytes()));
+            out.push(("keys", super::own_binds().to_text().into_bytes()));
         }
         if matches!(kind, Kind::Options | Kind::Keys) {
             return out;
@@ -977,7 +989,7 @@ pub mod transfer {
             }
         }
         if kind == Kind::Account {
-            let keys = super::binds().to_text();
+            let keys = super::own_binds().to_text();
             if !keys.is_empty() || store::read(super::KEYS_FILE).is_some() {
                 out.push(("keys", keys.into_bytes()));
             }
@@ -1028,8 +1040,8 @@ pub mod transfer {
                     Some(Keep::Client(if code { c.with_interface(device) } else { c }))
                 }
                 ("interface", Some(t)) => Some(Keep::Client(device.with_interface(ClientOptions::from_text(t)))),
-                ("hud", Some(t)) => Some(Keep::Both("hud", crate::hudlayout::Layout::from_text(t).to_text())),
-                ("hud-pc", Some(t)) => Some(Keep::Both("hud-pc", crate::hudlayout::Layout::from_text(t).to_text())),
+                ("hud", Some(t)) => Some(Keep::Both("hud", crate::hudlayout::clean_text(t))),
+                ("hud-pc", Some(t)) => Some(Keep::Both("hud-pc", crate::hudlayout::clean_text(t))),
                 ("windows-pc", Some(t)) => Some(Keep::Both("windows-pc", crate::pcwindows::kept_text(t))),
                 ("windows-controller", Some(t)) => Some(Keep::Both("windows-controller", crate::pcwindows::kept_text(t))),
                 ("interface-pc", Some(t)) => Some(Keep::Both("interface-pc", ClientOptions::default().with_interface(ClientOptions::from_text(t)).to_text())),
@@ -1064,7 +1076,7 @@ pub mod transfer {
                 Keep::Shared(file, text) => store::write(file, text.as_bytes()),
                 Keep::Keys(b) => store::write(super::KEYS_FILE, b.to_text().as_bytes()).map(|_| {
                     super::BINDS_KEPT.with(|k| *k.borrow_mut() = Some(b.clone()));
-                    super::set_binds(b);
+                    super::set_own_binds(b);
                 }),
             };
             if let Err(e) = r {
@@ -1251,11 +1263,61 @@ thread_local! {
     /// The keys and buttons as keys.opt had them when this window last read
     /// or wrote it (`save_binds`).
     static BINDS_KEPT: std::cell::RefCell<Option<crate::binds::Binds>> = const { std::cell::RefCell::new(None) };
+    /// The one-handed layouts' keys and buttons (`onehand`), each read the
+    /// first time it is on, and as its own file had them: the player's own
+    /// above are never touched by them.
+    static ONE_HAND: std::cell::RefCell<Vec<OneHandBinds>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// `f` over the keys and buttons now: what was kept (`keys.opt`), as the
-/// Controls page changed them since.
+struct OneHandBinds {
+    layout: crate::onehand::Layout,
+    now: crate::binds::Binds,
+    kept: crate::binds::Binds,
+}
+
+/// `f` over layout `l`'s set: its file's, or the layout as it comes.
+fn with_one_hand<R>(l: crate::onehand::Layout, f: impl FnOnce(&mut OneHandBinds) -> R) -> R {
+    ONE_HAND.with(|c| {
+        let mut c = c.borrow_mut();
+        let at = c.iter().position(|o| o.layout == l).unwrap_or_else(|| {
+            let b = store::read(&l.file()).map_or_else(|| crate::onehand::preset(l), |b| crate::binds::Binds::from_text(&String::from_utf8_lossy(&b)));
+            c.push(OneHandBinds { layout: l, kept: b.clone(), now: b });
+            c.len() - 1
+        });
+        f(&mut c[at])
+    })
+}
+
+/// Cancel's half for the keys not worked now: every layout's as its file has
+/// it, and the player's own as they were kept.
+pub fn drop_one_hand_changes() {
+    if let Some(kept) = BINDS_KEPT.with(|k| k.borrow().clone()) {
+        BINDS.with(|b| *b.borrow_mut() = Some(kept));
+    }
+    ONE_HAND.with(|c| c.borrow_mut().iter_mut().for_each(|o| o.now = o.kept.clone()));
+}
+
+/// `f` over the keys and buttons now: a one-handed layout's while one is on
+/// (`onehand`), else the player's own (`with_own_binds`).
 pub fn with_binds<R>(f: impl FnOnce(&crate::binds::Binds) -> R) -> R {
+    match client().onehand.layout {
+        l if l.on() => with_one_hand(l, |o| f(&o.now)),
+        _ => with_own_binds(f),
+    }
+}
+
+/// `f` over the keys and buttons the player's hand works now: as `with_binds`,
+/// but with the options up those they were opened with (`onehand::hand`).
+pub fn with_hand_binds<R>(f: impl FnOnce(&crate::binds::Binds) -> R) -> R {
+    match crate::onehand::hand() {
+        l if l.on() => with_one_hand(l, |o| f(&o.now)),
+        _ => with_own_binds(f),
+    }
+}
+
+/// `f` over the player's own keys and buttons: what was kept (`keys.opt`), as
+/// the Controls page changed them since.
+fn with_own_binds<R>(f: impl FnOnce(&crate::binds::Binds) -> R) -> R {
     BINDS.with(|c| {
         let mut c = c.borrow_mut();
         let b = c.get_or_insert_with(|| {
@@ -1277,7 +1339,14 @@ pub fn with_binds<R>(f: impl FnOnce(&crate::binds::Binds) -> R) -> R {
 /// sound never puts back the keys it read at its start over the ones another
 /// window saved since.
 fn save_binds() -> Result<(), String> {
-    let now = binds();
+    ONE_HAND.with(|c| {
+        for o in c.borrow_mut().iter_mut().filter(|o| o.now != o.kept) {
+            store::write(&o.layout.file(), o.now.to_text().as_bytes())?;
+            o.kept = o.now.clone();
+        }
+        Ok::<(), String>(())
+    })?;
+    let now = own_binds();
     if BINDS_KEPT.with(|k| k.borrow().as_ref() == Some(&now)) {
         return Ok(());
     }
@@ -1291,9 +1360,26 @@ pub fn binds() -> crate::binds::Binds {
     with_binds(Clone::clone)
 }
 
-/// Changes them (the Controls page, as it moves them); kept only by Save
-/// Changes (`save`).
+/// The player's own, a one-handed layout on or not: what is saved to the
+/// account and shared.
+pub fn own_binds() -> crate::binds::Binds {
+    with_own_binds(Clone::clone)
+}
+
+/// Changes them (the Controls page, as it moves them): the one-handed
+/// layout's while one is on. Kept only by Save Changes (`save`).
 pub fn set_binds(b: crate::binds::Binds) {
+    match client().onehand.layout {
+        l if l.on() => {
+            #[cfg(target_arch = "wasm32")]
+            crate::web::mouse_sides(crate::binds::sides_bound(&b));
+            with_one_hand(l, |o| o.now = b);
+        }
+        _ => set_own_binds(b),
+    }
+}
+
+fn set_own_binds(b: crate::binds::Binds) {
     #[cfg(target_arch = "wasm32")]
     crate::web::mouse_sides(crate::binds::sides_bound(&b));
     BINDS.with(|c| *c.borrow_mut() = Some(b));
@@ -1517,6 +1603,8 @@ pub struct ClientOptions {
     /// the Stone UI's own (hook)
     pub stone: StoneOptions,
     pub vision: crate::accessibility::Vision,
+    /// One-Handed Mode (Extended > Accessibility > One-Handed, `onehand`)
+    pub onehand: crate::onehand::Settings,
     /// The selected interface, independent of the last device that sent input.
     pub pc_mode: bool,
     /// Visible ten-slot shortcut rows in the PC layout, independent of spell memorization capacity.
@@ -1559,6 +1647,29 @@ pub struct ClientOptions {
     /// client's A and D as they were. The keyboard's only: a controller's
     /// left stick is the game's.
     pub ad_turn: bool,
+    /// VR Headset (Extended > System, Windows'): the game drawn in a VR
+    /// headset from its next start (`vr::headset::open`; `EQOA_VR` 1 or 0
+    /// goes before it). Off by default.
+    pub vr_headset: bool,
+    /// Snap Turn: how far a push of the camera's stick or a turning key turns
+    /// at once in the headset, `SNAP_TURNS`' degrees (`vr::snap`); 0 Smooth,
+    /// as on the screen.
+    pub snap_turn: u8,
+    /// Motion Controllers: the hand that points in the headset, or none
+    /// (`vr::hands`).
+    pub vr_hand: crate::vr::hands::Main,
+    /// View Lock: the headset's picture held to the head, whose moves then
+    /// turn nothing (`vr::lock`). Off by default.
+    pub vr_lock: bool,
+    /// Voice Commands: the voice button held, a phrase of a fixed list does
+    /// what its key does in the headset (`vr::voice`). Off by default, and no
+    /// microphone opened.
+    pub vr_voice: bool,
+    /// Fill Window: the desktop window filled with the left eye's picture, its
+    /// edges past the window's, rather than all of it between black bars
+    /// (`vr::headset::Headset::show_world`). On by default; what the headset
+    /// shows is the same either way.
+    pub vr_fill: bool,
     /// First Person Body (Heirloom ticket 4021: "see your arms and
     /// weapons in first person"): in first person the player's own body
     /// drawn, its head left out, with what its hands hold
@@ -1932,6 +2043,10 @@ pub struct ClientOptions {
     /// forward would go (`walker::move_stick_matched`). Off by default; the
     /// server's `qol::AUTO_CAST` turns it off with the automation.
     pub strafe_match: bool,
+    /// Stick Dead Zone (petition 7358, a stick that drifts): the percent of a
+    /// controller stick's travel ignored, one of `input::DEAD_ZONES`; 0 the
+    /// client's own (`input::STICK_DEAD_ZONE`).
+    pub stick_dead_zone: u8,
     /// Minimap Colors (Heirloom petition 3092, `minimapcolor`): each role's
     /// square colour, `numcolor::PALETTE`'s place from 1, 0 the name's
     /// colour; `minimapcolor::DEFAULTS` until chosen.
@@ -2011,6 +2126,11 @@ pub struct ClientOptions {
     /// icons always whole (`hudmenu::HudMenus::draw_stacked`). 100 by default,
     /// the frames as before.
     pub spell_bar_opacity: u8,
+    /// Slot Highlight (petition 7366, "Yellow is kinda hard to see
+    /// sometimes"): the colour of the outline round the chosen slot of the
+    /// Stacked Spell Bars and the Utility Bars, `numcolor::PALETTE`'s place
+    /// from 1, 0 the gold it always was (`hudmenu::SLOT_GOLD`).
+    pub slot_highlight: crate::numcolor::Choice,
     /// Spell Bar Layout (the server owner, 2026-11-18: "When players turn on
     /// 4 they need to be able to stack 4 spell bars, or 2 columns of 2, side
     /// by side"): with Ability Bars at 3 or 4, the stacked bars in one column
@@ -2155,6 +2275,11 @@ pub struct ClientOptions {
     /// is told again at each login (`Play::tell_shouts`) and any shout it
     /// still sends is dropped (`chat::is_shout`). Each window its own.
     pub shouts: bool,
+    /// The guild's chat heard: the game's Restore Guild (true) and Ignore
+    /// Guild (false), the quick chat's and the start menu's (0x0B05100C, Live
+    /// petition 7671), kept as `shouts` is and told at each login
+    /// (`Play::tell_guild_chat`); what the guild says all the same is dropped.
+    pub guild_chat: bool,
     /// Update Notices, one setting for every window: on, the game tells the
     /// player in a notice at the top of the screen once a newer build is in
     /// place, Restart now or Later (`update::Offer`); off, it never does, and
@@ -2162,6 +2287,12 @@ pub struct ClientOptions {
     /// before the title, as ever). A page's Reload notice the same
     /// (`web/main.js`).
     pub update_notices: bool,
+    /// Language, one for every window: its code (`lang::LANGUAGES`), "en" the
+    /// game's own words. Taken as the client starts (`language::start`).
+    pub language: &'static str,
+    /// Auto Download, one for every window: a start in a language looks for
+    /// its file, or a newer one (`langpack::open`). Off, only a pick does.
+    pub language_auto: bool,
     /// Mipmaps: on, the textures' mip levels sampled as the GS samples them
     /// (`render::gs_lod_k`: the level by depth, blended), which is how the
     /// game is drawn; off, every texel off the base level, sharper and
@@ -2639,6 +2770,7 @@ impl Default for ClientOptions {
         ClientOptions {
             stone: Default::default(),
             vision: Default::default(),
+            onehand: Default::default(),
             pc_mode: false,
             pc_action_rows: 4,
             pc_cursor: Default::default(),
@@ -2723,6 +2855,7 @@ impl Default for ClientOptions {
             merc_raid: true,
             coach_talk: false,
             strafe_match: false,
+            stick_dead_zone: 0,
             minimap_colors: crate::minimapcolor::DEFAULTS,
             minimap_spells_mine: false,
             hud_scale: 100,
@@ -2743,6 +2876,7 @@ impl Default for ClientOptions {
             stacked_bars: false,
             second_item_bar: false,
             spell_bar_opacity: 100,
+            slot_highlight: 0,
             spell_bar_layout: crate::hudmenu::Layout::Stacked,
             utility_layout: crate::hudmenu::UtilityLayout::UpperLeft,
             chat_tabs: crate::chat::ROUTES,
@@ -2770,7 +2904,10 @@ impl Default for ClientOptions {
             art: esf::Era::Frontiers,
             vsync: true,
             shouts: true,
+            guild_chat: true,
             update_notices: true,
+            language: "en",
+            language_auto: true,
             text: render::ui::TextFilter::Sharp,
             mipmaps: true,
             flora: SHARE_FULL,
@@ -2806,6 +2943,12 @@ impl Default for ClientOptions {
             traced_light: 0,
             dark_places: 0,
             traced_reflections: false,
+            vr_headset: false,
+            snap_turn: SNAP_TURN_DEFAULT,
+            vr_hand: Default::default(),
+            vr_lock: false,
+            vr_voice: false,
+            vr_fill: true,
             shadow_distance: SHADOW_DISTANCE_GAME,
             fov: FOV_GAME,
             max_brightness: MAX_BRIGHTNESS_MAX,
@@ -2854,6 +2997,7 @@ impl ClientOptions {
     pub fn to_text(self) -> String {
         let mut s = format!("lod={}\nbrightness={}\ncamera_distance={}\n", if self.lod { "on" } else { "off" }, self.brightness, self.camera_distance);
         self.vision.save(&mut s);
+        self.onehand.save(&mut s);
         self.stone.save(&mut s);
         if self.pc_mode { s.push_str("ui_mode=pc\n"); }
         self.pc_cursor.write(&mut s);
@@ -3144,6 +3288,9 @@ impl ClientOptions {
         if self.strafe_match {
             s.push_str("strafe_speed=forward\n");
         }
+        if self.stick_dead_zone != 0 {
+            s.push_str(&format!("stick_dead_zone={}\n", self.stick_dead_zone));
+        }
         if self.minimap_spells_mine {
             s.push_str("minimap_spells=mine\n");
         }
@@ -3179,6 +3326,9 @@ impl ClientOptions {
         }
         if self.spell_bar_opacity != 100 {
             s.push_str(&format!("spell_bar_opacity={}\n", self.spell_bar_opacity));
+        }
+        if let Some(p) = crate::numcolor::paint(self.slot_highlight) {
+            s.push_str(&format!("slot_highlight={}\n", p.key));
         }
         // Spell Bar Layout only when not Stacked
         if self.spell_bar_layout != crate::hudmenu::Layout::Stacked {
@@ -3261,11 +3411,21 @@ impl ClientOptions {
         if !self.vsync {
             s.push_str("vsync=off\n");
         }
+        if !self.guild_chat {
+            s.push_str("guild_chat=off\n");
+        }
         if !self.shouts {
             s.push_str("shouts=off\n");
         }
         if !self.update_notices {
             s.push_str("update_notices=off\n");
+        }
+        // Language only when not English
+        if self.language != "en" {
+            s.push_str(&format!("language={}\n", self.language));
+        }
+        if !self.language_auto {
+            s.push_str("language_auto=off\n");
         }
         if self.text == render::ui::TextFilter::Smooth {
             s.push_str("text=smooth\n");
@@ -3395,6 +3555,29 @@ impl ClientOptions {
         if self.dark_places == 1 {
             s.push_str("dark_places=torches\n");
         }
+        // VR Headset only when on, Snap Turn only when not the default
+        if self.vr_headset {
+            s.push_str("vr_headset=on\n");
+        }
+        match self.snap_turn {
+            SNAP_TURN_DEFAULT => {}
+            0 => s.push_str("snap_turn=smooth\n"),
+            d => s.push_str(&format!("snap_turn={d}\n")),
+        }
+        match self.vr_hand {
+            crate::vr::hands::Main::Right => {}
+            crate::vr::hands::Main::Left => s.push_str("vr_hand=left\n"),
+            crate::vr::hands::Main::Off => s.push_str("vr_hand=off\n"),
+        }
+        if self.vr_lock {
+            s.push_str("vr_lock=on\n");
+        }
+        if self.vr_voice {
+            s.push_str("vr_voice=on\n");
+        }
+        if !self.vr_fill {
+            s.push_str("vr_fill=off\n");
+        }
         // Traced Reflections only when on
         if self.traced_reflections {
             s.push_str("traced_reflections=on\n");
@@ -3493,6 +3676,7 @@ impl ClientOptions {
             match (k.trim(), v.trim()) {
                 (k, v) if c.stone.read(k, v) || c.channel_line(k, v) => {}
                 (key, value) if key.starts_with("vision.") => c.vision.load(&key[7..], value),
+                (key, value) if key.starts_with("onehand.") => c.onehand.load(&key[8..], value),
                 ("ui_mode", "pc") => c.pc_mode = true,
                 ("mouse_cursor", v) => c.pc_cursor.load_style(v),
                 ("cursor_size", v) => c.pc_cursor.load_size(v),
@@ -3546,6 +3730,20 @@ impl ClientOptions {
                 ("screen_shake", "off") => c.screen_shake = false,
                 ("ad_keys", "turn") => c.ad_turn = true,
                 ("ad_keys", "strafe") => c.ad_turn = false,
+                ("vr_headset", "on") => c.vr_headset = true,
+                ("vr_headset", "off") => c.vr_headset = false,
+                ("vr_hand", "left") => c.vr_hand = crate::vr::hands::Main::Left,
+                ("vr_hand", "off") => c.vr_hand = crate::vr::hands::Main::Off,
+                ("vr_lock", "on") => c.vr_lock = true,
+                ("vr_voice", "on") => c.vr_voice = true,
+                ("vr_fill", "on") => c.vr_fill = true,
+                ("vr_fill", "off") => c.vr_fill = false,
+                ("snap_turn", "smooth") => c.snap_turn = 0,
+                ("snap_turn", v) => {
+                    if let Some(d) = v.parse::<u8>().ok().filter(|d| *d != 0 && SNAP_TURNS.contains(d)) {
+                        c.snap_turn = d;
+                    }
+                }
                 ("first_person_body", "on") => c.first_person_body = true,
                 ("combat_text", v) if crate::damage::Layout::from_key(v).is_some() => c.combat_text = crate::damage::Layout::from_key(v).unwrap_or_default(),
                 ("first_person_body", "off") => c.first_person_body = false,
@@ -3557,10 +3755,15 @@ impl ClientOptions {
                 ("background_sound", "off") => c.background_sound = false,
                 ("vsync", "on") => c.vsync = true,
                 ("vsync", "off") => c.vsync = false,
+                ("guild_chat", "on") => c.guild_chat = true,
+                ("guild_chat", "off") => c.guild_chat = false,
                 ("shouts", "on") => c.shouts = true,
                 ("shouts", "off") => c.shouts = false,
                 ("update_notices", "on") => c.update_notices = true,
                 ("update_notices", "off") => c.update_notices = false,
+                ("language", v) => c.language = lang::language(v).map_or("en", |l| l.code),
+                ("language_auto", "on") => c.language_auto = true,
+                ("language_auto", "off") => c.language_auto = false,
                 ("raid_list", "on") => c.raid_list = true,
                 ("raid_list", "off") => c.raid_list = false,
                 ("pet_effects", "on") => c.pet_effects = true,
@@ -3676,6 +3879,7 @@ impl ClientOptions {
                 ("merc_raid", v @ ("shown" | "hidden")) => c.merc_raid = v == "shown",
                 ("coach_talk", v) => c.coach_talk = v == "on",
                 ("strafe_speed", v) => c.strafe_match = v == "forward",
+                ("stick_dead_zone", v) => c.stick_dead_zone = v.parse().ok().filter(|p| crate::input::DEAD_ZONES.contains(p)).unwrap_or(0),
                 ("minimap_spells", v) => c.minimap_spells_mine = v == "mine",
                 (k, v) if k.starts_with("minimap_color.") => {
                     let row = crate::minimapcolor::KEYS.iter().position(|&r| r == &k["minimap_color.".len()..]);
@@ -3717,6 +3921,7 @@ impl ClientOptions {
                 ("stacked_bars", "off") => c.stacked_bars = false,
                 ("second_item_bar", "on") => c.second_item_bar = true,
                 ("second_item_bar", "off") => c.second_item_bar = false,
+                ("slot_highlight", v) => c.slot_highlight = crate::numcolor::from_key(v).unwrap_or(0),
                 ("spell_bar_opacity", v) => {
                     if let Some(o) = v.parse::<u8>().ok().filter(|o| *o <= 100 && o % 10 == 0) {
                         c.spell_bar_opacity = o;
@@ -4031,9 +4236,10 @@ impl ClientOptions {
 impl ClientOptions {
     /// A later window's own file (`client-<n>.opt`): the Extended page's rows,
     /// the lines the windows share (Controller Focus, Capture Controller,
-    /// Sound in Background, Update Notices) left to client.opt.
+    /// Sound in Background, Update Notices, Language, Auto Download) left to
+    /// client.opt.
     fn rows_text(self) -> String {
-        ClientOptions { controller: [Focus::Auto; crate::multibox::PLACES], slow_unfocused: [true; crate::multibox::PLACES], capture: false, background_sound: true, update_notices: true, ..self }.to_text()
+        ClientOptions { controller: [Focus::Auto; crate::multibox::PLACES], slow_unfocused: [true; crate::multibox::PLACES], capture: false, background_sound: true, update_notices: true, language: "en", language_auto: true, ..self }.to_text()
     }
 }
 
@@ -4049,7 +4255,7 @@ fn read_client() -> ClientOptions {
     let shared = read_shared();
     let me = place();
     match settings_read("client").or_else(|| store::read(&own_file("client", me)).filter(|_| me > 0)) {
-        Some(b) => ClientOptions { controller: shared.controller, slow_unfocused: shared.slow_unfocused, capture: shared.capture, background_sound: shared.background_sound, update_notices: shared.update_notices, ..ClientOptions::from_text(&String::from_utf8_lossy(&b)) },
+        Some(b) => ClientOptions { controller: shared.controller, slow_unfocused: shared.slow_unfocused, capture: shared.capture, background_sound: shared.background_sound, update_notices: shared.update_notices, language: shared.language, language_auto: shared.language_auto, ..ClientOptions::from_text(&String::from_utf8_lossy(&b)) },
         None => shared,
     }
 }
@@ -4217,13 +4423,15 @@ fn write_client(mine: ClientOptions) -> Result<(), String> {
     shared.capture = mine.capture;
     shared.background_sound = mine.background_sound;
     shared.update_notices = mine.update_notices;
+    shared.language = mine.language;
+    shared.language_auto = mine.language_auto;
     if me == 0 {
         store::write(CLIENT_FILE, ClientOptions { controller: shared.controller, slow_unfocused: shared.slow_unfocused, ..mine }.to_text().as_bytes())?;
     } else {
         store::write(&own_file("client", me), mine.rows_text().as_bytes())?;
         store::write(CLIENT_FILE, shared.to_text().as_bytes())?;
     }
-    FILE_SHARED.with(|f| f.set(Some((shared.capture, shared.background_sound, shared.update_notices))));
+    FILE_SHARED.with(|f| f.set(Some((shared.capture, shared.background_sound, shared.update_notices, shared.language, shared.language_auto))));
     settings_write("client", mine.rows_text().as_bytes())
 }
 
@@ -4244,8 +4452,9 @@ thread_local! {
     /// Whether this window is not the one in front (`set_in_back`, natively).
     static IN_BACK: Cell<bool> = const { Cell::new(false) };
     /// What the windows share as `client.opt` last had it (`look_shared`):
-    /// Capture Controller, Sound in Background and Update Notices.
-    static FILE_SHARED: Cell<Option<(bool, bool, bool)>> = const { Cell::new(None) };
+    /// Capture Controller, Sound in Background, Update Notices, Language and
+    /// Auto Download.
+    static FILE_SHARED: Cell<Option<(bool, bool, bool, &'static str, bool)>> = const { Cell::new(None) };
 }
 
 /// The client's settings now: what this window kept (`read_client`), as the
@@ -4263,7 +4472,7 @@ fn kept_client() -> ClientOptions {
         _ => {
             let v = read_client();
             c.set(Some((me, v)));
-            FILE_SHARED.with(|f| f.set(Some((v.capture, v.background_sound, v.update_notices))));
+            FILE_SHARED.with(|f| f.set(Some((v.capture, v.background_sound, v.update_notices, v.language, v.language_auto))));
             v
         }
     })
@@ -4646,8 +4855,14 @@ pub fn screen_shake() -> bool {
 
 /// A/D Keys now: true when A and D turn (`ClientOptions::ad_turn`).
 pub fn ad_turn() -> bool {
-    client().ad_turn
+    let c = client();
+    // a one-handed layout's camera has no hand of its own (`onehand`)
+    c.ad_turn || c.onehand.layout.keyboard()
 }
+
+/// Snap Turn's choices in the row's order, in degrees; 0 Smooth.
+pub const SNAP_TURNS: [u8; 3] = [0, 30, 45];
+pub const SNAP_TURN_DEFAULT: u8 = 30;
 
 /// VSync now: the player's natively, always on in a page (the browser
 /// paces its frames).
@@ -5262,7 +5477,8 @@ pub fn toggle_dps_merc_rows() {
 }
 
 /// What the windows share as another window saved it (Capture Controller,
-/// Sound in Background, Update Notices): `client.opt`'s, each taken when it changed since
+/// Sound in Background, Update Notices, Language, Auto Download):
+/// `client.opt`'s, each taken when it changed since
 /// this window last looked (`multibox::seat`'s look, twice a second), so a
 /// change saved in one window reaches the others while they run; this
 /// window's own change, not saved yet, stands until then. The other settings
@@ -5270,7 +5486,7 @@ pub fn toggle_dps_merc_rows() {
 pub fn look_shared() {
     let Some(b) = store::read(CLIENT_FILE) else { return };
     let file = ClientOptions::from_text(&String::from_utf8_lossy(&b));
-    let kept = (file.capture, file.background_sound, file.update_notices);
+    let kept = (file.capture, file.background_sound, file.update_notices, file.language, file.language_auto);
     let _ = client();
     let Some(last) = FILE_SHARED.with(|f| f.replace(Some(kept))) else { return };
     let mut c = client();
@@ -5285,6 +5501,14 @@ pub fn look_shared() {
     if last.2 != kept.2 {
         c.update_notices = kept.2;
         crate::say(&format!("update: Update Notices {} (saved in another window)", if kept.2 { "on" } else { "off" }));
+    }
+    if last.3 != kept.3 {
+        c.language = kept.3;
+        crate::say(&format!("language: {} at the next start (saved in another window)", kept.3));
+    }
+    if last.4 != kept.4 {
+        c.language_auto = kept.4;
+        crate::say(&format!("language: Auto Download {} (saved in another window)", if kept.4 { "on" } else { "off" }));
     }
     if last != kept {
         set_client(c);
@@ -5328,6 +5552,21 @@ pub fn shouts() -> bool {
 pub fn set_shouts(heard: bool) -> Result<(), String> {
     let mut c = client();
     c.shouts = heard;
+    set_client(c);
+    save_client()
+}
+
+/// Whether the guild's chat is heard: Restore Guild, or Ignore Guild kept
+/// (`ClientOptions::guild_chat`).
+pub fn guild_chat() -> bool {
+    client().guild_chat
+}
+
+/// Ignore Guild (false) or Restore Guild (true), kept at once, as
+/// `set_shouts` is.
+pub fn set_guild_chat(heard: bool) -> Result<(), String> {
+    let mut c = client();
+    c.guild_chat = heard;
     set_client(c);
     save_client()
 }
@@ -5465,9 +5704,29 @@ pub fn toggle_quest_helper() {
     crate::say(&format!("quest helper {}", if on { "shown" } else { "hidden" }));
 }
 
+/// View Lock (`vr::lock`) on or off, from its key or its button, kept.
+pub fn set_vr_lock(on: bool) {
+    let mut c = client();
+    c.vr_lock = on;
+    set_client(c);
+    let kept = save_client().map_or_else(|e| format!(", not kept: {e}"), |()| String::new());
+    crate::say(&format!("VR: View Lock {}{kept}", if on { "on" } else { "off" }));
+}
+
 /// Whether the game asks to restart into a newer build (Update Notices).
 pub fn update_notices() -> bool {
     client().update_notices
+}
+
+/// The language's code kept, the next start's (Language).
+pub fn language() -> &'static str {
+    client().language
+}
+
+/// Whether a start in a language downloads its file, or a newer one (Auto
+/// Download).
+pub fn language_auto() -> bool {
+    client().language_auto
 }
 
 /// Whether a long trip keeps the loading screen up a while (Loading
@@ -5810,6 +6069,7 @@ pub mod testing {
         super::store::STAMPS.with(|f| f.borrow_mut().clear());
         super::BINDS.with(|c| *c.borrow_mut() = None);
         super::BINDS_KEPT.with(|c| *c.borrow_mut() = None);
+        super::ONE_HAND.with(|c| c.borrow_mut().clear());
         crate::multibox::testing::set_place(None);
         super::PLATFORM_RATE.with(|p| p.set(super::FrameRate::Display));
         super::RECOMMENDED.with(|r| r.set(None));
@@ -6194,6 +6454,8 @@ mod tests {
         }
         assert_eq!(ClientOptions { shouts: false, ..Default::default() }.to_text(), "lod=on\nbrightness=5\ncamera_distance=11\nshouts=off\n", "Shouts only when ignored");
         assert!(!ClientOptions::from_text("shouts=off").shouts && ClientOptions::from_text("shouts=on").shouts);
+        assert_eq!(ClientOptions { guild_chat: false, ..Default::default() }.to_text(), "lod=on\nbrightness=5\ncamera_distance=11\nguild_chat=off\n", "the guild's only when ignored");
+        assert!(!ClientOptions::from_text("guild_chat=off").guild_chat && ClientOptions::from_text("guild_chat=on").guild_chat && ClientOptions::from_text("guild_chat=no").guild_chat);
         assert_eq!(ClientOptions { update_notices: false, ..Default::default() }.to_text(), "lod=on\nbrightness=5\ncamera_distance=11\nupdate_notices=off\n", "Update Notices only when off");
         assert!(!ClientOptions::from_text("update_notices=off").update_notices && ClientOptions::from_text("update_notices=on").update_notices);
         for bad in ["shouts=no\nupdate_notices=0", "shouts=ignored\nupdate_notices=never"] {
@@ -7682,6 +7944,20 @@ mod tests {
         assert!(!ClientOptions::from_text("map_hd=maybe").map_hd, "the default");
     }
 
+    /// Slot Highlight (petition 7366): the gold and not written until a colour
+    /// is picked, then kept by its name; one not understood reads as the gold.
+    #[test]
+    fn slot_highlight_is_kept_by_its_colours_name() {
+        let d = ClientOptions::default();
+        assert_eq!(d.slot_highlight, 0, "the gold");
+        assert!(!d.to_text().contains("slot_highlight"));
+        let cyan = crate::numcolor::from_key("cyan").unwrap();
+        let t = ClientOptions { slot_highlight: cyan, ..Default::default() }.to_text();
+        assert!(t.contains("slot_highlight=cyan\n"), "{t}");
+        assert_eq!(ClientOptions::from_text(&t).slot_highlight, cyan, "round trip");
+        assert_eq!(ClientOptions::from_text("slot_highlight=plaid").slot_highlight, 0);
+    }
+
     /// Hold to Scroll (petition 4830): off by default, written only when on.
     #[test]
     fn hold_scroll_is_kept_only_when_on() {
@@ -7758,6 +8034,41 @@ mod tests {
         // out of range: left at the default
         let bad = ClientOptions::from_text("spell_bar_opacity=45\nchat_tab.loot=5\nchat_tab.loot=closed\nchat_tab.nonsense=1\nchat_tab_name.5=x");
         assert_eq!(bad, d);
+    }
+
+    /// VR Headset off, Snap Turn at 30 and Fill Window on by default and not written; each
+    /// other choice written and read back, a value that is none left at the
+    /// default, and both the device's own: in no set, and kept as one is
+    /// loaded. The control: A/D Keys is in the set.
+    #[test]
+    fn vr_rows_are_kept_and_the_devices_own() {
+        let d = ClientOptions::default();
+        assert_eq!((d.vr_headset, d.snap_turn, d.vr_fill), (false, 30, true));
+        assert!(!d.to_text().contains("vr_") && !d.to_text().contains("snap"));
+        for (vr_headset, snap_turn, text) in [(true, 30, "vr_headset=on\n"), (false, 0, "snap_turn=smooth\n"), (true, 45, "vr_headset=on\nsnap_turn=45\n")] {
+            let c = ClientOptions { vr_headset, snap_turn, ad_turn: true, ..d };
+            assert!(c.to_text().contains(text), "{}", c.to_text());
+            assert_eq!(ClientOptions::from_text(&c.to_text()), c, "round trip");
+            let set = transfer::without_graphics(&ClientOptions { vr_hand: crate::vr::hands::Main::Left, vr_fill: false, ..c }.to_text());
+            assert!(!set.contains("vr_") && !set.contains("snap") && set.contains("ad_keys"), "{set}");
+        }
+        for (vr_hand, text) in [(crate::vr::hands::Main::Left, "vr_hand=left\n"), (crate::vr::hands::Main::Off, "vr_hand=off\n")] {
+            let c = ClientOptions { vr_hand, ..d };
+            assert!(c.to_text().contains(text));
+            assert_eq!(ClientOptions::from_text(&c.to_text()), c);
+        }
+        assert!(!d.vr_lock && !d.vr_voice, "both off until asked for");
+        for (c, text) in [(ClientOptions { vr_lock: true, ..d }, "vr_lock=on\n"), (ClientOptions { vr_voice: true, ..d }, "vr_voice=on\n")] {
+            assert!(c.to_text().contains(text));
+            assert_eq!(ClientOptions::from_text(&c.to_text()), c);
+            assert!(!transfer::without_graphics(&c.to_text()).contains("vr_"));
+        }
+        let c = ClientOptions { vr_fill: false, ..d };
+        assert!(c.to_text().contains("vr_fill=off\n"));
+        assert_eq!(ClientOptions::from_text(&c.to_text()), c);
+        for bad in ["vr_fill=", "vr_fill=0", "vr_lock=yes", "vr_voice=1", "vr_hand=", "vr_hand=both", "vr_headset=yes", "vr_headset=1", "snap_turn=0", "snap_turn=60", "snap_turn=300", "snap_turn="] {
+            assert_eq!(ClientOptions::from_text(bad), d, "{bad}");
+        }
     }
 
     /// LFG's tab: the fourth by default and not written, Main and closed kept
@@ -8017,9 +8328,14 @@ mod tests {
         let back = ClientOptions::from_text(&t);
         assert!(back.own_plate && back.coach_talk && back.strafe_match && back.minimap_spells_mine);
         assert_eq!(back.minimap_colors, c.minimap_colors);
-        let odd = ClientOptions::from_text("minimap_color.smiths=mauve\nminimap_color.elbows=red\nstrafe_speed=warp");
+        let odd = ClientOptions::from_text("minimap_color.smiths=mauve\nminimap_color.elbows=red\nstrafe_speed=warp\nstick_dead_zone=33");
         assert_eq!(odd.minimap_colors, crate::minimapcolor::DEFAULTS);
-        assert!(!odd.strafe_match);
+        assert!(!odd.strafe_match && odd.stick_dead_zone == 0);
+        let mut c = d.clone();
+        assert!(!d.to_text().contains("stick_dead_zone"));
+        c.stick_dead_zone = 45;
+        assert!(c.to_text().contains("stick_dead_zone=45\n"));
+        assert_eq!(ClientOptions::from_text(&c.to_text()).stick_dead_zone, 45);
     }
 
     /// Mercenary Names: Show by default and not written; Hide Others and
@@ -8219,6 +8535,66 @@ mod tests {
         set_place(Some(0));
         CLIENT.with(|c| c.set(None));
         assert!(update_notices(), "window 1 reads it back on");
+        testing::reset(false);
+    }
+
+    /// Language is every window's and this device's: in client.opt only when
+    /// not English, never in a later window's own file, in the settings a
+    /// server or a code carries (`transfer`) only as that device's own; a code
+    /// this client does not know is English.
+    #[test]
+    fn the_language_is_the_devices_and_every_windows() {
+        use crate::multibox::testing::set_place;
+        testing::reset(false);
+        assert_eq!(language(), "en");
+        assert!(!ClientOptions::default().to_text().contains("language"), "English writes nothing: the file as it was");
+        let de = ClientOptions { language: "de", ..Default::default() };
+        assert_eq!(ClientOptions::from_text(&de.to_text()), de);
+        assert_eq!(ClientOptions::from_text("language=pt-br").language, "pt-BR");
+        assert_eq!(ClientOptions::from_text("language=tlh").language, "en");
+        let off = ClientOptions { language_auto: false, ..de };
+        assert_eq!(ClientOptions::from_text(&off.to_text()), off);
+        assert!(!de.to_text().contains("language_auto") && !off.rows_text().contains("language"), "on writes nothing");
+        look_shared();
+        testing::put(CLIENT_FILE, de.to_text().as_bytes());
+        assert_eq!(language(), "en", "the control: before the next look");
+        look_shared();
+        assert_eq!((language(), language_auto()), ("de", true), "chosen in another window");
+        testing::put(CLIENT_FILE, off.to_text().as_bytes());
+        look_shared();
+        assert_eq!((language(), language_auto()), ("de", false), "and Auto Download");
+        assert!(!de.rows_text().contains("language"));
+        set_place(Some(1));
+        assert_eq!((language(), language_auto()), ("de", false), "window 2 reads the shared lines");
+        set_client(ClientOptions { language: "fr", ..client() });
+        assert!(save(&GameOptions::default()));
+        assert!(String::from_utf8(testing::kept(CLIENT_FILE).unwrap()).unwrap().contains("language=fr\nlanguage_auto=off\n"));
+        assert!(!String::from_utf8(testing::kept("client-2.opt").unwrap()).unwrap().contains("language"));
+        set_place(Some(0));
+        testing::reset(false);
+    }
+
+    /// Ignore Guild is kept as Ignore Shouts is (below), beside it.
+    #[test]
+    fn ignore_guild_is_kept_at_once_for_its_window() {
+        use crate::multibox::testing::set_place;
+        testing::reset(false);
+        set_place(Some(0));
+        assert!(guild_chat(), "heard until ignored");
+        set_guild_chat(false).unwrap();
+        CLIENT.with(|c| c.set(None));
+        assert!(!guild_chat() && shouts(), "read back at the next start, the shouts still heard");
+        set_shouts(false).unwrap();
+        assert_eq!(String::from_utf8(testing::kept(CLIENT_FILE).unwrap()).unwrap(), "lod=on\nbrightness=5\ncamera_distance=11\nguild_chat=off\nshouts=off\n");
+        // window 2 hears it: its own file
+        set_place(Some(1));
+        set_guild_chat(true).unwrap();
+        assert!(!String::from_utf8(testing::kept("client-2.opt").unwrap()).unwrap().contains("guild_chat"));
+        set_place(Some(0));
+        CLIENT.with(|c| c.set(None));
+        assert!(!guild_chat(), "the control: window 1's stays as it chose");
+        set_guild_chat(true).unwrap();
+        assert!(guild_chat() && !shouts());
         testing::reset(false);
     }
 

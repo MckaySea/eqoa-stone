@@ -605,6 +605,7 @@ version = "0.1.0"
 dependencies = [
  "ab_glyph",
  "arboard",
+ "ash",
  "bcdec_rs",
  "console_error_panic_hook",
  "cpal",
@@ -620,6 +621,7 @@ dependencies = [
  "jni 0.21.1",
  "jpeg-decoder",
  "js-sys",
+ "lang",
  "libc",
  "memmap2",
  "net",
@@ -628,6 +630,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
  "objc2-io-kit",
+ "openxr",
  "png",
  "pollster 1.0.1",
  "render",
@@ -635,6 +638,8 @@ dependencies = [
  "serde_json",
  "sha2",
  "snd",
+ "stackof",
+ "sysfont",
  "ureq",
  "vi",
  "wasm-bindgen",
@@ -642,6 +647,7 @@ dependencies = [
  "web-sys",
  "web-time",
  "wgpu",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
  "winit",
  "xxhash-rust",
@@ -1170,6 +1176,10 @@ name = "khronos_api"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
+
+[[package]]
+name = "lang"
+version = "0.1.0"
 
 [[package]]
 name = "libc"
@@ -1797,6 +1807,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "openxr"
+version = "0.23.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d347129f9c426eeb745e54f508bc8095fcc5592e2740485cae883f94129e247"
+dependencies = [
+ "libc",
+ "openxr-sys",
+]
+
+[[package]]
+name = "openxr-sys"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a14ca57ec44ce3b701d9a02f64ab0179ba53dfb30365df236a03377366037fb"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "orbclient"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2086,6 +2115,7 @@ dependencies = [
  "glam",
  "iso",
  "js-sys",
+ "lang",
  "pollster 1.0.1",
  "web-time",
  "wgpu",
@@ -2414,6 +2444,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "stackof"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2451,6 +2489,20 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "sysfont"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "esf",
+ "iso",
+ "js-sys",
+ "png",
+ "ttf-parser",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -2693,6 +2745,7 @@ dependencies = [
  "ee",
  "esf",
  "iso",
+ "lang",
 ]
 
 [[package]]

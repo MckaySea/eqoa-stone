@@ -176,6 +176,16 @@ impl<'a> Canvas<'a> {
         cut(s, max, |s| self.bold_width(scale, s))
     }
 
+    /// A class's emblem off the game's sheet, as large as fits in the middle of `at`.
+    pub fn crest(&mut self, class: i32, [x, y, w, h]: [f32; 4]) {
+        let Some((t, tex)) = crate::skin::class_emblem(class).zip(self.assets.surface(vi::ui::icon_id("sheet1"))) else { return };
+        let k = (w / t[2]).min(h / t[3]);
+        let (cw, ch) = (t[2] * k, t[3] * k);
+        let (x, y) = (x + (w - cw) / 2.0, y + (h - ch) / 2.0);
+        let [u0, v0, u1, v1] = [t[0], t[1], t[0] + t[2], t[1] + t[3]].map(|v| v / 512.0);
+        self.ui.push_whole(Quad { tex, blend: 3, pos: [[x, y], [x + cw, y], [x + cw, y + ch], [x, y + ch]], uv: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], color: [1.0, 1.0, 1.0, self.alpha], clip: Some(WHOLE) });
+    }
+
     /// Surface `id`'s first `texels` over `at`; false when it is not here.
     pub fn icon(&mut self, id: i32, at: [f32; 4], texels: [f32; 2]) -> bool {
         let Some(tex) = (id > 0 || id < -1).then(|| self.assets.surface(id as u32)).flatten() else { return false };

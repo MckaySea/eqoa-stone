@@ -61,7 +61,7 @@ impl WndChat {
 
     /// A line into tab `t`; `seen`: the tab shown has it too.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn add_to_tab(&mut self, t: usize, text: &str, c: [f32; 4], now: u32, width: &impl Fn(&[u16]) -> i32, links: &[net::itemlink::ChatLink], name: Option<(u16, u16)>, kind: Kind, seen: bool) {
+    pub(super) fn add_to_tab(&mut self, t: usize, text: &str, told: bool, c: [f32; 4], now: u32, width: &impl Fn(&[u16]) -> i32, links: &[net::itemlink::ChatLink], name: Option<(u16, u16)>, kind: Kind, seen: bool) {
         let wide: Vec<u16> = text.encode_utf16().collect();
         if t > 0 && let Some(pane) = self.panes[t - 1].as_mut() {
             if self.wake_on_message { pane.activity(now); }
@@ -82,7 +82,7 @@ impl WndChat {
             let ring = self.tabs.parked[t].get_or_insert_with(|| ChatText::new(self.size.wrap_width()));
             ring.add_channel(&wide, c, now, width, links, name, kind);
             self.tabs.unread[t] |= !seen;
-            if (t > 0 || !self.tabs.channels) && kind == Kind::Tells && tell_to_player(text) {
+            if (t > 0 || !self.tabs.channels) && kind == Kind::Tells && told {
                 self.tabs.told[t] = true;
                 self.tabs.alert.due = true;
             }

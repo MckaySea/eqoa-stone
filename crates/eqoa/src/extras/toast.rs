@@ -16,6 +16,8 @@ pub enum Kind {
     Quest,
     Done,
     Place,
+    /// someone who asks to join
+    Group,
 }
 
 #[derive(Clone, Debug)]
@@ -105,6 +107,11 @@ impl Toasts {
         self.list.clear();
     }
 
+    /// Those of one kind gone: what they tell of is before the player now.
+    pub fn seen(&mut self, kind: Kind) {
+        self.list.retain(|t| t.kind != kind);
+    }
+
     #[cfg(test)]
     pub fn shown(&self) -> Vec<(String, i64)> {
         self.list.iter().map(|t| (t.text.clone(), t.count)).collect()
@@ -136,6 +143,7 @@ impl Toasts {
                 Kind::Quest => [0.95, 0.66, 0.28, 1.0],
                 Kind::Done => [0.40, 0.80, 0.50, 1.0],
                 Kind::Place => [0.40, 0.78, 0.92, 1.0],
+                Kind::Group => GOLD,
             };
             c.alpha = whole * GROUND;
             c.shape(Shape::Round, [x, y, W, H], 7.0, [0.030, 0.032, 0.040, 1.0]);
@@ -158,7 +166,7 @@ impl Toasts {
                 Kind::Mail => Some("@"),
                 Kind::Quest => Some("!"),
                 Kind::Done => Some("?"),
-                Kind::Place => Some(""),
+                Kind::Place | Kind::Group => Some(""),
             };
             if let Some(s) = badge {
                 c.shape(Shape::Round, [x + 12.0, y + 6.0, 22.0, 22.0], 11.0, [tint[0] * 0.30, tint[1] * 0.30, tint[2] * 0.30, 1.0]);
@@ -168,6 +176,8 @@ impl Toasts {
                     let (cx, cy) = (x + 23.0, y + 17.0);
                     c.poly([[cx - 5.0, cy + 1.0], [cx, cy - 5.5], [cx + 5.0, cy + 1.0], [cx, cy + 1.0]], tint);
                     c.rect([cx - 1.6, cy, 3.2, 5.5], tint);
+                } else if t.kind == Kind::Group {
+                    crate::skin::finder::people([x + 14.6, y + 10.2, 16.8, 13.0], &mut |s, at, round, ink| c.shape(s, at, round, ink), [tint, [tint[0] * 0.72, tint[1] * 0.72, tint[2] * 0.72, 1.0], [0.0, 0.0, 0.0, 0.9]]);
                 } else if t.kind == Kind::Place {
                     // the map's waypoint, a diamond
                     let (cx, cy) = (x + 23.0, y + 17.0);

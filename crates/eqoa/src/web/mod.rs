@@ -403,6 +403,28 @@ pub fn field_paste(text: String) {
     }
 }
 
+/// The edit box on the screen takes letters past ASCII: the page's input has
+/// the keys for it on a computer too, where an accent or a word can be put
+/// together (main.js).
+#[wasm_bindgen]
+pub fn field_letters() -> bool {
+    crate::editbox::field_takes_letters()
+}
+
+/// Where the edit box's caret is on the canvas, in its pixels: left, top,
+/// width, height (`ime::caret_window` as last drawn); empty with none.
+#[wasm_bindgen]
+pub fn field_caret() -> Vec<i32> {
+    crate::ime::last_window().map_or_else(Vec::new, |v| v.to_vec())
+}
+
+/// What the page's input is putting together, for the edit box to show
+/// (`ime`); nothing, none is.
+#[wasm_bindgen]
+pub fn field_compose(text: String) {
+    crate::ime::compose(if crate::editbox::field_takes_letters() { &text } else { "" }, None);
+}
+
 /// What the Copy key takes with no edit box up: the chat lines selected, or the
 /// newest (`chat::copy_text`).
 #[wasm_bindgen]
@@ -897,7 +919,7 @@ async fn gfx_on(canvas: web_sys::HtmlCanvasElement, again: Option<wgpu::Backend>
     // what the renderer asks the device (`render::device_info`): Edge and
     // Chrome 131's GPUDevice has no adapterInfo (Heirloom crash report 3125)
     render::set_adapter_info(info.clone());
-    crate::bugnote::set_graphics(&info.name, &format!("{:?}", info.backend));
+    crate::bugnote::set_graphics(&info);
     if let Some(ua) = web_sys::window().and_then(|w| w.navigator().user_agent().ok()) {
         crate::bugnote::set_browser(&ua);
     }

@@ -91,7 +91,7 @@ pub fn fallen_lines(h: &net::hardcore::Char, counts: bool) -> Vec<String> {
         out.push(format!("Slain by {}", f.killer));
     }
     if !f.place.is_empty() {
-        out.push(format!("In {}", f.place));
+        out.push(lang::fill("In {}", &[&f.place]));
     }
     out
 }
@@ -544,7 +544,7 @@ impl CharSelect {
                         t.extend(std::iter::repeat_n(b'.' as u16, (self.dots + 1) as usize));
                         vui.blit_bar3(r, &t, colour, pen, l, m, rr, 320, 0, 1.0, 1, true);
                     } else {
-                        vui.blit_bar3(r, &wide(&c.name), colour, pen, l, m, rr, 320, 0, 1.0, 1, true);
+                        lang::plain(|| vui.blit_bar3(r, &wide(&c.name), colour, pen, l, m, rr, 320, 0, 1.0, 1, true));
                         // the PC skin's: its level and class on its bar
                         if skinned && c.level > 0 {
                             let class = crate::classlabel::long(&c.name).unwrap_or_else(|| String::from_utf16_lossy(&word(get_class(c.class).name)));

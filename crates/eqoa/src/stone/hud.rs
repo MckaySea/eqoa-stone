@@ -9,6 +9,46 @@ impl Hud {
         self.hits.rect(n as i32).map(|r| r.map(|v| v as f32))
     }
 
+    /// Where the Group Finder's icon was drawn.
+    pub fn finder_at(&self) -> Option<[f32; 4]> {
+        let n = self.picks.iter().position(|&p| p == Pick::GroupFinder)?;
+        self.hits.rect(n as i32).map(|r| r.map(|v| v as f32))
+    }
+
+    /// Where `what` was drawn, for a test's click.
+    #[cfg(test)]
+    pub(crate) fn testing_place(&self, what: Pick) -> Option<[f32; 4]> {
+        let n = self.picks.iter().rposition(|&p| p == what)?;
+        self.hits.rect(n as i32).map(|r| r.map(|v| v as f32))
+    }
+
+    /// One-Handed Mode's buttons in the skin (`skin::hand`), at the left of the PC
+    /// interface: the quests and the item bars are down its right side. False where the
+    /// interface is the game's own.
+    pub(super) fn hand_in_skin(&mut self, ui: &mut UiRaster, v: &crate::onehand::View) -> bool {
+        if !crate::settings::pc_mode() || !crate::skin::menus::ready(ui) {
+            return false;
+        }
+        let was = (ui.ui.anchor, ui.ui.vertical);
+        ui.ui.vertical = Vertical::Middle;
+        if !v.strip.is_empty() || v.cue.is_some() {
+            ui.ui.anchor = Anchor::Left;
+            let mark = crate::hudlayout::begin(ui.ui, Piece::OneHand);
+            for (at, press) in crate::skin::hand::strip(ui, v, true, crate::onehand::current().size) {
+                self.note(ui, at, Pick::OneHand(press));
+            }
+            crate::hudlayout::end(ui.ui, mark);
+        }
+        if let Some(m) = &v.menu {
+            ui.ui.anchor = Anchor::Middle;
+            for (at, press) in crate::skin::hand::menu(ui, m) {
+                self.note(ui, at, Pick::OneHand(press));
+            }
+        }
+        (ui.ui.anchor, ui.ui.vertical) = was;
+        true
+    }
+
     /// The effect under the mouse named in the modern skin, on a card under its icon,
     /// over it where the screen ends first: its name and its time left.
     pub fn draw_fx_tip(&mut self, r: &mut UiRaster) {

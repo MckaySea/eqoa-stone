@@ -38,6 +38,9 @@ pub use bartip::Rest;
 /// The guild list's mode (`guildfinderplay`), for its pop-up.
 pub const GUILD_LIST: i32 = guildfinderplay::MODE;
 
+/// The Group Finder's (`groupfinderplay`), for its pop-up.
+pub const GROUP_FINDER: i32 = groupfinderplay::MODE;
+
 /// Not a start menu's: the character's own window (`floats`), or the inventory
 /// where the windows are full pages.
 pub const CHARACTER: u32 = 0x020F_00C0;
@@ -184,6 +187,30 @@ impl Play {
         }
         // its close is to the world, where it was opened from
         self.from_menu = None;
+        true
+    }
+
+    /// The key of one of the start menu's windows (`binds::menu_of`) where the windows
+    /// are pop-ups: the one that is that window here, as its own key has it; the inbox,
+    /// which is none of them, as its menu entry has it. False where they are full pages.
+    pub(super) fn popup_key(&mut self, msg: u32) -> bool {
+        const SUMMARY: u32 = 0x0302_0000;
+        const INBOX: u32 = 0x0B0B_0002;
+        if !self.floats_on() {
+            return false;
+        }
+        if msg == INBOX {
+            if self.mode == 24 {
+                self.set_mode_zero();
+            } else if self.mode == 0 && self.start.is_some() && !self.is_dead() && !self.map.open && !self.search.open && !self.keyboard_typing() {
+                self.start_actions(vec![(msg, 0)]);
+                self.from_menu = None;
+            }
+            return true;
+        }
+        let msg = if msg == SUMMARY { CHARACTER } else { msg };
+        let Some(n) = SHORTCUTS.iter().position(|s| s.2 == msg) else { return false };
+        self.open_window(n);
         true
     }
 

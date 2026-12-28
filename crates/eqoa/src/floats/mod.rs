@@ -22,6 +22,7 @@ pub mod escape;
 pub mod drops;
 pub mod find;
 pub mod group;
+pub mod grouper;
 pub mod guilds;
 pub mod loot;
 pub mod mastery;
@@ -68,9 +69,11 @@ pub enum Win {
     Map,
     Xp,
     Guilds,
+    /// the Group Finder
+    Finder,
 }
 
-pub const WINS: [Win; 24] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Menu, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops, Win::Map, Win::Xp, Win::Guilds];
+pub const WINS: [Win; 25] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Menu, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops, Win::Map, Win::Xp, Win::Guilds, Win::Finder];
 
 impl Win {
     fn key(self) -> &'static str {
@@ -99,6 +102,7 @@ impl Win {
             Win::Map => "map",
             Win::Xp => "xp",
             Win::Guilds => "guilds",
+            Win::Finder => "finder",
         }
     }
 
@@ -128,6 +132,7 @@ impl Win {
             Win::Map => "Map",
             Win::Xp => "Experience",
             Win::Guilds => crate::guildfinder::TITLE,
+            Win::Finder => crate::groupfinder::TITLE,
         }
     }
 
@@ -151,6 +156,7 @@ impl Win {
             41 => Win::Factions,
             42 => Win::Group,
             crate::play::GUILD_LIST => Win::Guilds,
+            crate::play::GROUP_FINDER => Win::Finder,
             _ => return None,
         })
     }
@@ -191,7 +197,7 @@ impl Win {
 
     /// One that has keys of its own while it is in use: Tab, the arrows, Enter.
     pub fn keys(self) -> bool {
-        matches!(self, Win::Group | Win::Factions | Win::Mastery | Win::Auction | Win::Menu | Win::Options | Win::Find | Win::Drops | Win::Guilds)
+        matches!(self, Win::Group | Win::Factions | Win::Mastery | Win::Auction | Win::Menu | Win::Options | Win::Find | Win::Drops | Win::Guilds | Win::Finder)
     }
 
     /// What is under its title, in points, until it is sized: its width and its
@@ -221,6 +227,7 @@ impl Win {
             Win::Map => (chart::ROOM, true),
             Win::Xp => ([430.0, 262.0], true),
             Win::Guilds => ([490.0, 262.0], true),
+            Win::Finder => ([478.0, 262.0], true),
         }
     }
 
@@ -240,6 +247,7 @@ impl Win {
             Win::Map => chart::LEAST,
             Win::Xp => [390.0, 226.0],
             Win::Guilds => [404.0, 206.0],
+            Win::Finder => [424.0, 236.0],
             Win::Bank => [262.0, 116.0],
             Win::Menu => [300.0, 190.0],
             Win::Options => [370.0, 214.0],
@@ -274,6 +282,7 @@ impl Win {
             Win::Map => [0.42, 0.43],
             Win::Xp => [0.50, 0.40],
             Win::Guilds => [0.46, 0.30],
+            Win::Finder => [0.48, 0.32],
         }
     }
 }
@@ -399,6 +408,8 @@ pub enum Act {
     Xp(xp::Do),
     /// Find a Guild's
     Guild(guilds::Do),
+    /// the Group Finder's
+    Finder(grouper::Do),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -507,6 +518,8 @@ pub enum Answer {
     /// the settings' changes saved or put back as the window goes; every key put back
     Settings(bool),
     ResetKeys,
+    /// a setting turned on that it is a risk to turn on
+    Accept(i32),
     /// a corpse's thing, by its key, to that player; the corpse let go to anyone
     Assign(u32, u32),
     AbandonLoot,
@@ -555,6 +568,7 @@ pub struct Floats {
     pub chart: chart::Chart,
     pub xp: xp::XpWnd,
     pub guilds: guilds::Guilds,
+    pub grouper: grouper::Grouper,
     /// what the server has shown of items last looked over
     pub looked: i64,
     /// how many, asked over them
@@ -574,6 +588,8 @@ pub struct Floats {
     /// server last put them, not where they walked to)
     pub here: [f32; 3],
     pub icon_tip: Option<(crate::iconbar::Icon, [f32; 4], bool)>,
+    /// the same of the Group Finder's at the minimap: where it is, and what is said
+    pub finder_tip: Option<([f32; 4], String)>,
     /// how many of the frame's quads are these and what floats over them
     pub tail: usize,
     /// the last click on a thing, for a second one
@@ -692,10 +708,13 @@ impl Floats {
         if w == Win::Guilds {
             self.guilds.rest();
         }
+        if w == Win::Finder {
+            self.grouper.rest();
+        }
         if w == Win::Bags {
             self.bags_at = None;
         }
-        if let Some(f) = self.field_of(w) {
+        if let Some(f) = self.field_of(w).filter(|_| w != Win::Finder) {
             *f = Default::default();
         }
     }
@@ -828,6 +847,7 @@ impl Floats {
             Win::Abilities => Some(&mut self.book.field),
             Win::Group => Some(&mut self.groups.field),
             Win::Guilds => Some(self.guilds.line()),
+            Win::Finder => Some(self.grouper.field_now()),
             Win::Factions => Some(&mut self.standings.field),
             Win::Auction => Some(&mut self.house.field),
             Win::Merchant => Some(&mut self.shop.field),
@@ -851,6 +871,7 @@ impl Floats {
             Win::Abilities => self.book.field.active,
             Win::Group => self.groups.field.active,
             Win::Guilds => self.guilds.typing(),
+            Win::Finder => self.grouper.typing(),
             Win::Factions => self.standings.field.active,
             Win::Auction => self.house.field.active,
             Win::Merchant => self.shop.field.active,

@@ -288,6 +288,12 @@ impl<'a, 'b> Pane<'a, 'b> {
         self.c.alpha = a;
     }
 
+    /// A class's emblem in the middle of `at`.
+    pub fn crest(&mut self, class: i32, at: [f32; 4]) {
+        let at = self.m(at);
+        self.c.crest(class, at);
+    }
+
     /// The first of `ids` the disc has: what is cut in a gem, 22 of its texels square.
     pub fn glyph(&mut self, ids: &[u32], at: [f32; 4]) {
         let m = self.m(at);

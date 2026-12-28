@@ -11,6 +11,7 @@ use crate::skin::shape::Shape;
 pub enum Act {
     Target,
     Message,
+    Mail,
     Invite,
     Trade,
     Follow,
@@ -24,6 +25,7 @@ impl Act {
         match self {
             Act::Target => "Target",
             Act::Message => "Message",
+            Act::Mail => "Send Mail",
             Act::Invite => "Invite to Group",
             Act::Trade => "Trade",
             Act::Follow => "Follow",
@@ -55,7 +57,7 @@ impl Menu {
     /// the server offers it.
     pub fn new(name: &str, id: Option<u32>, at: [f32; 2], grouped: bool, buddy: bool, inspect: bool) -> Menu {
         let here = id.is_some();
-        let mut rows = vec![(Act::Message, true), (Act::Target, here)];
+        let mut rows = vec![(Act::Message, true), (Act::Mail, true), (Act::Target, here)];
         if !grouped {
             rows.push((Act::Invite, here));
         }
@@ -154,7 +156,10 @@ mod tests {
         m.key(&Typed::Down);
         assert_eq!(m.key(&Typed::Enter), Some(Some(Act::Message)));
         m.key(&Typed::Down);
+        assert_eq!(m.key(&Typed::Enter), Some(Some(Act::Mail)));
+        m.key(&Typed::Down);
         assert_eq!(m.key(&Typed::Enter), Some(Some(Act::Buddy)), "the rest need Ann here");
+        m.key(&Typed::Up);
         m.key(&Typed::Up);
         assert_eq!(m.key(&Typed::Enter), Some(Some(Act::Message)));
         m.key(&Typed::Up);
@@ -163,9 +168,11 @@ mod tests {
         m.card = [0.0, 0.0, 100.0, 200.0];
         m.hits = (0..m.rows.len()).map(|i| [0.0, 20.0 * i as f32, 100.0, 20.0 * i as f32 + 19.0]).collect();
         assert_eq!(m.click([50.0, 5.0]), Some(Some(Act::Message)));
-        assert_eq!(m.click([50.0, 25.0]), Some(None), "Target, out of sight");
+        assert_eq!(m.click([50.0, 25.0]), Some(Some(Act::Mail)));
+        assert_eq!(m.click([50.0, 45.0]), Some(None), "Target, out of sight");
         assert_eq!(m.click([150.0, 25.0]), None);
-        m.hover(Some([50.0, 25.0]));
+        m.sel = None;
+        m.hover(Some([50.0, 45.0]));
         assert_eq!(m.sel, None);
         let grouped = Menu::new("Ann", Some(7), [0.0; 2], true, false, false);
         assert!(!grouped.rows.iter().any(|r| matches!(r.0, Act::Invite | Act::Buddy | Act::Inspect)) && grouped.rows.iter().all(|r| r.1));

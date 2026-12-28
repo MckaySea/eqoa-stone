@@ -67,7 +67,9 @@
 //!   through `shape::drawn`, which makes it of the disc's art there.
 
 pub mod book;
+pub mod finder;
 pub mod font;
+pub mod hand;
 pub mod menus;
 pub mod paint;
 pub mod shape;
@@ -76,6 +78,7 @@ mod unit;
 pub mod window;
 mod world;
 
+pub(crate) use unit::class_emblem;
 pub use unit::{click, group, pet, player, target};
 #[cfg(test)]
 pub use unit::expand_party_buffs;
