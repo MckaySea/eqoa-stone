@@ -55,6 +55,8 @@ pub struct Ready {
     choice: usize,
     /// where each choice was drawn last (frame x0 y0 x1 y1)
     hits: Vec<([i32; 4], usize)>,
+    // Stone UI (hook): where its card is, while that is what is drawn
+    area: Option<[i32; 4]>,
 }
 
 impl Ready {
@@ -160,6 +162,8 @@ impl Ready {
     /// Whether frame point `p` is on the strip (a click there is the strip's,
     /// not the world's).
     pub fn covers(&self, p: [f32; 2]) -> bool {
+        // Stone UI (hook)
+        if let Some(a) = self.area { return self.is_open() && crate::skin::rolls::has(a, p); }
         self.is_open() && p[0] >= AT[0] as f32 && p[0] < (AT[0] + W) as f32 && p[1] >= AT[1] as f32 && p[1] < (AT[1] + H) as f32
     }
 
@@ -275,3 +279,9 @@ mod tests {
         assert_eq!(r.point(yes), Some((3, true)));
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/readywnd.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

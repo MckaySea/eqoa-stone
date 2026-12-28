@@ -97,6 +97,8 @@ pub struct Rolls {
     count_hits: Vec<([i32; 4], i32)>,
     /// the wheel's or a finger's lines not yet a whole notch
     wheel_left: f32,
+    // Stone UI (hook): where its cards are, while they are what is drawn
+    area: Option<[i32; 4]>,
 }
 
 /// A roll's seconds left at or under which its bar (and a count that hides
@@ -320,6 +322,8 @@ impl Rolls {
     /// Whether frame point `p` is on a strip (a click there is the strips', not
     /// the world's).
     pub fn covers(&self, p: [f32; 2]) -> bool {
+        // Stone UI (hook)
+        if let Some(a) = self.area { return self.is_open() && crate::skin::rolls::has(a, p); }
         let n = self.shown() as i32;
         let on_count = self.count_hits.iter().any(|(r, _)| p[0] >= r[0] as f32 && p[0] < r[2] as f32 && p[1] >= r[1] as f32 && p[1] < r[3] as f32);
         on_count || n > 0 && p[0] >= AT[0] as f32 && p[0] < (AT[0] + W) as f32 && p[1] >= self.top() as f32 && p[1] < (self.top() + n * (H + GAP)) as f32
@@ -703,3 +707,9 @@ mod tests {
         assert_eq!(r.first(), 0);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/rollwnd.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

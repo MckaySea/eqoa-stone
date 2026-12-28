@@ -2351,6 +2351,13 @@ pub(super) fn tip_over(r: &mut UiRaster, t: &Tip, x: f32, foot: f32, under: f32,
     paint_tip(&mut c, t, &laid, x, y);
 }
 
+/// `t` beside `of`, level with its top.
+pub(super) fn tip_beside(r: &mut UiRaster, t: &Tip, of: [f32; 4], screen: [f32; 4]) {
+    if let Some(mut c) = Canvas::new(r) {
+        draw_tip(&mut c, t, [(of[0] + of[2]) / 2.0, of[1] + 20.0], of, screen);
+    }
+}
+
 /// `t` as it was laid out, its corner at `x`, `y`.
 fn paint_tip(c: &mut Canvas, t: &Tip, laid: &Laid, x: f32, y: f32) {
     const W: f32 = TIP_W;

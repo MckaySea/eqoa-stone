@@ -106,7 +106,7 @@ pub(super) fn place(wear: i64) -> Option<&'static str> {
 }
 
 /// What it is, in a few words: where it is worn and from what level.
-pub(super) fn about(it: &NetItem) -> String {
+pub(crate) fn about(it: &NetItem) -> String {
     let i = &it.item;
     match place(i.wear_slot) {
         Some(p) if i.level_req > 1 => format!("{p}, level {}", i.level_req),

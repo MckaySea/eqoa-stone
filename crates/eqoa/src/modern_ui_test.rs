@@ -4146,3 +4146,115 @@ fn the_new_settings_by_hand() {
     }
     crate::settings::testing::reset(false);
 }
+
+/// A loot roll `id` of `it`, `seconds` long.
+fn offer(p: &mut Play, id: u32, seconds: u16, may_need: bool, it: net::dump::NetItem) {
+    p.raid_roll(net::raid::Roll { id, seconds, may_need, item: Some(Box::new(it)) });
+}
+
+/// Things worth a roll: something to wear, what the player has no use for, a stack.
+fn spoils(icons: &[i64]) -> Vec<net::dump::NetItem> {
+    let icon = |k: usize| icons.get(k * 7 % icons.len().max(1)).copied().unwrap_or(FIXTURE_SPELLS[k % 8].2);
+    let mut all: Vec<_> = [("Helm of the Tidal Sentinel", 1, 1, 10), ("Greatsword of the Fallen King", 14, 1, 60), ("Gnoll Pelt", -1, 14, 0), ("Band of Whispers", 8, 1, 5), ("Cloak of the Ember Hunt", 9, 1, 12)]
+        .into_iter().enumerate().map(|(k, (n, wear, q, level))| thing(n, 900 + k as i64, wear, q, level, icon(k))).collect();
+    all[0].item.no_trade = 1;
+    all[0].item.stats = [(0, 6), (3, 4), (8, 45)].map(|(id, value)| net::dump::ItemStat { id, value }).to_vec();
+    all
+}
+
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_loot_rolls_png() {
+    use crate::skin::stone::Theme;
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let icons = item_icons(&lib);
+    let stone = crate::settings::client();
+    for (theme, tail) in [(Theme::Stone, ""), (Theme::Slate, "-slate")] {
+        crate::settings::set_client(stone.clone().stone_with(|s| s.theme = theme));
+        for (name, n, ready, at) in [("one", 1, false, None), ("many", 5, false, None), ("ready", 4, true, None), ("hover", 3, false, Some([440.0, 164.0])), ("press", 3, false, Some([456.0, 190.0])), ("keys", 3, false, None)] {
+            let mut p = build();
+            dress(&mut p, &icons);
+            for (k, it) in spoils(&icons).into_iter().take(n).enumerate() {
+                offer(&mut p, k as u32 + 1, [120, 44, 14, 90, 13][k], k != 1, it);
+            }
+            if ready {
+                let now = p.session.now() as i64;
+                p.raid.ready.check(net::readycheck::Check { id: 1, seconds: 30, asker: "Vaelstor".into() }, now);
+            }
+            if name == "keys" {
+                assert!(p.raid.rolls.take_focus());
+            }
+            p.extras.pointer = at;
+            take(&mut lib, &src, &out, &format!("rolls-{name}{tail}"), 1500, p);
+        }
+    }
+    crate::settings::set_client(stone);
+}
+
+/// The loot rolls' cards as the mouse has them: an answer closes its card and no other,
+/// Need that is not offered does nothing, the foot turns to those not shown, and nothing
+/// on a card is the world's.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc"]
+fn loot_rolls_by_hand() {
+    use crate::hudlayout::{self as hud, Beyond, Piece};
+    use crate::skin::rolls::{corner, place};
+    let mut d = Desk::new();
+    let icons = item_icons(&d.lib);
+    for (k, it) in spoils(&icons).into_iter().enumerate() {
+        offer(&mut d.p, k as u32 + 1, 120, k != 1, it);
+    }
+    d.frames(3);
+    let on = |b: [i32; 4]| hud::frame_point(Piece::RaidPrompts, [(b[0] + b[2]) as f32 / 2.0, (b[1] + b[3]) as f32 / 2.0], Beyond::of(SIZE));
+    let ids = |d: &Desk| d.p.raid.rolls.open.iter().map(|o| o.id).collect::<Vec<_>>();
+    let all = hud::drawn(Piece::RaidPrompts).expect("the cards");
+    // Need where it is not offered: nothing
+    d.click(on(place(corner(1), 0, 3)), false);
+    assert_eq!(ids(&d), [1, 2, 3, 4, 5]);
+    // Greed on the first, Pass on what is then the first
+    d.click(on(place(corner(0), 1, 3)), false);
+    assert_eq!(ids(&d), [2, 3, 4, 5]);
+    d.click(on(place(corner(0), 2, 3)), false);
+    assert_eq!(ids(&d), [3, 4, 5]);
+    // the foot, with more than are shown
+    offer(&mut d.p, 6, 120, true, spoils(&icons).remove(0));
+    offer(&mut d.p, 7, 120, true, spoils(&icons).remove(3));
+    d.frames(2);
+    let foot = [corner(3)[0] + 110, corner(3)[1] + 1, corner(3)[0] + 200, corner(3)[1] + 13];
+    d.click(on(foot), false);
+    d.click(on(place(corner(0), 0, 3)), false);
+    assert_eq!(ids(&d), [3, 4, 6, 7], "turned to the last three: 5 was the first of them");
+    // the wheel turns back to the first
+    let at = render::ui::window_from_frame(SIZE, on(place(corner(1), 1, 3)));
+    assert!(d.p.roll_wheel((at[0] as f64, at[1] as f64), SIZE, 1.0));
+    d.frames(1);
+    d.click(on(place(corner(0), 0, 3)), false);
+    assert_eq!(ids(&d), [4, 6, 7]);
+    // a card is no way to the world, and it tells of its item
+    let body = [corner(0)[0] + 100, corner(0)[1] + 4, corner(0)[0] + 140, corner(0)[1] + 24];
+    d.point(on(body));
+    let at = render::ui::window_from_frame(SIZE, on(body));
+    assert!(d.p.rolls_cover(at, SIZE));
+    assert!(d.p.raid.rolls.told(Some([body[0] as f32 + 4.0, body[1] as f32 + 4.0])).is_some_and(|t| t.0.item.name == "Band of Whispers"));
+    // the ready check over them: its answer, and they move back up
+    let now = d.p.session.now() as i64;
+    d.p.raid.ready.check(net::readycheck::Check { id: 1, seconds: 30, asker: "Vaelstor".into() }, now);
+    d.frames(2);
+    d.click(on(place(corner(0), 0, 2)), false);
+    assert!(!d.p.raid.ready.is_open());
+    assert_eq!(ids(&d), [4, 6, 7]);
+    // clear of the rest of the screen
+    let hit = |a: [f32; 4], b: [f32; 4]| a[0] < b[2] - 1.0 && b[0] < a[2] - 1.0 && a[1] < b[3] - 1.0 && b[1] < a[3] - 1.0;
+    for (p, r) in hud::drawn_all() {
+        assert!(p == Piece::RaidPrompts || !hit(all, r), "over {p:?}: {all:?} {r:?}");
+    }
+    // the Controller interface: the game's own strips again
+    crate::settings::set_ui_mode(false).unwrap();
+    d.frames(2);
+    d.click(on([436 + 90, 164 + 29, 436 + 106, 164 + 37]), false);
+    assert_eq!(ids(&d), [6, 7]);
+    crate::settings::testing::reset(false);
+    hud::testing_reset();
+}

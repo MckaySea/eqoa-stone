@@ -1136,3 +1136,9 @@ mod tests {
         assert!(!p.may_move_raid(), "no groups sent");
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/raidplay.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

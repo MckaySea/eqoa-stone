@@ -14723,7 +14723,7 @@ impl Play {
             let rolls_over_fade = self.rolls_over_fade();
             if !rolls_over_fade {
                 let mark = crate::hudlayout::begin(r.ui, crate::hudlayout::Piece::RaidPrompts);
-                self.run_rolls(vui, &mut r);
+                if !self.draw_rolls(&mut r) { self.run_rolls(vui, &mut r); }
                 crate::hudlayout::end(r.ui, mark);
             }
             self.draw_xp(&mut r);
@@ -15058,7 +15058,7 @@ impl Play {
                 r.ui.anchor = Anchor::Middle;
                 r.ui.vertical = Vertical::Middle;
                 let mark = crate::hudlayout::begin(r.ui, crate::hudlayout::Piece::RaidPrompts);
-                self.run_rolls(vui, &mut r);
+                if !self.draw_rolls(&mut r) { self.run_rolls(vui, &mut r); }
                 crate::hudlayout::end(r.ui, mark);
                 (r.ui.anchor, r.ui.vertical) = (anchor, vertical);
             }
@@ -15087,6 +15087,7 @@ impl Play {
                 self.draw_icon_tip(&mut r);
             }
             self.draw_bar_tip(vui, &mut r, now as i64);
+            self.draw_roll_tip(vui, &mut r);
             self.draw_extras(&mut r, now as i64);
             self.draw_cursor_gem(vui, &mut r, size);
             self.hud_cursor.draw(&mut r);

@@ -72,6 +72,7 @@ pub mod font;
 pub mod hand;
 pub mod menus;
 pub mod paint;
+pub mod rolls;
 pub mod shape;
 pub mod stone;
 mod unit;
