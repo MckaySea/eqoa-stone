@@ -3443,17 +3443,17 @@ const THEIR_ITEMS: &[(i32, &str)] = &[
     (RAY_TRACING, "Ray Tracing"),
     (TRACED_LIGHT, "Traced Light"),
     (TRACED_REFLECTIONS, "Traced Reflections"),
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "vr"))]
     (VR_HEADSET, "VR Headset"),
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "vr"))]
     (SNAP_TURN, "Snap Turn"),
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "vr"))]
     (VR_HAND, "Motion Controllers"),
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "vr"))]
     (VR_LOCK, "View Lock"),
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "vr"))]
     (VR_VOICE, "Voice Commands"),
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "vr"))]
     (VR_FILL, "Fill Window"),
     (DARK_PLACES, "Dark Places"),
     (AUTO_WEAPON_SWAP, "Auto Weapon Swap"),
@@ -4310,9 +4310,9 @@ const DISPLAY: &[i32] = &[14, 26, 13, MAX_BRIGHTNESS, SATURATION, FIELD_OF_VIEW]
 
 /// VR Headset's rows, where there is VR (`vr`); the page is listed nowhere
 /// else.
-#[cfg(windows)]
+#[cfg(all(windows, feature = "vr"))]
 const VR: &[i32] = &[VR_HEADSET, SNAP_TURN, VR_HAND, VR_LOCK, VR_VOICE, VR_FILL];
-#[cfg(not(windows))]
+#[cfg(not(all(windows, feature = "vr")))]
 const VR: &[i32] = &[];
 
 /// Performance's rows (jibrish, 2026-12-08: "make sure the option to turn on
@@ -7581,7 +7581,7 @@ mod tests {
                     ("Language", vec!["Language", "Auto Download"]),
                     ("Saving & Sharing", vec!["Auto-Save Settings", "Shared Shortcuts", "Save to Account", "Load from Account", "Copy Settings Code", "Copy UI Code", "Copy Keybinds Code", "Paste Settings Code"]),
                     ("Multi-boxing", vec!["Slow in Background", "Controller Focus", "Capture Controller"]),
-                    #[cfg(windows)]
+                    #[cfg(all(windows, feature = "vr"))]
                     ("VR (Early Alpha)", vec!["VR Headset", "Snap Turn", "Motion Controllers", "View Lock", "Voice Commands", "Fill Window"]),
                     ("Performance", vec!["Show FPS"]),
                 ],
@@ -7598,7 +7598,7 @@ mod tests {
     /// VR Headset's page: Off by default and said to wait for the next start,
     /// Snap Turn round its three choices either way, both kept by Save
     /// Changes as the other rows are. The control: before it nothing is kept.
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "vr"))]
     #[test]
     fn the_vr_rows_turn_and_are_kept() {
         use crate::pointer::testing::{NullRaster, vui};
@@ -7670,7 +7670,7 @@ mod tests {
 
     /// VR Headset's page says all of its warning, in the rows it has; off
     /// again takes one press.
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "vr"))]
     #[test]
     fn the_vr_page_warns() {
         use crate::pointer::testing::{NullRaster, vui};

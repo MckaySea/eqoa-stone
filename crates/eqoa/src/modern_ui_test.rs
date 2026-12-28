@@ -4121,7 +4121,13 @@ fn the_new_settings_by_hand() {
     let p = at(&d, Act::Set(Do::Step(crate::onehand::LAYOUT, 1))).unwrap();
     d.click(p, false);
     assert_eq!(crate::settings::client().onehand.layout, crate::onehand::Layout::Mouse);
-    if cfg!(windows) {
+    // (the Stone UI goes out without VR: its rows are nowhere)
+    if cfg!(not(feature = "vr")) {
+        for words in ["vr headset", "view lock", "voice commands"] {
+            look(&mut d, words);
+            assert!([530, 550, 551].iter().all(|&i| at(&d, Act::Set(Do::Step(i, 1))).is_none()), "{words} is not");
+        }
+    } else if cfg!(windows) {
         look(&mut d, "vr headset");
         let p = at(&d, Act::Set(Do::Step(530, 1))).expect("VR Headset");
         d.click(p, false);

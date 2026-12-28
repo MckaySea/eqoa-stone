@@ -2596,9 +2596,9 @@ enum Hold {
 
 /// Voice Commands' ears, where the system has some (`vr::listen`).
 fn ears() -> Box<dyn crate::vr::voice::Ears> {
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "vr"))]
     return Box::new(crate::vr::listen::Mic::open());
-    #[cfg(not(windows))]
+    #[cfg(not(all(windows, feature = "vr")))]
     Box::new(crate::vr::voice::Deaf::default())
 }
 

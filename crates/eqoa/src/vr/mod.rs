@@ -2,17 +2,17 @@
 //! (both in the window) or the VR Headset row or `EQOA_VR` does (a headset's,
 //! on Windows): one game update and one culling, the draw run once an eye.
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "vr"))]
 mod blit;
 pub mod eyes;
 pub mod hands;
 // (what these tests do not use of the lab's own)
-#[cfg(all(test, windows))]
+#[cfg(all(test, windows, feature = "vr"))]
 #[allow(dead_code)]
 mod fake;
-#[cfg_attr(not(windows), path = "none.rs")]
+#[cfg_attr(not(all(windows, feature = "vr")), path = "none.rs")]
 pub mod headset;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "vr"))]
 pub mod listen;
 pub mod lock;
 pub mod pair;
@@ -22,7 +22,7 @@ pub mod snap;
 pub mod standing;
 pub mod voice;
 // what the game does not use of it yet
-#[cfg(windows)]
+#[cfg(all(windows, feature = "vr"))]
 #[allow(dead_code)]
 mod xr;
 

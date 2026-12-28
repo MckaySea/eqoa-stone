@@ -26,8 +26,8 @@ PC interface only. On servers that have a Group Finder.
 ## 2026-12-28 · Also new
 
 - Right-click a player's name and pick Send Mail. The letter opens with their name filled in.
-- Settings has the official client's new rows: Language (ten to download), VR Headset, Stick Dead
-  Zone and Slot Highlight. VR Headset asks you before it turns on.
+- Settings has the official client's new rows: Language (ten to download), Stick Dead Zone and Slot
+  Highlight.
 - The keys you can now set for single menus open our windows.
 
 ## 2026-12-28 · From the official client

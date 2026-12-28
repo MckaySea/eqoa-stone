@@ -258,8 +258,11 @@ pub const ROWS: &[Row] = &[
     row("settings", "Settings", &["f10"], Pad::None, "Opens Settings from play."),
     row("hide_ui", "Hide UI", &["h"], Pad::None, "Hides everything over the world: the HUD, the chat, the names over heads, the damage numbers and the target's rings. Again, or any window coming up, shows them."),
     row("freecam", "Freecam", &["f2"], Pad::None, "For videos and screenshots: the camera leaves your character and flies on its own, up to 56 away (31 bodies) and never through a wall. WASD and the left stick move it along the look, the mouse, I/J/K/L and the right stick look round, Page Up and Page Down rise and fall, Shift slows it. Your character stands where it is and can still be attacked. Again, or /freecam, brings the camera back; a notice at the top says so, which H hides."),
+    #[cfg(feature = "vr")]
     row("vr_recentre", "VR: recentre", &["."], Pad::None, "In a VR headset (Windows, Extended > System > VR (Early Alpha)): where you look now becomes straight ahead, for the world and the HUD together, level with the ground. The headset's own recentring does it too."),
+    #[cfg(feature = "vr")]
     row("vr_lock", "VR: View Lock", &[","], Pad::None, "In a VR headset: lets go of View Lock at once, or puts it back on. It is first turned on in Extended > System > VR (Early Alpha). With it on, moving your head moves nothing, and the stick or the mouse does all the turning: it can cause nausea. Holding the camera's button (Select, or the stick you point with pressed in) does the same."),
+    #[cfg(feature = "vr")]
     row("vr_talk", "VR: voice (hold)", &[";"], Pad::None, "In a VR headset with Extended > System > VR (Early Alpha) > Voice Commands on: hold it and say one command, such as \"next target\" or \"use slot one\". \"Voice help\" lists them in the chat. The microphone is open only while you hold it, and what you say stays on this PC. On motion controllers, hold the walking stick pressed in."),
     row("minimap", "Minimap", &["n"], Pad::None, "Shows or hides the minimap, as Extended's Map page does, and keeps it. On the map: a community marker suggested."),
     row("quest_helper", "Quest Helper", &["u"], Pad::None, "Shows or hides the Quest Helper (the quests' marks on the map and the minimap, and the quest tracker), as Extended's Quests page does, and keeps it."),
@@ -2324,6 +2327,7 @@ mod tests {
     /// A file kept before the VR recentre row had `.`: a row moved there and
     /// a macro on the key it left both load, and VR: recentre has none. The
     /// control: a file kept since, the keys swapped, loads as it was kept.
+    #[cfg(feature = "vr")]
     #[test]
     fn a_file_from_before_the_vr_recentre_row_loads_whole() {
         let (set, vr) = (row_named("focus_set").unwrap(), row_named("vr_recentre").unwrap());
@@ -2366,6 +2370,9 @@ mod tests {
         // takes them, the fly camera's speed)
         let not_rows = ["insert", "f11", "f3", "shift"];
         names.retain(|n| !not_rows.contains(&n.as_str()));
+        // (the headset's own, which do nothing without one)
+        #[cfg(not(feature = "vr"))]
+        names.retain(|n| ![".", ",", ";"].contains(&n.as_str()));
         assert!(names.len() > 60, "the scan found the dispatch's keys: {names:?}");
         for n in &names {
             assert!(default_row(n).is_some(), "{n:?} is in the dispatch and in no row");

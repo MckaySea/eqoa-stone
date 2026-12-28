@@ -131,11 +131,11 @@ pub trait Ears {
 }
 
 /// No ears: a system the client has none for.
-#[cfg(not(windows))]
+#[cfg(not(all(windows, feature = "vr")))]
 #[derive(Default)]
 pub struct Deaf(bool);
 
-#[cfg(not(windows))]
+#[cfg(not(all(windows, feature = "vr")))]
 impl Ears for Deaf {
     fn start(&mut self, _: u32) {}
     fn stop(&mut self) {}
@@ -247,6 +247,7 @@ mod tests {
     }
 
     /// Each phrase is one command's, and what a command presses is there.
+    #[cfg(feature = "vr")]
     #[test]
     fn the_list_is_sound() {
         let mut seen = HashSet::new();
