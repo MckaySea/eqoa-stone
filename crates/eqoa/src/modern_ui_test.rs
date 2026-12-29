@@ -236,9 +236,12 @@ fn offline_modern_ui_png() {
                 (it.item.no_trade, it.item.durability) = (1, 50);
             }
             "float-drops-open" => {
-                let key = p.floats.drops.lines.iter().find_map(|l| if let crate::floats::drops::Line::Many { key, .. } = l { Some(key.clone()) } else { None });
-                p.floats.drops.toggle(&key.unwrap_or_else(|| "Forest, uncommon: one of 24 items3".into()));
-                p.floats.drops.top = 5;
+                p.floats.drops.toggle("uncommon");
+                p.floats.drops.top = 11;
+            }
+            "float-drops-likely" => {
+                p.floats.drops.sift.choose(crate::floats::sift::Pick::Sort, 1);
+                p.floats.drops.top = 8;
             }
             "float-drops-class" => p.floats.drops.sift.toggle(crate::floats::sift::Pick::Class),
             "float-drops-slot" => {
@@ -299,7 +302,7 @@ fn offline_modern_ui_png() {
 use crate::floats::Win;
 
 /// The pop-up windows' shots: which are up, and where the pointer is.
-const FLOATS: [(&str, &[Win], Option<[f32; 2]>); 56] = [
+const FLOATS: [(&str, &[Win], Option<[f32; 2]>); 58] = [
     ("float-bags", &[Win::Character, Win::Bags], Some([610.0, 205.0])),
     ("float-char", &[Win::Character], Some([85.9, 181.4])),
     ("float-char-full", &[Win::Character, Win::Bags], Some([610.0, 205.0])),
@@ -346,6 +349,8 @@ const FLOATS: [(&str, &[Win], Option<[f32; 2]>); 56] = [
     ("float-slate-loot", &[Win::Loot], None),
     ("float-drops", &[Win::Drops], Some([430.0, 190.0])),
     ("float-drops-open", &[Win::Drops], Some([430.0, 246.0])),
+    ("float-drops-likely", &[Win::Drops], None),
+    ("float-slate-drops", &[Win::Drops], None),
     ("float-drops-class", &[Win::Drops], Some([404.0, 236.0])),
     ("float-drops-slot", &[Win::Drops], Some([470.0, 262.0])),
     ("float-drops-chance", &[Win::Drops], None),
@@ -530,13 +535,13 @@ fn up(p: &mut Play, w: &Win) {
     }
 }
 
-/// What a server says a gnoll drops.
+/// What a server says a gnoll drops: its own things, and eqoa-server's kinds for it.
 fn gnoll() -> net::mobdetails::Details {
     use net::mobdetails::{Details, Row, Source};
     let row = |source, chance, pattern, text: &str| Row { source, chance, pattern, text: text.into() };
     Details {
         name: "Gnoll Scout".into(),
-        level: 14,
+        level: 21,
         class: "Ranger".into(),
         con: 3,
         hp: 412,
@@ -546,11 +551,17 @@ fn gnoll() -> net::mobdetails::Details {
             row(Source::Own, 10000, 1, "Rusty Dagger"),
             row(Source::Table, 5100, 2, "Cracked Gnoll Fang"),
             row(Source::Table, 3000, 3, "Bone Chips"),
-            row(Source::Category, 1450, 0, "Forest, uncommon: one of 24 items"),
             row(Source::Table, 900, 4, "Deer Horn"),
             row(Source::Table, 420, 5, "Green Globe of Living"),
             row(Source::Table, 85, 6, "Deathfist Tunic"),
-            row(Source::Category, 40, 0, "rare: one of 120 items"),
+            row(Source::Category, 7500, 0, "trash: one of 2 items"),
+            row(Source::Category, 300, 0, "gems: one of 30 items"),
+            row(Source::Category, 300, 0, "modifiers: one of 42 items"),
+            row(Source::Category, 333, 0, "uncommon: one of 213 items"),
+            row(Source::Category, 42, 0, "rare: one of 11 items"),
+            row(Source::Category, 8, 0, "super rare: one of 1 item"),
+            row(Source::Category, 1, 0, "global: one of 9 items"),
+            row(Source::Every, 1, 8, "Rose of Renewal"),
             row(Source::Quest, 5000, 7, "Slashed Belt (your quest)"),
         ],
         left_out: false,
@@ -2659,17 +2670,19 @@ fn find_and_drops_by_hand() {
     d.frames(2);
     let tip = d.p.floats.tip.clone().expect("said");
     assert!(tip.title == "Cracked Gnoll Fang" && tip.lines[0].0.starts_with("51% a kill, about 1 in 2") && tip.icon != 0, "{tip:?}");
-    // a region's row laid open, and shut
+    // a kind's row laid open, and shut
     let n = d.p.floats.drops.lines.len();
-    let row = at(&d, &|a| a == Act::Drops(drops::Do::Line(many)));
-    d.click(row, false);
-    assert!(d.p.floats.drops.lines.len() > n + 10);
     d.p.floats.drops.top = many as i32;
     d.frames(2);
     let row = at(&d, &|a| a == Act::Drops(drops::Do::Line(many)));
-    let may = d.p.floats.drops.lines.iter().position(|l| matches!(l, drops::Line::May { .. })).unwrap();
+    d.click(row, false);
+    assert_eq!(d.p.floats.drops.lines.len(), n + 30, "every gem there is");
+    d.p.floats.drops.top = many as i32;
+    d.frames(2);
+    let row = at(&d, &|a| a == Act::Drops(drops::Do::Line(many)));
+    let may = d.p.floats.drops.lines.iter().position(|l| matches!(l, drops::Line::Thing { inside: true, .. })).unwrap();
     let to = at(&d, &|a| a == Act::Drops(drops::Do::Line(may)));
-    let drops::Line::May { name: want, .. } = d.p.floats.drops.lines[may].clone() else { panic!() };
+    let drops::Line::Thing { name: want, .. } = d.p.floats.drops.lines[may].clone() else { panic!() };
     // a thing in it looked up
     d.click(to, false);
     assert!(d.p.floats.is_open(Win::Find) && name(&d) == want);
@@ -2688,7 +2701,7 @@ fn find_and_drops_by_hand() {
     d.typed("fang");
     d.frames(2);
     assert!(line(&d, "Cracked Gnoll Fang").is_some() && line(&d, "Rusty Dagger").is_none());
-    assert_eq!(d.p.floats.drops.all, 9);
+    assert!(d.p.floats.drops.left < 10 && d.p.floats.drops.all > 300, "of all there is: its kinds' things too");
     d.key(Typed::Enter);
     assert!(!d.p.extras_typing() && d.p.floats.drops.sift.field.text == "fang", "the game has the keys, the list is as it was");
     let clear = at(&d, &|a| a == Act::Clear);
@@ -2701,7 +2714,7 @@ fn find_and_drops_by_hand() {
     let wizard = at(&d, &|a| a == sift(sift::Do::Choose(Pick::Class, 13)));
     d.click(wizard, false);
     assert!(d.p.floats.drops.sift.open.is_none() && d.p.floats.drops.sift.picked(Pick::Class) == 13);
-    assert!(d.p.floats.drops.lines.iter().any(|l| matches!(l, drops::Line::May { .. })) && line(&d, "Bone Chips").is_none());
+    assert!(d.p.floats.drops.lines.iter().any(|l| matches!(l, drops::Line::Thing { inside: true, .. })) && line(&d, "Bone Chips").is_none());
     // its x puts it back; a press off a list only puts that away
     let x = at(&d, &|a| a == sift(sift::Do::Choose(Pick::Class, sift::ANY)));
     d.click(x, false);
@@ -2718,7 +2731,7 @@ fn find_and_drops_by_hand() {
     assert!(d.p.floats_key("enter"));
     d.frames(2);
     assert_eq!(d.p.floats.drops.sift.picked(Pick::Band), 3, "rare");
-    assert!(d.p.floats.drops.lines.iter().all(|l| !matches!(l, drops::Line::Head(b, _) if *b != drops::Band::Rare)));
+    assert!(d.p.floats.drops.lines.iter().all(|l| !matches!(l, drops::Line::Thing { band, .. } if *band != drops::Band::Rare)));
     d.click(chance, false);
     assert!(d.key(Typed::Escape) && d.p.floats.is_open(Win::Drops) && d.p.floats.drops.sift.open.is_none());
     d.click(chance, true);
@@ -2743,7 +2756,7 @@ fn find_and_drops_by_hand() {
     // in another order; all of it back at once
     let order = at(&d, &|a| a == sift(sift::Do::Open(Pick::Sort)));
     d.click(order, false);
-    let by_name = at(&d, &|a| a == sift(sift::Do::Choose(Pick::Sort, 2)));
+    let by_name = at(&d, &|a| a == sift(sift::Do::Choose(Pick::Sort, 3)));
     d.click(by_name, false);
     assert!(!d.p.floats.drops.lines.iter().any(|l| matches!(l, drops::Line::Head(..))));
     let reset = at(&d, &|a| a == sift(sift::Do::Reset));

@@ -33,5 +33,6 @@ This is a changed version of the [EQOA client](https://github.com/DabDavis/eqoa-
 by DabDavis and contributors. Please report problems with
 the interface or the launcher here, not to them. Free software under the
 [AGPL 3.0 or later](LICENSE). Items, spells and quests are from
-[EQOA-Data](https://github.com/Jadiction/EQOA-Data) by Jadiction and contributors. Not connected with
+[EQOA-Data](https://github.com/Jadiction/EQOA-Data) by Jadiction and contributors, and what each kind
+of loot holds from the open database of [eqoa-server](https://github.com/DabDavis/eqoa-server). Not connected with
 the game's owners.

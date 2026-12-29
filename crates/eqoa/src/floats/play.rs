@@ -2120,7 +2120,7 @@ impl Play {
                     Win::Find => fl.find.draw(&mut pane, &me, &|it| self.lines_of(vui, it), now),
                     Win::Drops => {
                         let (_, answer) = self.mobwnd.said().unwrap_or_default();
-                        fl.drops.draw(&mut pane, &crate::floats::drops::Said { answer, can_use: &|i| crate::inventory::can_use(i, pl.class, pl.race, pl.level), region, now, me: crate::floats::sift::Mine { class: pl.class as i32, race: pl.race as i32 } });
+                        fl.drops.draw(&mut pane, &crate::floats::drops::Said { answer, can_use: &|i| crate::inventory::can_use(i, pl.class, pl.race, pl.level), region, now, me: crate::floats::sift::Mine { class: pl.class as i32, race: pl.race as i32, level: pl.level as i32 } });
                     }
                     Win::Loot => {
                         let none = net::dump::ItemList::default();

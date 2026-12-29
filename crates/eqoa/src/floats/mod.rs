@@ -223,7 +223,7 @@ impl Win {
             Win::Training => (training::ROOM, false),
             Win::Loot => ([206.0, 120.0], false),
             Win::Find => ([478.0, 286.0], true),
-            Win::Drops => ([292.0, 288.0], true),
+            Win::Drops => ([292.0, 330.0], true),
             Win::Map => (chart::ROOM, true),
             Win::Xp => ([430.0, 262.0], true),
             Win::Guilds => ([490.0, 262.0], true),

@@ -1,13 +1,14 @@
 //! What a creature drops, as a pop-up (the full page is `mobwnd`, and the asking and the
-//! answer are its): each thing with its picture and its chance, what is likeliest first,
-//! under how often it is had. A row for one of a region's many opens to what that
-//! region is known to drop near the creature's level (`extras::database`). What it is
-//! narrowed by is `sift`'s.
+//! answer are its): its own things first, then each kind of loot it shares with others
+//! (trash, gems, uncommon gear...), a row that opens to all there is of it, everything with
+//! its picture and its chance a kill. The server says a kind's chance and how many it has;
+//! which they are is `extras::loot`'s. Or all of them in one list, by chance, level or
+//! name. What it is narrowed by is `sift`'s.
 
 use super::pane::{FOOT_BUTTON, HEAD, MUTED, Pane};
 use super::sift::{self, Facts, Mine, One, Pick, Sift};
 use super::Act;
-use crate::extras::database;
+use crate::extras::{database, loot};
 use crate::skin::paint::{DIM, GOLD, WHITE};
 use net::dump::NetItem;
 use net::mobdetails::{Answer, Details, Row, Source, Status};
@@ -15,6 +16,10 @@ use net::mobdetails::{Answer, Details, Row, Source, Status};
 const RED: [f32; 4] = [1.0, 0.45, 0.38, 1.0];
 const ROW: f32 = 27.0;
 const GAP: f32 = 1.6;
+/// How far in what a row has opened to is.
+const IN: f32 = 12.0;
+/// A creature's own things of a kind are with the rest of its own up to this many.
+const FEW: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Do {
@@ -32,17 +37,18 @@ pub enum Band {
     Common,
     Uncommon,
     Rare,
+    VeryRare,
     Quest,
 }
 
 impl Band {
-    pub fn of(r: &Row) -> Band {
-        match r.chance {
-            _ if r.source == Source::Quest => Band::Quest,
-            10000.. => Band::Always,
-            2500.. => Band::Common,
-            500.. => Band::Uncommon,
-            _ => Band::Rare,
+    pub fn of(chance: f64) -> Band {
+        match chance {
+            c if c >= 0.99995 => Band::Always,
+            c if c >= 0.25 => Band::Common,
+            c if c >= 0.05 => Band::Uncommon,
+            c if c >= 0.005 => Band::Rare,
+            _ => Band::VeryRare,
         }
     }
 
@@ -51,39 +57,105 @@ impl Band {
             Band::Always => ("Every Kill", "", [1.0, 0.80, 0.36, 1.0]),
             Band::Common => ("Common", "25% or better", [0.93, 0.91, 0.84, 1.0]),
             Band::Uncommon => ("Uncommon", "5% to 25%", [0.49, 0.86, 0.45, 1.0]),
-            Band::Rare => ("Rare", "under 5%", [0.45, 0.68, 1.0, 1.0]),
-            Band::Quest => ("For a Quest", "", [0.85, 0.66, 1.0, 1.0]),
+            Band::Rare => ("Rare", "0.5% to 5%", [0.45, 0.68, 1.0, 1.0]),
+            Band::VeryRare => ("Very Rare", "under 0.5%", [0.80, 0.56, 1.0, 1.0]),
+            Band::Quest => ("For a Quest", "", QUEST),
         }
     }
 }
 
+const QUEST: [f32; 4] = [0.98, 0.62, 0.80, 1.0];
+const TRASH: [f32; 4] = [0.74, 0.72, 0.66, 1.0];
+
+/// A kind of loot, as the server names it: its place among them, what it is called here and
+/// its colour.
+fn kind(category: &str) -> (i32, String, [f32; 4]) {
+    let low = category.trim().to_lowercase();
+    // ("top gems 42" is a level's own)
+    let bare = low.trim_end_matches(|c: char| c.is_ascii_digit() || c == '+').trim_end();
+    let at = |n: i32, word: &str, ink: [f32; 4]| (n, word.to_string(), ink);
+    match bare {
+        "trash" => at(0, "Trash", TRASH),
+        "gems" => at(2, "Gems", [0.46, 0.86, 0.80, 1.0]),
+        "top gems" => at(3, "Top Gems", [0.46, 0.86, 0.80, 1.0]),
+        "modifiers" => at(4, "Craft Modifiers", [0.93, 0.76, 0.50, 1.0]),
+        "top modifiers" => at(5, "Top Craft Modifiers", [0.93, 0.76, 0.50, 1.0]),
+        "uncommon" => at(7, "Uncommon Gear", [0.49, 0.86, 0.45, 1.0]),
+        "rare" => at(8, "Rare Gear", [0.45, 0.68, 1.0, 1.0]),
+        "super rare" => at(9, "Super Rare Gear", [0.80, 0.56, 1.0, 1.0]),
+        "ultra rare" => at(10, "Ultra Rare Gear", [1.0, 0.62, 0.28, 1.0]),
+        "legendary" => at(11, "Legendary Gear", [1.0, 0.62, 0.28, 1.0]),
+        "global" => at(20, "World Drops", [1.0, 0.62, 0.28, 1.0]),
+        "sky parts" => at(13, "Sky Parts", [0.62, 0.86, 1.0, 1.0]),
+        "sky named" => at(14, "Sky Gear", [0.62, 0.86, 1.0, 1.0]),
+        _ if low.starts_with("drop scrolls") => {
+            let level = low.split(' ').find(|w| w.parse::<u32>().is_ok());
+            (6, level.map_or("Spell Scrolls".into(), |l| format!("Level {l} Scrolls")), [0.98, 0.90, 0.62, 1.0])
+        }
+        _ if low.split(' ').any(|w| w == "junk") => (1, titled(&low), TRASH),
+        _ => (12, titled(&low), [0.93, 0.91, 0.84, 1.0]),
+    }
+}
+
+/// `s` with its words' first letters large.
+fn titled(s: &str) -> String {
+    s.split(' ').map(|w| { let mut c = w.chars(); c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect()) }).collect::<Vec<_>>().join(" ")
+}
+
+/// The kind of loot a thing is one of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Of {
+    pub word: String,
+    /// the chance of any of them, and how many there are
+    pub chance: f64,
+    pub n: usize,
+    /// more than one may come at once
+    pub several: bool,
+    /// not as many as the server says: its chance is near, no more
+    pub rough: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Line {
-    Head(Band, usize),
-    /// a thing: its name, its chance in hundredths of a percent, from where
-    Thing { name: String, chance: u16, from: &'static str, band: Band },
-    /// one of a region's many: whose, how many the server says, and whether it is open
-    /// and, with something looked for, how many of them answer
-    Many { key: String, place: String, of: Option<usize>, chance: u16, band: Band, open: bool, found: Option<usize> },
-    /// what that may be
-    May { name: String, band: Band },
+    /// a heading: its word, what is said of it, its colour, how many are under it
+    Head(String, &'static str, [f32; 4], usize),
+    /// a thing: its name, its chance a kill, from where
+    Thing { name: String, chance: f64, from: &'static str, band: Band, ink: [f32; 4], of: Option<Of>, inside: bool },
+    /// a kind of loot: how many there are, whose they are, whether it is open and, with
+    /// something looked for, how many of them answer
+    Many { key: String, word: String, place: String, of: Option<usize>, chance: f64, ink: [f32; 4], several: bool, open: bool, found: Option<usize> },
     Note(String),
 }
+
+/// What the list was last laid of.
+#[derive(Clone, PartialEq)]
+struct Laid {
+    d: Details,
+    here: String,
+    listed: bool,
+    open: Vec<String>,
+    mine: bool,
+    me: Mine,
+}
+
+type Narrowed = (String, [i32; 5], [Option<i64>; 2]);
 
 #[derive(Default)]
 pub struct Drops {
     /// what they are narrowed by, and that as the list was last laid
     pub sift: Sift,
-    was: (String, [i32; 5], [Option<i64>; 2]),
-    /// how many drops there are, whatever they are narrowed by
+    was: Narrowed,
+    laid: Option<Laid>,
+    /// how many things there are, whatever they are narrowed by, and how many are left
     pub all: usize,
+    pub left: usize,
     /// all there is to choose from, while a list is down
     ones: Vec<One>,
     pub top: i32,
     pub most: i32,
     /// only what the player can use
     pub mine: bool,
-    /// the regions' rows laid open
+    /// the kinds laid open
     pub open: Vec<String>,
     pub lines: Vec<Line>,
     /// asked too soon: how often it has been asked again, and when last
@@ -95,57 +167,93 @@ pub struct Drops {
 pub struct Said<'a> {
     pub answer: Option<&'a Answer>,
     pub can_use: &'a dyn Fn(&NetItem) -> bool,
-    /// what the place the player is in drops, where a row does not say
+    /// what the place the player is in drops, for a creature the lists do not have
     pub region: &'a str,
     pub now: i64,
     pub me: Mine,
 }
 
-/// A chance in hundredths of a percent, as a number.
-pub fn percent(basis: u16) -> String {
-    match basis {
-        10000.. => "100%".into(),
-        1000.. => format!("{}%", basis / 100),
-        100.. => format!("{}.{}%", basis / 100, basis / 10 % 10),
-        _ => format!("0.{basis:02}%"),
+/// A chance a kill as a number, two figures of a small one; cut, not rounded up past a
+/// word's edge.
+pub fn percent(p: f64) -> String {
+    if p >= 0.99995 {
+        return "100%".into();
     }
+    let places = match p {
+        p if p >= 0.0999999 => 0,
+        p if p >= 0.0099999 => 1,
+        p if p >= 0.0009999 => 2,
+        p if p >= 0.0000999 => 3,
+        p if p >= 0.0000009 => 4,
+        _ => return "<0.0001%".into(),
+    };
+    let ten = 10f64.powi(places);
+    format!("{:.*}%", places as usize, (p * 100.0 * ten + 1e-6).floor() / ten)
+}
+
+/// "1 in 4,300".
+pub fn one_in(p: f64) -> String {
+    format!("1 in {}", crate::extras::shelf::thousands((1.0 / p.max(1e-9)).round() as i64))
 }
 
 fn from(s: Source) -> &'static str {
     match s {
         Source::Own | Source::Held => "Carried",
         Source::Table | Source::Every => "Loot",
-        Source::Category => "Region",
+        Source::Category => "Kind",
         Source::Quest => "Quest",
         Source::Other(_) => "",
     }
 }
 
-/// The region a row's words name, by the tables the database has.
-fn region<'a>(text: &str, here: &'a str) -> String {
-    const PLACES: [&str; 13] = ["Rathe Mountains", "Red Desert", "Deep Jungle", "Arctic", "Desert", "Mountain", "Plains", "Forest", "Marine", "Swamp", "Wetlands", "Wastelands", "Generic"];
-    let low = text.to_lowercase();
-    PLACES.into_iter().find(|p| low.contains(&p.to_lowercase())).unwrap_or(here).to_string()
+/// "uncommon: one of 41 items": the kind, and how many.
+fn category(text: &str) -> (&str, Option<usize>) {
+    let (name, rest) = text.rsplit_once(": ").unwrap_or((text, text));
+    let of = rest.to_lowercase().split("one of ").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok());
+    (if of.is_some() { name.trim() } else { text.trim() }, of)
 }
 
-/// "one of 120 items": how many.
-fn many(text: &str) -> Option<usize> {
-    let low = text.to_lowercase();
-    low.split("one of ").nth(1)?.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+/// A thing, as the list is put together.
+struct Got {
+    name: String,
+    chance: f64,
+    from: &'static str,
+    band: Band,
+    ink: [f32; 4],
+    of: Option<Of>,
 }
 
-/// What `place` drops nearest `level`, `of` of them at most, the highest first.
-pub fn likely(place: &str, level: i64, of: usize) -> Vec<&'static database::Thing> {
-    let mut v: Vec<_> = database::get().items.iter().filter(|i| i.from == "mobDrop" && i.place == place).collect();
-    v.sort_by_key(|i| ((i.level - level).abs(), i.name));
-    v.truncate(of);
-    v.sort_by_key(|i| (-i.level, i.name));
-    v.dedup_by_key(|i| i.name);
-    v
+impl Got {
+    /// What it may be narrowed by: the guide's, else its kind and its level.
+    fn one(&self) -> One {
+        let facts = Facts::named(&self.name).or_else(|| {
+            let of = self.of.as_ref()?;
+            Some(Facts { what: of.word.to_lowercase(), wear: -1, level: i64::from(loot::level(&self.name)?), classes: -1, races: -1 })
+        });
+        One { name: self.name.clone(), band: self.band, facts }
+    }
+
+    fn line(self, inside: bool) -> Line {
+        Line::Thing { name: self.name, chance: self.chance, from: self.from, band: self.band, ink: self.ink, of: self.of, inside }
+    }
 }
 
-/// More than this are not listed of a region's.
-const MAY: usize = 60;
+/// A kind of loot, as the list is put together.
+struct Kind {
+    key: String,
+    word: String,
+    at: i32,
+    ink: [f32; 4],
+    chance: f64,
+    of: Option<usize>,
+    place: String,
+    several: bool,
+    /// how many the lists have, where that is not as many as the server says
+    known: Option<usize>,
+    /// the lists have nothing of it
+    unknown: bool,
+    things: Vec<Got>,
+}
 
 impl Drops {
     pub fn begin(&mut self, id: u32) {
@@ -163,111 +271,183 @@ impl Drops {
         }
     }
 
-    /// The list an answer makes: by how often, then the likeliest first; a thing named
-    /// twice is one, its chances put together.
-    pub fn lay(&mut self, d: &Details, here: &str, can_use: &dyn Fn(&NetItem) -> bool) {
-        let mut things: Vec<Line> = Vec::new();
+    /// The list an answer makes, where anything it is made of is not what it was.
+    pub fn lay(&mut self, d: &Details, here: &str, can_use: &dyn Fn(&NetItem) -> bool, me: Mine) {
+        let was = (self.sift.field.text.clone(), self.sift.picked, self.sift.limits());
+        let same = self.laid.as_ref().is_some_and(|l| l.d == *d && l.here == here && l.listed == self.sift.open.is_some() && l.open == self.open && l.mine == self.mine && l.me == me);
+        if same && was == self.was {
+            return;
+        }
+        if was != self.was {
+            // (from the top again, but for a creature just asked about)
+            self.top = if self.laid.is_some() { 0 } else { self.top };
+            self.was = was;
+        }
+        self.laid = Some(Laid { d: d.clone(), here: here.to_string(), listed: self.sift.open.is_some(), open: self.open.clone(), mine: self.mine, me });
+        self.lay_now(d, here, can_use);
+    }
+
+    /// A kind's row as the server says it, with all it may be.
+    fn kind(d: &Details, r: &Row, here: &str) -> Kind {
+        let text = r.text.trim();
+        let (name, of) = category(text);
+        let (at, word, ink) = kind(name);
+        let pool = loot::pool(&d.name, i32::from(d.level), &name.to_lowercase(), of, r.chance, here);
+        let chance = pool.as_ref().map_or(f64::from(r.chance) / 1e4, |p| p.chance);
+        let Some(pool) = pool else {
+            return Kind { key: name.to_string(), word, at, ink, chance, of, place: String::new(), several: false, known: None, unknown: true, things: Vec::new() };
+        };
+        let n = pool.things.len();
+        // (a thing twice in the server's list is one here)
+        let known = (!pool.exact && of.is_some()).then_some(n);
+        let of_it = Of { word: word.clone(), chance, n: of.unwrap_or(n), several: pool.several, rough: known.is_some() };
+        let mut things: Vec<Got> = pool.things.into_iter().map(|(name, c)| Got { name: name.to_string(), chance: c, from: from(Source::Category), band: Band::of(c), ink, of: Some(of_it.clone()) }).collect();
+        things.sort_by_cached_key(|t| (std::cmp::Reverse((t.chance * 1e9) as i64), std::cmp::Reverse(loot::level(&t.name)), t.name.to_lowercase()));
+        // its own few are first of all
+        let at = if pool.own && n <= FEW { -1 } else { at };
+        Kind { key: name.to_string(), word, at, ink, chance, of, place: titled(pool.region), several: pool.several, known, unknown: false, things }
+    }
+
+    fn lay_now(&mut self, d: &Details, here: &str, can_use: &dyn Fn(&NetItem) -> bool) {
+        let (mut own, mut every, mut quest, mut kinds) = (Vec::<Got>::new(), Vec::<Got>::new(), Vec::<Got>::new(), Vec::<Kind>::new());
         for r in d.rows.iter().filter(|r| !r.text.trim().is_empty()) {
             let text = r.text.trim();
-            if r.source == Source::Category || (r.pattern == 0 && many(text).is_some()) {
-                things.push(Line::Many { key: format!("{text}{}", things.len()), place: region(text, here), of: many(text), chance: r.chance, band: Band::of(r), open: false, found: None });
+            if r.source == Source::Category || (r.pattern == 0 && category(text).1.is_some()) {
+                kinds.push(Self::kind(d, r, here));
                 continue;
             }
-            let quest = r.source == Source::Quest;
-            let same = things.iter_mut().find(|t| matches!(t, Line::Thing { name, band, .. } if name.eq_ignore_ascii_case(text) && (*band == Band::Quest) == quest));
-            if let Some(Line::Thing { chance, band, .. }) = same {
-                // either of two that do not hang on each other
-                let miss = (1.0 - f64::from(*chance) / 1e4) * (1.0 - f64::from(r.chance) / 1e4);
-                *chance = ((1.0 - miss) * 1e4).round().clamp(0.0, 1e4) as u16;
-                if !quest {
-                    *band = Band::of(&Row { chance: *chance, ..r.clone() });
+            let chance = f64::from(r.chance) / 1e4;
+            let to = match r.source {
+                Source::Quest => &mut quest,
+                Source::Every => &mut every,
+                _ => &mut own,
+            };
+            let is = r.source == Source::Quest;
+            // a thing named twice is one: either of two that do not hang on each other
+            if let Some(t) = to.iter_mut().find(|t| t.name.eq_ignore_ascii_case(text)) {
+                t.chance = 1.0 - (1.0 - t.chance) * (1.0 - chance);
+                if !is {
+                    t.band = Band::of(t.chance);
+                    t.ink = t.band.word().2;
                 }
                 continue;
             }
-            things.push(Line::Thing { name: text.to_string(), chance: r.chance, from: from(r.source), band: Band::of(r) });
+            let band = if is { Band::Quest } else { Band::of(chance) };
+            to.push(Got { name: text.to_string(), chance, from: from(r.source), band, ink: band.word().2, of: None });
         }
-        self.all = things.len();
-        let was = (self.sift.field.text.clone(), self.sift.picked, self.sift.limits());
-        if was != self.was {
-            (self.was, self.top) = (was, 0);
+        kinds.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.word.cmp(&b.word)));
+        let few = kinds.iter().take_while(|k| k.at < 0).count();
+        for k in kinds.drain(..few) {
+            own.extend(k.things);
         }
-        let one = |t: &Line| match t {
-            Line::Thing { name, band, .. } => Some(One { name: name.clone(), band: *band, facts: Facts::named(name) }),
-            _ => None,
-        };
-        // the player's own: what is not gear is theirs too
-        let own = |name: &str| !self.mine || database::record(name).is_none_or(|i| i.item.wear_slot < 0 || can_use(&i));
-        things.retain(|t| if let Line::Thing { name, .. } = t { own(name) } else { true });
-        // what a region's row may be, near the creature's level
-        let sifted = self.sift.any();
-        let level = i64::from(d.level);
-        let may = |place: &str, of: Option<usize>, band: Band| -> Vec<One> {
-            let most = if sifted || self.sift.open.is_some() { of.unwrap_or(usize::MAX) } else { of.unwrap_or(MAY).min(MAY) };
-            likely(place, level, most).into_iter().filter(|i| !self.mine || i.wear < 0 || can_use(&i.net())).map(|i| One { name: i.name.to_string(), band, facts: Some(Facts::of(i)) }).collect()
-        };
+        let likely = |v: &mut Vec<Got>| v.sort_by(|a, b| b.chance.total_cmp(&a.chance).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        likely(&mut own);
+        likely(&mut every);
+        likely(&mut quest);
+        let count = |k: &Kind| k.things.len().max(1);
+        self.all = own.len() + every.len() + quest.len() + kinds.iter().map(count).sum::<usize>();
+        // what there is to choose from, while a list is down
         self.ones = if self.sift.open.is_some() {
-            things.iter().flat_map(|t| match t {
-                Line::Many { place, of, band, .. } => may(place, *of, *band),
-                t => one(t).into_iter().collect(),
-            }).collect()
+            own.iter().chain(&every).chain(&quest).chain(kinds.iter().flat_map(|k| &k.things)).map(Got::one).collect()
         } else {
             Vec::new()
         };
-        if sifted {
-            things.retain_mut(|t| match t {
-                Line::Many { place, of, band, found, .. } => {
-                    let n = may(place, *of, *band).iter().filter(|o| self.sift.keeps(o, None)).count();
-                    *found = Some(n);
-                    n > 0
-                }
-                t => one(t).is_none_or(|o| self.sift.keeps(&o, None)),
-            });
+        // the player's own: what is not gear is theirs too
+        let (sifted, mine) = (self.sift.any(), self.mine);
+        let sift = &self.sift;
+        let keep = |t: &Got| (!mine || database::record(&t.name).is_none_or(|i| i.item.wear_slot < 0 || can_use(&i))) && (!sifted || sift.keeps(&t.one(), None));
+        if sifted || mine {
+            for v in [&mut own, &mut every, &mut quest] {
+                v.retain(keep);
+            }
+            for k in &mut kinds {
+                k.things.retain(keep);
+            }
         }
-        // by how often, under headings; or all of them by level or by name, the regions'
-        // last
+        let narrowed = sifted || mine;
+        // (a kind the lists do not have fits nothing that is looked for)
+        self.left = own.len() + every.len() + quest.len() + kinds.iter().map(|k| if narrowed { k.things.len() } else { count(k) }).sum::<usize>();
         let sort = self.sift.picked(Pick::Sort);
-        let how = |l: &Line| match l {
-            Line::Thing { band, chance, name, .. } => (*band, *chance, name.to_lowercase()),
-            Line::Many { band, chance, key, .. } => (*band, *chance, key.clone()),
-            _ => (Band::Quest, 0, String::new()),
-        };
-        let strong = |l: &Line| if let Line::Thing { name, .. } = l { Facts::named(name).map_or(0, |f| f.level) } else { 0 };
-        let many = |l: &Line| matches!(l, Line::Many { .. });
-        match sort {
-            1 => things.sort_by_cached_key(|l| (many(l), std::cmp::Reverse(strong(l)), how(l).2)),
-            2 => things.sort_by_cached_key(|l| (many(l), how(l).2)),
-            _ => things.sort_by_cached_key(|l| { let (b, c, n) = how(l); (b, std::cmp::Reverse(c), n) }),
-        }
-        let mut lines = Vec::new();
-        let mut at = None;
-        let all: Vec<Band> = things.iter().map(|t| how(t).0).collect();
-        for t in things {
-            let band = how(&t).0;
-            if sort == 0 && at != Some(band) {
-                at = Some(band);
-                lines.push(Line::Head(band, all.iter().filter(|b| **b == band).count()));
-            }
-            let Line::Many { key, place, of, chance, band, found, .. } = t else {
-                lines.push(t);
-                continue;
-            };
-            // (narrowed, it is open at what fits)
-            let open = found.is_some() || self.open.contains(&key);
-            lines.push(Line::Many { key, place: place.clone(), of, chance, band, open, found });
-            if open {
-                let mut v = may(&place, of, band);
-                v.retain(|o| self.sift.keeps(o, None));
-                if sort == 2 {
-                    v.sort_by_cached_key(|o| o.name.to_lowercase());
-                }
-                lines.push(Line::Note(if v.is_empty() { "The guide has no list for it.".into() } else { "It may be any of these, among others:".into() }));
-                lines.extend(v.into_iter().map(|o| Line::May { name: o.name, band }));
-            }
-        }
-        self.lines = lines;
+        self.lines = if sort == 0 { self.by_kind(own, every, quest, kinds, sifted, narrowed) } else { Self::in_one(sort, own, every, quest, kinds, narrowed) };
         if d.left_out {
             self.lines.push(Line::Note("The server knows of more than it sends.".into()));
         }
+    }
+
+    /// Its own, a quest's, then each kind of loot it shares with others.
+    fn by_kind(&self, own: Vec<Got>, every: Vec<Got>, quest: Vec<Got>, kinds: Vec<Kind>, sifted: bool, narrowed: bool) -> Vec<Line> {
+        let mut lines = Vec::new();
+        let mut part = |word: &str, about, ink, v: Vec<Got>| {
+            if !v.is_empty() {
+                lines.push(Line::Head(word.into(), about, ink, v.len()));
+                lines.extend(v.into_iter().map(|t| t.line(false)));
+            }
+        };
+        part("Its Own Drops", "", GOLD, own);
+        part("For a Quest", "", QUEST, quest);
+        let kinds: Vec<Kind> = kinds.into_iter().filter(|k| !narrowed || !k.things.is_empty()).collect();
+        if !kinds.is_empty() {
+            lines.push(Line::Head("Shared Loot".into(), "each kind has its own chance", [0.93, 0.91, 0.84, 1.0], kinds.len()));
+        }
+        for k in kinds {
+            // the one there is of a kind needs no opening
+            if k.things.len() == 1 && k.of == Some(1) {
+                lines.extend(k.things.into_iter().map(|t| t.line(false)));
+                continue;
+            }
+            let open = sifted || self.open.contains(&k.key);
+            let found = narrowed.then_some(k.things.len());
+            lines.push(Line::Many { key: k.key, word: k.word, place: k.place, of: k.of, chance: k.chance, ink: k.ink, several: k.several, open, found });
+            if !open {
+                continue;
+            }
+            if let (Some(n), Some(of)) = (k.known, k.of) {
+                lines.push(Line::Note(format!("The server has {of} now and our list {n}: chances are close, not exact.")));
+            }
+            if k.things.is_empty() {
+                lines.push(Line::Note("The server does not say which these are.".into()));
+            }
+            lines.extend(k.things.into_iter().map(|t| t.line(true)));
+        }
+        let mut last = Vec::new();
+        if !every.is_empty() {
+            last.push(Line::Head("From Any Creature".into(), "", [1.0, 0.62, 0.28, 1.0], every.len()));
+            last.extend(every.into_iter().map(|t| t.line(false)));
+        }
+        lines.extend(last);
+        lines
+    }
+
+    /// All of them in one list: by chance (1), level (2) or name (3); the kinds nothing is
+    /// known of last.
+    fn in_one(sort: i32, own: Vec<Got>, every: Vec<Got>, quest: Vec<Got>, mut kinds: Vec<Kind>, narrowed: bool) -> Vec<Line> {
+        let mut all: Vec<Got> = own.into_iter().chain(every).chain(quest).collect();
+        for k in &mut kinds {
+            all.append(&mut k.things);
+        }
+        let name = |t: &Got| t.name.to_lowercase();
+        let often = |t: &Got| std::cmp::Reverse((t.chance * 1e9) as i64);
+        match sort {
+            1 => all.sort_by_cached_key(|t| (t.band, often(t), name(t))),
+            2 => all.sort_by_cached_key(|t| (std::cmp::Reverse(t.one().facts.map_or(0, |f| f.level)), name(t))),
+            _ => all.sort_by_cached_key(|t| (name(t), often(t))),
+        }
+        let mut of = std::collections::BTreeMap::<Band, usize>::new();
+        all.iter().for_each(|t| *of.entry(t.band).or_default() += 1);
+        let mut lines = Vec::new();
+        let mut at = None;
+        for t in all {
+            if sort == 1 && at != Some(t.band) {
+                at = Some(t.band);
+                let (word, about, ink) = t.band.word();
+                lines.push(Line::Head(word.into(), about, ink, of[&t.band]));
+            }
+            lines.push(t.line(false));
+        }
+        if !narrowed {
+            lines.extend(kinds.into_iter().filter(|k| k.unknown).map(|k| Line::Many { key: k.key, word: k.word, place: k.place, of: k.of, chance: k.chance, ink: k.ink, several: k.several, open: false, found: None }));
+        }
+        lines
     }
 
     pub fn scroll(&mut self, d: i32) {
@@ -319,9 +499,10 @@ impl Drops {
             y += 2.0;
             self.sift.draw(p, y, s.now);
             y += Sift::HIGH;
-            self.lay(d, s.region, s.can_use);
+            self.lay(d, s.region, s.can_use, s.me);
         } else {
             self.lines.clear();
+            self.laid = None;
         }
         let foot = p.h - FOOT_BUTTON;
         let well = [0.0, y, p.w, foot - 7.0 - y];
@@ -359,19 +540,20 @@ impl Drops {
             let w = p.w - 2.0 - side;
             let at = [2.0, ly, w, ROW];
             match l {
-                Line::Head(b, n) => {
-                    let (word, about, ink) = b.word();
+                Line::Head(word, about, ink, n) => {
                     p.rect([2.0, ly + 1.0, w, HEAD + 1.0], [ink[0] * 0.30, ink[1] * 0.30, ink[2] * 0.30, 0.55]);
-                    p.rect([2.0, ly + 1.0, 1.8, HEAD + 1.0], ink);
-                    p.bold(8.0, ly + 0.6, 0.56, ink, word);
+                    p.rect([2.0, ly + 1.0, 1.8, HEAD + 1.0], *ink);
+                    p.bold(8.0, ly + 0.6, 0.56, *ink, word);
                     let x = 8.0 + p.bold_width(0.56, word) + 6.0;
                     p.text(x, ly + 1.9, 0.48, DIM, about);
                     p.right(w - 3.0, ly + 1.9, 0.48, DIM, &n.to_string());
                 }
-                Line::Note(s) => p.text(16.0, ly - 0.4, 0.48, MUTED, s),
-                Line::Thing { name, chance, from, band } => Self::thing(p, at, k, name, Some((*chance, from)), *band, s, 0.0),
-                Line::May { name, band } => Self::thing(p, at, k, name, None, *band, s, 12.0),
-                Line::Many { place, of, chance, band, open, found, .. } => {
+                Line::Note(s) => {
+                    let s = p.fit(0.48, s, w - 14.0);
+                    p.text(12.0, ly - 0.4, 0.48, MUTED, &s);
+                }
+                Line::Thing { .. } => Self::thing(p, at, k, l, s),
+                Line::Many { word, place, of, chance, ink, several, open, found, .. } => {
                     let on = p.on(at);
                     if on {
                         p.rect(at, [0.62, 0.46, 0.21, 0.30]);
@@ -379,21 +561,19 @@ impl Drops {
                     let hole = [4.0, ly + 2.3, 46.0, 22.4];
                     p.slot(hole, on);
                     p.item(database::CHEST, [hole[0] + 2.5, hole[1] + 3.3, 41.0, 15.8], 1.0);
-                    let title = if place.is_empty() { "Region loot".to_string() } else if place == "Generic" { "Loot found anywhere".to_string() } else { format!("{place} loot") };
-                    let title = p.fit(0.58, &title, w - 57.0 - 52.0);
-                    p.text(55.0, ly + 1.0, 0.58, if on { GOLD } else { WHITE }, &title);
-                    let sub = of.map_or(String::new(), |n| format!("One of {n}. "));
+                    let title = p.fit(0.58, word, w - 57.0 - 52.0);
+                    p.text(55.0, ly + 1.0, 0.58, if on { GOLD } else { *ink }, &title);
+                    let many = of.map_or("Some".to_string(), |n| if *several { format!("Any of {n}") } else { format!("One of {n}") });
+                    let whose = if place.is_empty() { String::new() } else { format!(", {place}") };
                     let then = match found {
-                        Some(1) => "1 fits".to_string(),
-                        Some(n) => format!("{n} fit"),
-                        None if *open => "Click to close".into(),
-                        None => "Click to see".into(),
+                        Some(1) => ". 1 fits",
+                        Some(n) => &format!(". {n} fit"),
+                        None => "",
                     };
-                    p.text(55.0, ly + 13.4, 0.50, DIM, &format!("{sub}{then}"));
-                    if found.is_none() {
-                        p.wedge([w - 50.0, ly + 13.5], 3.2, !*open);
-                    }
-                    Self::chance(p, [w - 42.0, ly, 42.0, ROW], *chance, band.word().2);
+                    let sub = p.fit(0.50, &format!("{many}{whose}{then}"), w - 57.0 - 56.0);
+                    p.text(55.0, ly + 13.4, 0.50, DIM, &sub);
+                    p.wedge([w - 50.0, ly + 13.5], 3.2, !*open);
+                    Self::chance(p, [w - 42.0, ly, 42.0, ROW], *chance, *ink, false);
                     p.hit(at, Act::Drops(Do::Line(k)));
                 }
             }
@@ -407,7 +587,6 @@ impl Drops {
         p.tick(1.0, foot + 3.2, 9.6, self.mine, on);
         p.text(15.0, foot + 1.8, 0.54, if on { GOLD } else { WHITE }, word);
         p.hit(r, Act::Drops(Do::Mine));
-        let n = self.lines.iter().filter(|l| matches!(l, Line::Thing { .. } | Line::Many { .. })).count();
         if self.all > 0 {
             let mut x = p.w - 9.0;
             if self.mine || self.sift.touched() {
@@ -415,19 +594,24 @@ impl Drops {
                 p.button([x, foot, 40.0, FOOT_BUTTON], "Reset", false, Act::Drops(Do::Sift(sift::Do::Reset)));
                 x -= 6.0;
             }
-            let said = if n == self.all { format!("{n} drops") } else { format!("{n} of {}", self.all) };
+            let said = if self.left == self.all { format!("{} drops", self.all) } else { format!("{} of {}", self.left, self.all) };
             p.right(x, foot + 2.2, 0.52, DIM, &said);
         }
         p.p = over;
         self.sift.draw_list(p, &self.ones, s.me);
     }
 
-    /// A thing's row: `had`, its chance and where it is from; none for one it may be.
-    fn thing(p: &mut Pane, at: [f32; 4], k: usize, name: &str, had: Option<(u16, &str)>, band: Band, s: &Said, by: f32) {
+    /// A thing's row.
+    fn thing(p: &mut Pane, at: [f32; 4], k: usize, l: &Line, s: &Said) {
+        let Line::Thing { name, chance, from, ink, of, inside, .. } = l else { return };
         let [_, ly, w, _] = at;
+        let by = if *inside { IN } else { 0.0 };
         let on = p.on(at);
         if on {
             p.rect(at, [0.62, 0.46, 0.21, 0.36]);
+        }
+        if *inside {
+            p.rect([7.0, ly, 1.2, ROW + GAP], [ink[0], ink[1], ink[2], 0.45]);
         }
         let it = database::record(name);
         let hole = [4.0 + by, ly + 2.3, 46.0, 22.4];
@@ -438,32 +622,31 @@ impl Drops {
             p.rect([hole[0] + 1.0, hole[1] + 1.0, hole[2] - 2.0, hole[3] - 2.0], [0.75, 0.08, 0.05, 0.30]);
         }
         let tx = 55.0 + by;
-        let room = w - tx - if had.is_some() { 46.0 } else { 4.0 };
-        let ink = if on { GOLD } else { band.word().2 };
+        let room = w - tx - 46.0;
         let title = p.fit(0.58, name, room);
-        p.text(tx, ly + 1.0, 0.58, ink, &title);
-        let mut sub = match &it {
-            Some(i) => super::loot::about(i),
-            None => String::new(),
-        };
-        if let Some((_, f)) = had.filter(|h| !h.1.is_empty() && h.1 != "Loot") {
-            sub = if sub.is_empty() { f.to_string() } else { format!("{sub}. {f}") };
+        p.text(tx, ly + 1.0, 0.58, if on { GOLD } else { *ink }, &title);
+        // what it is; of what kind, where it is not under it; and where from, where that
+        // is worth a word
+        let mut said: Vec<String> = Vec::new();
+        said.extend(it.as_ref().map(super::loot::about).filter(|a| a != "Item"));
+        said.extend(of.as_ref().filter(|_| !*inside).map(|o| o.word.clone()));
+        said.extend(Some(from.to_string()).filter(|f| !matches!(f.as_str(), "" | "Loot" | "Kind")));
+        if said.is_empty() {
+            said.push("Item".into());
         }
-        let sub = p.fit(0.50, &sub, room);
+        let sub = p.fit(0.50, &said.join(". "), room);
         p.text(tx, ly + 13.4, 0.50, if usable { DIM } else { RED }, &sub);
-        if let Some((c, _)) = had {
-            Self::chance(p, [w - 42.0, ly, 42.0, ROW], c, band.word().2);
-        }
+        Self::chance(p, [w - 42.0, ly, 42.0, ROW], *chance, *ink, of.as_ref().is_some_and(|o| o.rough));
         p.hit(at, Act::Drops(Do::Line(k)));
     }
 
-    /// How often, as a number over a bar of it.
-    fn chance(p: &mut Pane, [x, y, w, _]: [f32; 4], c: u16, ink: [f32; 4]) {
-        p.right(x + w, y + 2.4, 0.60, ink, &percent(c));
+    /// How often, as a number over a bar of it; `rough`: near that.
+    fn chance(p: &mut Pane, [x, y, w, _]: [f32; 4], c: f64, ink: [f32; 4], rough: bool) {
+        p.right(x + w, y + 2.4, 0.60, ink, &format!("{}{}", if rough { "~" } else { "" }, percent(c)));
         let bar = [x + 4.0, y + 18.0, w - 4.0, 3.4];
         p.rect([bar[0] - 0.6, bar[1] - 0.6, bar[2] + 1.2, bar[3] + 1.2], [0.0, 0.0, 0.0, 0.85]);
         p.rect(bar, [0.13, 0.12, 0.10, 1.0]);
-        let t = (f32::from(c) / 1e4).clamp(0.0, 1.0);
+        let t = (c as f32).clamp(0.0, 1.0);
         p.rect([bar[0], bar[1], (bar[2] * t).max(0.8), bar[3]], ink);
     }
 }
@@ -476,85 +659,120 @@ mod tests {
         Row { source, chance, pattern: u32::from(source != Source::Category), text: text.into() }
     }
 
-    fn details() -> Details {
+    /// What the server answers of a fire ant, and some of its own beside.
+    fn ant() -> Details {
         Details {
-            name: "frost bear".into(),
-            level: 30,
+            name: "fire ant".into(),
+            level: 8,
             rows: vec![
-                row(Source::Table, 40, "Icebear Fetish"),
-                row(Source::Table, 5000, "Bear Pelt"),
-                row(Source::Own, 10000, "Bear Claw"),
-                row(Source::Every, 5000, "bear pelt"),
-                row(Source::Category, 900, "Arctic: one of 12 items"),
+                row(Source::Own, 10000, "Ant Claw"),
+                row(Source::Table, 5000, "Ant Pelt"),
+                row(Source::Table, 5000, "ant pelt"),
+                row(Source::Every, 1, "rose of renewal"),
+                row(Source::Category, 7500, "trash: one of 2 items"),
+                row(Source::Category, 300, "modifiers: one of 20 items"),
+                row(Source::Category, 333, "uncommon: one of 999 items"),
+                row(Source::Category, 42, "rare: one of 1 item"),
+                row(Source::Category, 40, "odd things: one of 12 items"),
                 row(Source::Quest, 5000, "Frozen Heart (your quest)"),
             ],
             ..Default::default()
         }
     }
 
-    /// Under how often, the likeliest first, a thing named twice once.
-    #[test]
-    fn what_it_drops_is_by_how_often() {
-        let mut d = Drops::default();
-        d.lay(&details(), "Plains", &|_| true);
-        let said: Vec<String> = d.lines.iter().map(|l| match l {
-            Line::Head(b, n) => format!("{} {n}", b.word().0),
-            Line::Thing { name, chance, .. } => format!("{name} {}", percent(*chance)),
-            Line::Many { place, of, .. } => format!("{place} {of:?}"),
-            l => format!("{l:?}"),
-        }).collect();
-        assert_eq!(said, ["Every Kill 1", "Bear Claw 100%", "Common 1", "Bear Pelt 75%", "Uncommon 1", "Arctic Some(12)", "Rare 1", "Icebear Fetish 0.40%", "For a Quest 1", "Frozen Heart (your quest) 50%"]);
-        assert_eq!([10000, 2550, 500, 499, 40, 1].map(percent), ["100%", "25%", "5.0%", "4.9%", "0.40%", "0.01%"]);
+    fn said(d: &Drops) -> Vec<String> {
+        d.lines.iter().map(|l| match l {
+            Line::Head(w, _, _, n) => format!("[{w} {n}]"),
+            Line::Thing { name, chance, inside, .. } => format!("{}{name} {}", if *inside { "- " } else { "" }, percent(*chance)),
+            Line::Many { word, of, chance, open, .. } => format!("{word} {} {}{}", of.unwrap_or(0), percent(*chance), if *open { " open" } else { "" }),
+            Line::Note(s) => format!("({s})"),
+        }).collect()
     }
 
-    /// One of many opens to what its region drops near the creature's level.
+    fn lay(d: &mut Drops) -> Vec<String> {
+        d.lay(&ant(), "", &|_| true, Mine::default());
+        said(d)
+    }
+
+    /// Its own first, its own trash with them, a thing named twice once; then each kind it
+    /// shares, by its name and the server's chance.
     #[test]
-    fn a_regions_row_opens_to_what_it_may_be() {
+    fn its_own_and_then_each_kind() {
         let mut d = Drops::default();
-        d.lay(&details(), "", &|_| true);
+        let rare = loot::pool("fire ant", 8, "rare", Some(1), 42, "").unwrap();
+        let rare = format!("{} {}", rare.things[0].0, percent(rare.things[0].1));
+        assert_eq!(lay(&mut d), [
+            "[Its Own Drops 4]", "Ant Claw 100%", "Ant Pelt 75%", "fire ant leg segment 51%", "smashed fire ant eye 51%",
+            "[For a Quest 1]", "Frozen Heart (your quest) 50%",
+            "[Shared Loot 4]", "Craft Modifiers 20 3.0%", "Uncommon Gear 999 3.3%", rare.as_str(), "Odd Things 12 0.40%",
+            "[From Any Creature 1]", "rose of renewal 0.010%",
+        ]);
+        assert_eq!([1.0, 0.255, 0.05, 0.0499, 0.004, 0.0001, 0.000013, 0.0000004].map(percent), ["100%", "25%", "5.0%", "4.9%", "0.40%", "0.010%", "0.0013%", "<0.0001%"]);
+        assert_eq!((one_in(0.00023), category("uncommon: one of 41 items"), category("Odd: thing")), ("1 in 4,348".to_string(), ("uncommon", Some(41)), ("Odd: thing", None)));
+        assert_eq!([kind("top gems 60+").1, kind("drop scrolls 57 xrag").1, kind("town guard junk").1, kind("sky parts").1], ["Top Gems", "Level 57 Scrolls", "Town Guard Junk", "Sky Parts"].map(String::from));
+    }
+
+    /// A kind opens to every thing it may be, each with its own chance; where the server's
+    /// is no longer the list that is known, or not known at all, it says so.
+    #[test]
+    fn a_kind_opens_to_all_there_is_of_it() {
+        let mut d = Drops::default();
+        lay(&mut d);
         let n = d.lines.len();
-        let Some(Line::Many { key, .. }) = d.lines.iter().find(|l| matches!(l, Line::Many { .. })).cloned() else { panic!() };
-        d.toggle(&key);
-        d.lay(&details(), "", &|_| true);
-        let may: Vec<_> = d.lines.iter().filter_map(|l| if let Line::May { name, .. } = l { Some(name.clone()) } else { None }).collect();
-        assert!((8..=12).contains(&may.len()), "{may:?}");
-        assert_eq!(d.lines.len(), n + 1 + may.len());
-        let db = database::get();
-        assert!(may.iter().all(|m| db.items.iter().any(|i| i.name == m && i.place == "Arctic" && (22..=38).contains(&i.level))), "{may:?}");
-        d.toggle(&key);
-        d.lay(&details(), "", &|_| true);
-        assert_eq!(d.lines.len(), n);
-        assert_eq!(region("rare: one of 120 items", "Swamp"), "Swamp", "the place the player is in, where it does not say");
-        // narrowed: a region's row is open at what fits, and all of it is what it was
-        let find = |d: &mut Drops| -> (usize, usize) {
-            d.lay(&details(), "", &|_| true);
-            (d.lines.iter().filter(|l| matches!(l, Line::Thing { .. })).count(), d.lines.iter().filter(|l| matches!(l, Line::May { .. })).count())
-        };
+        d.toggle("modifiers");
+        lay(&mut d);
+        let of: Vec<_> = d.lines.iter().filter_map(|l| if let Line::Thing { chance, inside: true, of: Some(of), .. } = l { Some((*chance, of.clone())) } else { None }).collect();
+        assert_eq!((of.len(), d.lines.len()), (20, n + 20), "all of them");
+        assert!((of.iter().map(|t| t.0).sum::<f64>() - 0.03).abs() < 1e-9 && of.windows(2).all(|w| w[0].0 >= w[1].0));
+        assert!(of.iter().all(|t| t.1.n == 20 && !t.1.rough && !t.1.several));
+        d.toggle("modifiers");
+        d.toggle("uncommon");
+        lay(&mut d);
+        assert!(d.lines.iter().any(|l| matches!(l, Line::Note(s) if s.starts_with("The server has 999"))));
+        assert!(d.lines.iter().any(|l| matches!(l, Line::Thing { inside: true, of: Some(of), .. } if of.rough)));
+        d.toggle("uncommon");
+        d.toggle("odd things");
+        assert!(lay(&mut d).contains(&"(The server does not say which these are.)".to_string()));
+        d.toggle("odd things");
+        assert_eq!(lay(&mut d).len(), n);
+    }
+
+    /// Narrowed, a kind is open at what fits; in one list all of them are in it, those of
+    /// its kinds too.
+    #[test]
+    fn narrowed_and_in_one_list() {
+        let mut d = Drops::default();
+        lay(&mut d);
+        let all = d.all;
+        assert!(all > 80 && d.left == all);
         d.sift.field.text = "pelt".into();
-        assert_eq!(find(&mut d), (1, 0));
+        assert_eq!(lay(&mut d), ["[Its Own Drops 1]", "Ant Pelt 75%"]);
+        assert_eq!((d.left, d.all), (1, all));
         d.sift.reset();
-        d.sift.set(0, Some(33));
-        d.sift.set(1, Some(33));
-        assert_eq!(find(&mut d).0, 1, "the fetish's level");
+        d.sift.choose(Pick::Slot, 0);
+        let heads = lay(&mut d);
+        assert!(heads.iter().any(|l| l.ends_with("open")) && d.left > 1 && d.left < all, "{heads:?}");
+        assert!(d.lines.iter().all(|l| if let Line::Thing { name, .. } = l { database::record(name).unwrap().item.wear_slot == 1 } else { true }));
         d.sift.reset();
-        d.sift.choose(Pick::Class, 13);
-        let (_, wizard) = find(&mut d);
-        assert!(wizard > 0 && !d.lines.iter().any(|l| matches!(l, Line::Thing { name, .. } if name == "Bear Pelt")), "loot is no class's");
-        let db = database::get();
-        assert!(d.lines.iter().all(|l| if let Line::May { name, .. } = l { db.items.iter().any(|i| i.name == name && i.classes & (1 << 13) != 0) } else { true }));
-        d.sift.set(0, Some(98));
-        assert_eq!((find(&mut d), d.lines.len(), d.all), ((0, 0), 0, 5));
-        // in another order there are no headings, and the region's row is last
-        d.sift.reset();
-        d.sift.choose(Pick::Sort, 2);
-        find(&mut d);
-        assert!(!d.lines.iter().any(|l| matches!(l, Line::Head(..))) && matches!(d.lines[4], Line::Many { .. }));
-        assert!(matches!(&d.lines[0], Line::Thing { name, .. } if name == "Bear Claw"));
-        d.sift.reset();
-        assert_eq!(find(&mut d), (4, 0));
+        for sort in 1..=3 {
+            d.sift.choose(Pick::Sort, sort);
+            lay(&mut d);
+            let things: Vec<_> = d.lines.iter().filter_map(|l| if let Line::Thing { name, chance, .. } = l { Some((name.to_lowercase(), *chance)) } else { None }).collect();
+            assert_eq!(things.len() + 1, all, "and the kind nothing is known of");
+            assert!(matches!(d.lines.last(), Some(Line::Many { word, .. }) if word == "Odd Things"));
+            match sort {
+                1 => assert!(matches!(&d.lines[0], Line::Head(w, ..) if w == "Every Kill") && things[..4].windows(2).all(|w| w[0].1 >= w[1].1)),
+                3 => assert!(things.windows(2).all(|w| w[0].0 <= w[1].0)),
+                _ => {}
+            }
+        }
         // what the player cannot use left out
+        d.sift.reset();
         d.mine = true;
-        d.lay(&details(), "", &|_| false);
-        assert!(!d.lines.iter().any(|l| matches!(l, Line::Thing { name, .. } if name == "Icebear Fetish")));
+        d.lay(&ant(), "", &|_| false, Mine::default());
+        assert!(d.left < all / 2);
+        d.sift.choose(Pick::Sort, 3);
+        d.lay(&ant(), "", &|_| false, Mine::default());
+        assert!(d.lines.iter().all(|l| if let Line::Thing { name, .. } = l { database::record(name).is_none_or(|i| i.item.wear_slot < 0) } else { true }), "what the guide does not know is kept");
     }
 }

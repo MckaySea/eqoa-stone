@@ -56,8 +56,8 @@ const SLOTS: [(&str, &[i64]); 17] = [
     ("Held", &[18]),
     ("Not worn", &[-1, 20, 21, 22, 23, 24, 25, 26, 27]),
 ];
-const BANDS: [Band; 5] = [Band::Always, Band::Common, Band::Uncommon, Band::Rare, Band::Quest];
-const SORTS: [&str; 3] = ["By chance", "By level", "By name"];
+const BANDS: [Band; 6] = [Band::Always, Band::Common, Band::Uncommon, Band::Rare, Band::VeryRare, Band::Quest];
+const SORTS: [&str; 4] = ["By kind", "By chance", "By level", "By name"];
 /// No level is over this.
 const MOST: i64 = 99;
 
@@ -77,10 +77,6 @@ impl Facts {
     pub fn named(name: &str) -> Option<Facts> {
         let i = database::record(name)?.item;
         Some(Facts { what: said(database::what(i.wear_slot, i.attack_type, ""), "", i.wear_slot), wear: i.wear_slot, level: i.level_req, classes: i.class_mask, races: i.race_mask })
-    }
-
-    pub fn of(t: &database::Thing) -> Facts {
-        Facts { what: said(t.what(), t.kind, t.wear), wear: t.wear, level: t.level, classes: t.classes, races: t.races }
     }
 }
 
@@ -123,6 +119,7 @@ impl Default for Sift {
 pub struct Mine {
     pub class: i32,
     pub race: i32,
+    pub level: i32,
 }
 
 impl Sift {
@@ -461,8 +458,8 @@ mod tests {
         // the keys go round a list and choose from it
         s.toggle(Pick::Sort);
         s.step(-1);
-        assert_eq!(s.at, Some(2));
-        assert!(s.take() && s.picked(Pick::Sort) == 2 && s.open.is_none() && s.touched());
+        assert_eq!(s.at, Some(3));
+        assert!(s.take() && s.picked(Pick::Sort) == 3 && s.open.is_none() && s.touched());
         s.reset();
         assert!(!s.touched());
     }

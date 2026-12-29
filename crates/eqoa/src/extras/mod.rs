@@ -15,6 +15,7 @@ pub mod database;
 pub mod field;
 pub mod finder;
 pub mod look;
+pub mod loot;
 pub mod marks;
 pub mod mods;
 pub mod palette;

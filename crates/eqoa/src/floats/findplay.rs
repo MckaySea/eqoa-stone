@@ -202,7 +202,7 @@ impl Play {
                     self.floats.drops.toggle(&key);
                     self.cues.push(Cue::Ui(11));
                 }
-                Some(Line::Thing { name, .. } | Line::May { name, .. }) => self.find_item(&name),
+                Some(Line::Thing { name, .. }) => self.find_item(&name),
                 _ => {}
             },
         }
@@ -249,21 +249,29 @@ impl Play {
     pub(super) fn drops_tip(&self, vui: &vi::ui::Vui, d: drops::Do) -> Option<Tip> {
         let drops::Do::Line(n) = d else { return None };
         match self.floats.drops.lines.get(n)? {
-            Line::Many { place, of, chance, open, .. } => {
-                let mut lines = vec![(format!("{} a kill to drop one of these", drops::percent(*chance)), GOLD)];
-                if let Some(n) = of.filter(|n| *n > 0) {
-                    lines.push((format!("Any one of the {n}: about {} a kill", tiny(f64::from(*chance) / 100.0 / n as f64)), WHITE));
+            Line::Many { word, place, of, chance, several, open, .. } => {
+                let mut lines = vec![(format!("{} a kill, about {}", drops::percent(*chance), drops::one_in(*chance)), GOLD)];
+                match of {
+                    Some(n) if *several => lines.push((format!("There are {n}, and more than one can drop at once"), WHITE)),
+                    Some(n) if *n > 1 => lines.push((format!("One of these {n} when it does"), WHITE)),
+                    _ => {}
                 }
-                Some(Tip { icon: database::CHEST, title: if place.is_empty() { "One of many".into() } else { format!("{place} loot") }, ink: GOLD, lines, foot: if *open { "Click to close the list" } else { "Click to see what it may be" } })
+                if !place.is_empty() {
+                    lines.push((format!("What the {place} region drops at its level"), DIM));
+                }
+                lines.push((format!("By the server's loot tables of {}", crate::extras::loot::date()), DIM));
+                Some(Tip { icon: database::CHEST, title: word.clone(), ink: GOLD, lines, foot: if *open { "Click to close the list" } else { "Click to see all of them" } })
             }
-            Line::Thing { name, chance, from, .. } => {
-                let mut lines = vec![(if *chance >= 10000 { "Every kill".to_string() } else { format!("{} a kill, about 1 in {}", drops::percent(*chance), (10000.0 / f64::from((*chance).max(1))).round()) }, GOLD)];
+            Line::Thing { name, chance, from, of, .. } => {
+                let mut lines = vec![(if *chance >= 0.99995 { "Every kill".to_string() } else { format!("{} a kill, about {}", drops::percent(*chance), drops::one_in(*chance)) }, GOLD)];
+                if let Some(o) = of {
+                    lines.push((if o.n == 1 { o.word.clone() } else { format!("{}: {} a kill for {} of {}", o.word, drops::percent(o.chance), if o.several { "any" } else { "one" }, o.n) }, DIM));
+                }
                 if *from == "Carried" {
                     lines.push(("It carries this itself".into(), DIM));
                 }
                 Some(self.thing_tip(vui, name, lines))
             }
-            Line::May { name, .. } => Some(self.thing_tip(vui, name, vec![("It may drop this".into(), GOLD)])),
             _ => None,
         }
     }
@@ -345,9 +353,4 @@ impl Play {
         }
         lines
     }
-}
-
-/// A chance too small for two places after the point.
-fn tiny(p: f64) -> String {
-    if p >= 0.1 { format!("{p:.1}%") } else if p >= 0.01 { format!("{p:.2}%") } else { "less than 0.01%".into() }
 }
