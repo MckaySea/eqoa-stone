@@ -87,7 +87,7 @@ const TOLD: [Told; 33] = [
     ("reply", "Reply", "Answers the last person who messaged you.", GREEN),
     ("tell", "Tell", "Sends someone a private message.", GREEN),
     ("command", "Command", "Starts a command, like /who.", GREEN),
-    ("quick_chat", "Quick chat", "Ready-made lines and emotes.", GREEN),
+    ("quick_chat", "Quick Actions", "Lines, emotes and your pet. Hold it for a wheel of your favorites.", GREEN),
     ("use", "Quick menu", "Uses what is lit on your quick menu.", RED),
     ("focus_set", "Set focus", "Keeps an eye on your target in a frame of its own.", RED),
     ("focus_target", "Target focus", "Goes back to the one you set as your focus.", RED),

@@ -7577,7 +7577,7 @@ mod tests {
                 ("Size & Sharpness", if pc { vec!["HUD Size", "Hover Card Size", "HUD Art Filter", "Text Filter"] } else { vec!["HUD Size", "HUD Art Filter", "Text Filter"] }),
                 ("Action Bars", bars),
                 ("Status Windows", if pc { vec!["Buff Window", "Buff Timers", "Blood Count", "Stat Window", "Stat Maximums", "Point Popups", "XP Tracker", "Faction Tracker", "Faction Tracker Style"] } else { vec!["Buff Window", "Buff Timers", "Blood Count", "Stat Window", "Stat Maximums", "Point Popups", "Faction Tracker", "Faction Tracker Style", "Bar Counts"] }),
-                ("Group & Raid", vec!["Power Bars", "Health Numbers", "Group Buffs", "Pet Buffs", "Raid List"]),
+                ("Group & Raid", if pc { vec!["Power Bars", "Health Numbers", "Group Buffs", "Pet Buffs", "Pet Buttons", "Raid List"] } else { vec!["Power Bars", "Health Numbers", "Group Buffs", "Pet Buffs", "Raid List"] }),
                 ("Target", vec!["Target of Target", "Target Level", "Debuff Icons"]),
                 ("Name Plates", vec!["Name Distance", "Name Plate Size", "Overlapping Names", "Own Name Plate"]),
             ];

@@ -75,6 +75,8 @@ mod bartip;
 mod guildsplay;
 #[path = "floats/grouperplay.rs"]
 mod grouperplay;
+#[path = "floats/quickplay.rs"]
+mod quickplay;
 #[path = "extras/xpplay.rs"]
 mod xpplay;
 #[path = "extras/meterplay.rs"]
@@ -8615,7 +8617,7 @@ impl Play {
             }
             // a party card's "+N"/"-" buff-strip toggle expands or folds
             // that member's strip (`skin`)
-            if matches!(c, Click::Target(..)) && crate::skin::click(f) {
+            if self.petbar_click(&c, f) || (matches!(c, Click::Target(..)) && crate::skin::click(f)) {
                 return true;
             }
             // the player's frame, a member's bar, the pet's: targeted, as
@@ -9821,6 +9823,7 @@ impl Play {
     }
 
     fn add_chat_said(&mut self, text: String, color: [f32; 4], here: bool, english: Option<String>) {
+        crate::extras::petbar::heard(english.as_deref().unwrap_or(&text));
         if std::env::var_os("EQOA_CHAT_LOG").is_some() {
             eprintln!("chat: {text}");
         }
@@ -12461,6 +12464,7 @@ impl Play {
             self.show_word(1021);
             return;
         }
+        crate::extras::petbar::asked(id);
         match id {
             0x0503_0000 => self.session.send_op_byte(0x41, 0),
             0x050A_0000 => self.session.send_op_byte(0x41, 1),

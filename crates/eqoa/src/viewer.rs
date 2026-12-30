@@ -4269,6 +4269,7 @@ impl App {
         }
         if let Some(p) = self.play.as_mut() {
             p.chat_let_go();
+            p.quick_cancel();
         }
         if let Some(line) = self.arrival.lost(Instant::now()) {
             crate::say(&line);
@@ -7189,7 +7190,9 @@ impl App {
                 }
                 // Z (90, 122): the quick-chat menus, as L2.
                 (None, Key::Character(c)) if p.mode == 0 && c.eq_ignore_ascii_case("z") => {
-                    p.open_quick_chat();
+                    if !p.quick_down(event.repeat) {
+                        p.open_quick_chat();
+                    }
                     return;
                 }
                 (None, Key::Named(NamedKey::F10)) if p.mode == 0 && !event.repeat => {
@@ -7405,6 +7408,14 @@ impl App {
                 p.chat_history_key(k, down);
                 return;
             }
+        }
+        // Z released: the Quick Actions window, or what its wheel is on (`quickplay`)
+        if let (Some(p), Key::Character(c)) = (self.play.as_mut(), &event.logical_key)
+            && c.eq_ignore_ascii_case("z")
+            && event.state == ElementState::Released
+            && p.quick_up()
+        {
+            return;
         }
         // Q released: the target's info window closes (`OnKeyUp` 81).
         if let (Some(p), Key::Character(c)) = (self.play.as_mut(), &event.logical_key)
@@ -7830,7 +7841,10 @@ impl ApplicationHandler for App {
         let what = if let winit::event::DeviceEvent::MouseMotion { delta } = event {
             // none in an [OG] account's world (`pointer_shut`)
             if !(self.play.is_some() && crate::settings::qol::off(crate::settings::qol::NO_MOUSE)) {
-                self.mouse.motion(delta.0, delta.1);
+                // (the quick chat's wheel up while the mouse turns the view: its)
+                if self.mouse.idle() || !self.play.as_mut().is_some_and(|p| p.wheel_motion(delta)) {
+                    self.mouse.motion(delta.0, delta.1);
+                }
             }
             "the mouse's motion"
         } else {

@@ -173,7 +173,7 @@ impl Play {
             self.cues.push(Cue::Ui(11));
             return true;
         }
-        if self.mode == 0 && (self.guilds_typed(k) || self.grouper_typed(k)) {
+        if self.mode == 0 && (self.guilds_typed(k) || self.grouper_typed(k) || self.quick_line_key(k)) {
             return true;
         }
         if self.mode == 0 && self.floats.typing_in() == Some(crate::floats::Win::Find) {
@@ -865,6 +865,7 @@ impl Play {
             let target = crate::hudlayout::drawn(crate::hudlayout::Piece::Target);
             self.extras.toasts.draw(&mut c, target);
         }
+        self.draw_wheel(&mut c);
         if let Some(m) = self.extras.menu.as_mut() {
             m.draw(&mut c);
         }

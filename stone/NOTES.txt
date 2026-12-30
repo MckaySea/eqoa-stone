@@ -2,6 +2,20 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-29 · Quick Actions
+
+PC interface only. The old Z menu, made for a mouse. Controllers keep theirs.
+
+- Tap Z for Quick Actions: emotes, your pet, follow, assist and roll, and everything you can say, in
+  tabs and with a search. It says who will hear you, and one click changes that.
+- Hold Z for a wheel of eight favorites around your mouse. Move toward one and let go. Press Set Up
+  Wheel in the window to choose your own.
+- Your pet has buttons beside its frame: attack, back off, and how it should fight, with the one it
+  is on lit up. Turn them off in Settings, HUD, Pet Buttons.
+- Right-click a line to change it, or press New Line to write your own. It can say your target's
+  name, or your own name, level or class.
+- Drag anything in the window onto your spell bars to keep it there.
+
 ## 2026-12-29 · Ready for New Year's Eve
 
 - A New Year's party at Muniel's Tea Garden in Freeport, once your server turns it on: the ball drop

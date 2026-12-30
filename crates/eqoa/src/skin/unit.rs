@@ -658,6 +658,7 @@ pub fn expand_party_buffs(id: u32) {
 
 /// The pet's row, the group row's shape in its own piece.
 pub fn pet(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> bool {
+    crate::extras::petbar::away();
     if !crate::settings::pc_mode() {
         return false;
     }
@@ -686,6 +687,9 @@ pub fn pet(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> bool 
     }
     if let Some(p) = pet.power {
         bar(r, white, x + 6.0, y + 21.6, bw, 2.6, p as f32 / 255.0, MP);
+    }
+    if crate::settings::client().pet_buttons {
+        crate::extras::petbar::draw(hud, r, white, [x + w + 3.0, y], h);
     }
     true
 }

@@ -4526,3 +4526,250 @@ fn loot_rolls_by_hand() {
     crate::settings::testing::reset(false);
     hud::testing_reset();
 }
+
+/// The quick chat's window, wheel and pet's buttons by hand: its key tapped and held; an
+/// emote, a line and the pet's orders; a line found, dragged to the bars, edited, made and
+/// deleted; what is on the wheel chosen; nothing done by a key that is only let go of.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn quick_actions_by_hand() {
+    use crate::extras::field::Typed;
+    use crate::extras::petbar;
+    use crate::floats::{Act, quick::Do};
+    let mut d = Desk::new();
+    d.p.session.conn = fixture_play().session.conn;
+    d.p.session.self_id = Some(0x100);
+    d.p.session.record = Some(Vec::new());
+    d.p.quick.sets = crate::floats::quick::servers();
+    petbar::testing_reset();
+    d.frames(2);
+    let sent = |d: &mut Desk| -> Vec<Vec<u8>> { std::mem::take(d.p.session.record.as_mut().unwrap()).into_iter().map(|r| r.1).collect() };
+    let op = |v: &[Vec<u8>], o: u8| v.iter().filter(|m| m.len() > 1 && m[0] == o && m[1] == 0).cloned().collect::<Vec<_>>();
+    let at = |d: &Desk, a: Act| -> [f32; 2] { mid(d.p.floats.hits.iter().rev().find(|h| h.act == a).unwrap_or_else(|| panic!("{a:?} is not there")).rect) };
+    let of = |d: &Desk, name: &str| -> [f32; 2] {
+        let n = d.p.floats.quick.acts.iter().position(|o| o.name == name).unwrap_or_else(|| panic!("{name}: {:?}", d.p.floats.quick.acts.iter().map(|o| &o.name).collect::<Vec<_>>()));
+        mid(d.p.floats.hits.iter().rev().find(|h| h.act == Act::Quick(Do::Use(n))).unwrap().rect)
+    };
+    let own = |d: &mut Desk, a: Act| {
+        let p = at(d, a);
+        d.click(p, false);
+        d.frames(2);
+    };
+    let tap = |d: &mut Desk| {
+        assert!(d.p.quick_down(false));
+        d.frames(1);
+        assert!(d.p.quick_up());
+        d.frames(3);
+    };
+    // the pet's buttons are there from the first
+    assert_eq!((petbar::testing_hits().len(), petbar::stance()), (6, Some(3)));
+    // tapped: up, and away again; the game goes on
+    tap(&mut d);
+    assert!(d.p.floats.is_open(Win::Quick) && d.p.mode == 0);
+    tap(&mut d);
+    assert!(!d.p.floats.is_open(Win::Quick) && !d.p.quick_up());
+    tap(&mut d);
+    sent(&mut d);
+    let p = of(&d, "Wave");
+    d.click(p, false);
+    assert_eq!(op(&sent(&mut d), 30).len(), 1, "waved");
+    // the pet told from the window, and from its own buttons: both show it
+    let p = of(&d, "Passive");
+    d.click(p, false);
+    assert_eq!(op(&sent(&mut d), 0x41), [vec![0x41, 0, 1]]);
+    assert_eq!(petbar::stance(), Some(2));
+    let p = mid(petbar::testing_hits()[5]);
+    d.click(p, false);
+    assert_eq!((op(&sent(&mut d), 0x41), petbar::stance()), (vec![vec![0x41, 0, 4]], Some(5)));
+    d.p.add_chat("Your pet cannot be aggressive.".into(), [1.0; 4]);
+    assert_eq!(petbar::stance(), Some(2));
+    let p = mid(petbar::testing_hits()[0]);
+    d.click(p, false);
+    let m = op(&sent(&mut d), 0x41);
+    assert!(m.len() == 1 && m[0][2] == 8, "an attack, not a target: {m:?}");
+    d.click(p, true);
+    assert!(sent(&mut d).iter().all(|m| m[0] != 0x41) && d.p.extras.menu.is_none(), "the right button does nothing");
+    // a line said, and one found
+    let before = d.p.session.record.as_ref().unwrap().len();
+    let p = of(&d, "Assist Me");
+    d.click(p, false);
+    assert!(d.p.session.record.as_ref().unwrap().len() > before, "said");
+    own(&mut d, Act::Field);
+    d.typed("good");
+    d.frames(2);
+    assert!(d.p.floats.quick.acts.iter().any(|o| o.name == "Goodbye") && !d.p.floats.quick.acts.iter().any(|o| o.name == "Hail"));
+    // (its letters are the search's, not the key's)
+    assert!(d.key(Typed::Escape) && d.p.floats.is_open(Win::Quick) && !d.p.floats.typing());
+    // dragged to an empty slot of the bars, where it is a macro gem
+    if let Some(a) = d.p.abilities.values_mut().find(|a| a.valid != 0 && a.slot == 25) {
+        (a.slot, a.valid) = (-1, 0);
+    }
+    d.frames(2);
+    let slot = (0..448).step_by(6).flat_map(|y| (0..640).step_by(6).map(move |x| [x as f32, y as f32])).find(|&f| {
+        let s = d.p.pc_gem_at(render::ui::window_from_frame(SIZE, f), SIZE);
+        s.is_some_and(|s| d.p.gem_in_slot(s).is_none()) && !d.p.floats.covers(f)
+    }).expect("an empty slot");
+    let n = d.p.pc_gem_at(render::ui::window_from_frame(SIZE, slot), SIZE).unwrap();
+    let p = of(&d, "Assist Me");
+    d.drag(p, slot);
+    assert_eq!(d.p.macro_gems.get(n).map(|g| g.title()).as_deref(), Some("Assist Me"));
+    assert!(d.p.macro_gems.held.is_none() && d.p.floats.carry.is_none());
+    // changed: the server told, the gem with it
+    sent(&mut d);
+    let p = of(&d, "Assist Me");
+    d.click(p, true);
+    d.frames(2);
+    assert!(d.p.floats.quick.edit.is_some() && d.p.floats.typing_in() == Some(Win::Quick));
+    assert!(d.key(Typed::Enter));
+    d.typed(" Now!");
+    assert!(d.key(Typed::Enter));
+    assert!(d.p.floats.quick.edit.is_none() && !d.p.floats.typing());
+    let line = String::from_utf16_lossy(d.p.quick.sets.set(10).unwrap().pairs[3].text.as_deref().unwrap());
+    assert_eq!(line, "I am attacking %4, please assist me! Now!");
+    assert_eq!(op(&sent(&mut d), 0x6C).len(), 1);
+    assert_eq!(d.p.macro_gems.get(n).map(|g| String::from_utf16_lossy(&g.line)), Some(line.clone()));
+    assert_eq!(d.p.extras.wheel.spots[2].as_ref().map(|g| String::from_utf16_lossy(&g.line)), Some(line.clone()), "and what is on the wheel");
+    // a line of the player's own: made, there, deleted once asked
+    own(&mut d, Act::Quick(Do::New));
+    d.typed("Oom");
+    assert!(d.key(Typed::Tab));
+    d.typed("Out of power,");
+    own(&mut d, Act::Quick(Do::Put(1)));
+    own(&mut d, Act::Quick(Do::Save));
+    assert_eq!(d.p.floats.quick.mine.values().map(|g| String::from_utf16_lossy(&g.line)).collect::<Vec<_>>(), ["Out of power, %1"]);
+    assert!(sent(&mut d).iter().all(|m| m[0] != 0x6C), "kept here");
+    let p = of(&d, "Oom");
+    d.click(p, true);
+    d.frames(2);
+    own(&mut d, Act::Quick(Do::Delete));
+    assert!(d.p.floats.ask.is_some() && d.p.floats.quick.mine.len() == 1);
+    own(&mut d, Act::Answer(0));
+    assert!(d.p.floats.quick.mine.is_empty() && d.p.floats.quick.edit.is_none());
+    // the wheel set up: one off, another in its place, and none done meanwhile
+    own(&mut d, Act::Quick(Do::Setup));
+    sent(&mut d);
+    for name in ["Wave", "Bow"] {
+        let p = of(&d, name);
+        d.click(p, false);
+    }
+    assert_eq!(d.p.extras.wheel.spots[6].as_ref().map(|g| g.title()).as_deref(), Some("Bow"));
+    assert!(op(&sent(&mut d), 30).is_empty());
+    assert!(d.key(Typed::Escape) && !d.p.floats.quick.setup && d.p.floats.is_open(Win::Quick));
+    assert!(d.key(Typed::Escape) && !d.p.floats.is_open(Win::Quick));
+    // held: the wheel round the pointer; let go on the left, a bow
+    let open = |d: &mut Desk| {
+        assert!(d.p.quick_down(false) && d.p.quick_down(true));
+        d.wait(230);
+        assert!(d.p.wheel_up() && !d.p.floats.is_open(Win::Quick));
+        d.p.extras.wheel.up.unwrap().mid
+    };
+    d.point([300.0, 220.0]);
+    let m = open(&mut d);
+    d.point([m[0] - 80.0, m[1]]);
+    assert!(d.p.quick_up() && !d.p.wheel_up() && !d.p.floats.is_open(Win::Quick));
+    assert_eq!(op(&sent(&mut d), 66).len(), 1, "bowed");
+    // let go in the middle, put away by the right button, the keys lost: nothing
+    d.point([300.0, 220.0]);
+    open(&mut d);
+    assert!(d.p.quick_up());
+    let m = open(&mut d);
+    d.click([m[0], m[1] - 80.0], true);
+    assert!(!d.p.wheel_up() && !d.p.quick_up());
+    let m = open(&mut d);
+    d.point([m[0], m[1] - 80.0]);
+    assert!(d.p.quick_cancel() && !d.p.quick_up());
+    assert!(sent(&mut d).iter().all(|m| ![30, 66, 67, 68, 0x41].contains(&m[0])));
+    // clicked: done at once, and the world has no click
+    let m = open(&mut d);
+    d.click([m[0], m[1] - 86.0], false);
+    assert!(!d.p.wheel_up());
+    assert_eq!(op(&sent(&mut d), 0x41).len(), 1, "the pet sent at the target");
+    assert!(!d.p.quick_up());
+    // no pet: no buttons
+    d.p.pet_id = u32::MAX;
+    d.frames(2);
+    assert!(petbar::testing_hits().is_empty());
+    // turned off
+    d.p.pet_id = 0x400;
+    let kept = crate::settings::client();
+    crate::settings::set_client(kept.stone_with(|s| s.pet_buttons = false));
+    d.frames(2);
+    assert!(petbar::testing_hits().is_empty());
+    // with the windows full pages the menus are as they were
+    crate::settings::set_client(kept.stone_with(|s| s.popups = false));
+    assert!(!d.p.quick_down(false));
+    petbar::testing_reset();
+    crate::settings::testing::reset(false);
+}
+
+/// The quick chat for the eye.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_quick_png() {
+    use crate::floats::quick::{Do, Edit};
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    let base = || {
+        let mut p = build();
+        p.quick.sets = crate::floats::quick::servers();
+        p.quick_who();
+        p
+    };
+    let window = |size: Option<[f32; 2]>| {
+        let mut p = base();
+        p.floats.place(Win::Quick);
+        p.floats.raise(Win::Quick);
+        if size.is_some() {
+            p.floats.places.insert(Win::Quick, crate::floats::Place { at: [0.5, 0.34], percent: 100, size });
+        }
+        p
+    };
+    for (name, theme) in [("", kept.theme), ("-slate", crate::skin::stone::Theme::Slate)] {
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        let mut shot = |n: &str, p: Play| take(&mut lib, &src, &out, &format!("quick-{n}{name}"), 1500, p);
+        crate::extras::petbar::testing_reset();
+        shot("window", window(None));
+        let mut p = window(None);
+        p.floats.quick.tab = 2;
+        p.extras.float_at = Some([420.0, 215.0]);
+        shot("tip", p);
+        let mut p = window(None);
+        p.quick_act(Do::Setup);
+        shot("setup", p);
+        let mut p = window(None);
+        let one = crate::floats::quick::tabs(&p.quick.sets, &|l, _| String::from_utf16_lossy(l), &Default::default())[0].1[1].clone();
+        p.floats.quick.edit = Some(Edit::of(Some(one)));
+        p.floats.quick.second(true);
+        p.floats.type_in(Some(Win::Quick));
+        shot("edit", p);
+        let mut p = window(None);
+        p.quick_act(Do::New);
+        shot("new", p);
+        shot("small", window(Some(Win::Quick.least())));
+        shot("wide", window(Some([600.0, 330.0])));
+        let mut p = window(None);
+        p.pet_id = u32::MAX;
+        p.floats.quick.field.text = "zebra".into();
+        shot("nopet", p);
+        for (n, to, pet) in [("wheel", [320.0, 150.0], true), ("wheel-rest", [321.0, 224.0], true), ("wheel-nopet", [260.0, 224.0], false)] {
+            let mut p = base();
+            if !pet {
+                p.pet_id = u32::MAX;
+            }
+            if let Some(g) = p.extras.wheel.spots[7].clone() {
+                p.extras.wheel.turn(&g);
+            }
+            p.extras.wheel.open(Some([320.0, 224.0]), [-100.0, 0.0, 740.0, 448.0]);
+            p.extras.wheel.point(to);
+            shot(n, p);
+        }
+        let mut p = base();
+        // many buffs, and the group's under the pet
+        p.pointer_view = None;
+        shot("pet", p);
+    }
+    crate::extras::petbar::testing_reset();
+    crate::settings::testing::reset(false);
+}

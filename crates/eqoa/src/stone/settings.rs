@@ -76,6 +76,8 @@ pub struct StoneOptions {
     /// Self Cast: a heal or buff used with an enemy targeted goes on the player
     /// (`Play::self_cast`; the PC interface's).
     pub self_cast: bool,
+    /// Pet Buttons (`extras::petbar`): the pet's orders beside its card.
+    pub pet_buttons: bool,
 }
 
 impl Default for StoneOptions {
@@ -99,6 +101,7 @@ impl Default for StoneOptions {
             tell_alert: Default::default(),
             ally_target: true,
             self_cast: true,
+            pet_buttons: true,
         }
     }
 }
@@ -199,6 +202,7 @@ impl StoneOptions {
             ("xp_small", self.xp_small, d.xp_small),
             ("self_cast", self.self_cast, d.self_cast),
             ("ally_target", self.ally_target, d.ally_target),
+            ("pet_buttons", self.pet_buttons, d.pet_buttons),
         ] {
             if on != usual {
                 s.push_str(&format!("{name}={}\n", on_off(on)));
@@ -238,6 +242,7 @@ impl StoneOptions {
             "xp_small" => &mut self.xp_small,
             "self_cast" => &mut self.self_cast,
             "ally_target" => &mut self.ally_target,
+            "pet_buttons" => &mut self.pet_buttons,
             "theme" => {
                 self.theme = crate::skin::stone::Theme::from_key(v).unwrap_or(self.theme);
                 return true;
@@ -344,7 +349,7 @@ mod tests {
         let all = StoneOptions {
             chat_channels: false, hud_handles: false, popups: false, loot_at_mouse: false, accent: crate::extras::look::Accent::default().step(1),
             theme: crate::skin::stone::Theme::Slate, notices: false, loot_notices: false, low_health: crate::extras::vitals::step(30, 1), low_health_sound: true, spell_cues: false,
-            smooth_bars: false, hover_card: 145, xp_tracker: false, xp_small: true, tell_alert: crate::chat::TellAlert::Off, ally_target: false, self_cast: false,
+            smooth_bars: false, hover_card: 145, xp_tracker: false, xp_small: true, tell_alert: crate::chat::TellAlert::Off, ally_target: false, self_cast: false, pet_buttons: false,
         };
         let c = ClientOptions { stone: all, ..Default::default() };
         assert_eq!(ClientOptions::from_text(&c.to_text()).stone, all);

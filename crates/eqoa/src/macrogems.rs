@@ -247,7 +247,7 @@ fn unescape(s: &str) -> Vec<u16> {
 
 /// A character's gems in the file: each its line, `<server id>:<name>`, the
 /// slot, the name and the line, tab-separated.
-fn kept_of(text: &str, server_id: i64, name: &str) -> BTreeMap<i64, Gem> {
+pub(crate) fn kept_of(text: &str, server_id: i64, name: &str) -> BTreeMap<i64, Gem> {
     let me = format!("{server_id}:{name}");
     let mut out = BTreeMap::new();
     for line in text.lines() {
@@ -265,7 +265,7 @@ fn kept_of(text: &str, server_id: i64, name: &str) -> BTreeMap<i64, Gem> {
 }
 
 /// The file with this character's lines made `on`, the others' as they are.
-fn with_kept(text: &str, server_id: i64, name: &str, on: &BTreeMap<i64, Gem>) -> String {
+pub(crate) fn with_kept(text: &str, server_id: i64, name: &str, on: &BTreeMap<i64, Gem>) -> String {
     let me = format!("{server_id}:{name}");
     let mut out: String = text.lines().filter(|l| l.split('\t').next() != Some(me.as_str()) && !l.trim().is_empty()).map(|l| format!("{l}\n")).collect();
     for (slot, g) in on {

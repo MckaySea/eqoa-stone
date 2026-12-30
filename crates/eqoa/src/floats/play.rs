@@ -49,7 +49,7 @@ impl Play {
 
     /// One of them is under window pixels `at`.
     pub fn floats_cover(&self, at: [f32; 2], size: (u32, u32)) -> bool {
-        self.floats_live() && self.floats.covers(frame_from_window(size, at))
+        self.wheel_up() || (self.floats_live() && self.floats.covers(frame_from_window(size, at)))
     }
 
     /// `w` up, or in front, or away when it is there already. True when it did
@@ -250,6 +250,7 @@ impl Play {
             }
         }
         self.step_grouper();
+        self.step_quick();
         self.step_house();
         self.step_shops();
         self.step_training();
@@ -434,6 +435,9 @@ impl Play {
     /// The left button down at frame point `f`: true when it is on one of them,
     /// or puts away what is over them.
     pub(super) fn floats_press(&mut self, f: [f32; 2]) -> bool {
+        if self.wheel_press(f) {
+            return true;
+        }
         if !self.floats_live() {
             return false;
         }
@@ -533,6 +537,7 @@ impl Play {
                     Some(Win::Xp) => self.floats.xp.go(t),
                     Some(Win::Guilds) => self.floats.guilds.go(t),
                     Some(Win::Finder) => self.floats.grouper.go(t),
+                    Some(Win::Quick) => self.floats.quick.go(t),
                     _ => (self.floats.book.tab, self.floats.book.top) = (t, 0),
                 }
                 tick(self);
@@ -633,6 +638,8 @@ impl Play {
             Act::Xp(d) => self.xp_act(d),
             Act::Guild(d) => self.guilds_act(d),
             Act::Finder(d) => self.grouper_act(d),
+            // (one of them as the button is let go: it may be dragged)
+            Act::Quick(d) if !matches!(d, crate::floats::quick::Do::Use(_)) => self.quick_act(d),
             Act::Shop(d) => self.shop_act(d),
             Act::Swap(d) => self.swap_act(d),
             Act::Escape(d) => self.escape_act(d),
@@ -745,6 +752,7 @@ impl Play {
             Win::Xp => self.floats.xp.top = top,
             Win::Guilds => self.floats.guilds.top = top,
             Win::Finder => self.floats.grouper.scroll_to(top),
+            Win::Quick => self.floats.quick.top = top,
             // its list's, or that of what is said beside it
             Win::Find if shown.is_some_and(|s| Self::beside_list(&s, from)) => self.floats.find.read_top = top,
             Win::Find => self.floats.find.top = top,
@@ -782,6 +790,10 @@ impl Play {
             }
             Act::Ability(id) => (self.floats.carry, self.floats.picker) = (Some(Carry::Ability(id)), None),
             Act::Ware(i) => self.floats.carry = Some(Carry::Ware(i)),
+            Act::Quick(crate::floats::quick::Do::Use(n)) if self.floats.carry.is_none() && !self.floats.quick.setup => {
+                self.floats.quick.carried = self.floats.quick.acts.get(n).cloned();
+                self.floats.carry = self.floats.quick.carried.as_ref().map(|_| Carry::Line);
+            }
             Act::Loot(crate::floats::loot::Do::Take(k)) => self.floats.carry = Some(Carry::Corpse(k)),
             Act::Vault(i) if self.floats.carry.is_none() => self.floats.carry = self.dump.bank.items.items.get(i).map(|it| Carry::Kept(it.inv_index)),
             Act::Set(d @ crate::floats::settings::Do::Slide(..)) => {
@@ -834,6 +846,7 @@ impl Play {
             Act::Ware(i) => self.buy(i, true),
             Act::Chart(crate::floats::chart::Do::Sheet) => self.chart_click(h.from),
             Act::Loot(d @ crate::floats::loot::Do::Take(_)) if h.shown.is_some() => self.loot_act(d),
+            Act::Quick(d @ crate::floats::quick::Do::Use(_)) => self.quick_act(d),
             Act::Vault(i) => {
                 let stack = self.dump.bank.items.items.get(i).is_some_and(|it| it.quantity > 1);
                 if self.shift {
@@ -872,6 +885,9 @@ impl Play {
 
     /// The right button's click on one of them at `f`; false off them.
     pub(super) fn floats_right(&mut self, f: [f32; 2]) -> bool {
+        if self.wheel_up() {
+            return self.quick_cancel();
+        }
         if !self.floats_live() || !self.floats.covers(f) {
             // a linked item's card: not what is behind it
             return self.links.carded(f);
@@ -894,6 +910,8 @@ impl Play {
             Act::Train(crate::floats::training::Do::Add(i, by)) => self.train_act(crate::floats::training::Do::Add(i, by * 5)),
             Act::Swap(d @ crate::floats::swap::Do::Mine(_)) => self.swap_act(d),
             Act::Item(i) | Act::Slot(_, Some(i)) => self.use_carried(i),
+            Act::Quick(crate::floats::quick::Do::Use(n)) => self.quick_edit(n),
+            Act::Quick(crate::floats::quick::Do::Channel) => self.chat_channel_step(-1),
             Act::Ability(id) => self.toggle_memorized(id),
             Act::House(house::Do::Lot(id)) => {
                 self.floats.house.choose(id);
@@ -979,6 +997,7 @@ impl Play {
             Win::Menu => self.floats.escape.scroll(-by),
             Win::Xp => self.floats.xp.scroll(-by),
             Win::Guilds => self.floats.guilds.scroll(-by),
+            Win::Quick => self.floats.quick.scroll(-by),
             // over a level it turns that; under a seat's list nothing goes
             Win::Finder => match self.floats.hit(f).map(|h| h.act) {
                 Some(Act::Finder(crate::floats::grouper::Do::Level(n) | crate::floats::grouper::Do::Step(n, _))) => self.grouper_act(crate::floats::grouper::Do::Step(n, by)),
@@ -1022,6 +1041,9 @@ impl Play {
 
     /// Escape: what is over them, then the front one.
     pub(super) fn floats_escape(&mut self) -> bool {
+        if self.quick_cancel() {
+            return true;
+        }
         if !self.floats_live() {
             return false;
         }
@@ -1040,6 +1062,10 @@ impl Play {
         let Some(&w) = self.floats.open.last() else { return false };
         // out of what is over its list first
         if w == Win::Drops && self.floats.drops.sift.open.take().is_some() {
+            self.cues.push(Cue::Ui(8));
+            return true;
+        }
+        if w == Win::Quick && (self.floats.quick.edit.take().is_some() || std::mem::take(&mut self.floats.quick.setup)) {
             self.cues.push(Cue::Ui(8));
             return true;
         }
@@ -1340,6 +1366,7 @@ impl Play {
             }
             Answer::Deed(w, d, id) => self.deed_done(w, d, id),
             Answer::TurnDown(id) => self.guilds_turned_down(id),
+            Answer::DropLine => self.quick_drop(),
             Answer::Bid(..) | Answer::PutUp(..) => self.house_yes(a),
             Answer::Buy(id, all) => {
                 let now = self.session.now() as i64;
@@ -1582,6 +1609,10 @@ impl Play {
                 return;
             }
             Carry::Item(id) => id,
+            Carry::Line => {
+                let slot = if hit.is_none() { self.pc_gem_at(window, size) } else { None };
+                return self.quick_dropped(slot);
+            }
             Carry::Corpse(k) => {
                 if hit.is_some_and(|h| h.win == Some(Win::Bags)) {
                     self.floats.loot.picked = Some(k);
@@ -1876,6 +1907,7 @@ impl Play {
             Act::Find(d) => self.find_tip(vui, d),
             Act::Train(d) => self.train_tip(vui, d),
             Act::Finder(d) => self.grouper_tip(d),
+            Act::Quick(d) => self.quick_tip(d),
             // where someone the group search found is
             Act::Person(n) if self.floats.pointer.and_then(|p| self.floats.at(p)) == Some(Win::Group) => {
                 let l = self.floats.people.get(&Win::Group)?.lines.get(n)?;
@@ -1925,6 +1957,11 @@ impl Play {
         let lent: Vec<u32> = if self.floats.is_open(Win::Trade) { self.npcw.trade_state.mine.iter().map(|o| o.item.inv_index).filter(|&id| crate::inventory::find(&self.npcw.trade_state.inv, id).is_none()).collect() } else { Vec::new() };
         let places: Vec<(String, bool, bool)> = if self.floats.is_open(Win::Map) && self.floats.chart.places { self.chart_places() } else { Vec::new() };
         let filters = self.map.has_quest_list().then(crate::floats::chart::filters);
+        let lines = if self.floats.is_open(Win::Quick) {
+            crate::floats::quick::tabs(&self.quick.sets, &|label, line| String::from_utf16_lossy(&crate::quickchat::gem_name(vui, label, line)), &self.floats.quick.mine)
+        } else {
+            Vec::new()
+        };
         let mut sheet = None;
         let mut fl = std::mem::take(&mut self.floats);
         let Some(mut c) = Canvas::new(r) else {
@@ -2142,6 +2179,11 @@ impl Play {
                     }
                     Win::Guilds => fl.guilds.draw(&mut pane, &crate::floats::guilds::Said { list: &self.guild_list.data, offered: self.session.guild_list, now: clock }),
                     Win::Finder => fl.grouper.draw(&mut pane, &crate::floats::grouper::Said { list: &self.group_finder.data, offered: self.session.group_finder, level: pl.level as i32, classes: &names[0], now: clock }),
+                    Win::Quick => {
+                        let me = ctx.player_name.split_whitespace().next().unwrap_or("");
+                        let said = crate::floats::quick::Said { tabs: &lines, channel: self.quick_channel(), pet: self.pet_said(), stance: crate::extras::petbar::stance(), wheel: &self.extras.wheel, read: &|l| self.quick_read(l), me, now };
+                        fl.quick.draw(&mut pane, &said);
+                    }
                     Win::Xp => fl.xp.draw(&mut pane, &self.extras.xp, clock, crate::settings::client().xp_tracker),
                     Win::Factions => fl.standings.draw(&mut pane, self.faction_follow.name(), now),
                     Win::Mastery => fl.mastery.draw(&mut pane, &self.cm, &crate::floats::mastery::Said { tabs: &tabs, level: pl.level as i32, running: self.cm_wnd.running() }),
@@ -2170,12 +2212,21 @@ impl Play {
                         Carry::Kept(id) => self.kept(id).map(|i| &self.dump.bank.items.items[i]),
                         Carry::Ware(i) => self.npcw.shop.wares.items.get(i),
                         Carry::Corpse(k) => self.npcw.corpse.as_ref().and_then(|c| c.items.iter().find(|i| i.inv_index == k)),
-                        Carry::Ability(_) => None,
+                        Carry::Ability(_) | Carry::Line => None,
                     };
                     if let Some(it) = it {
                         let icon = crate::inventory::item_icon(it, net::session::EXPANSION_FLAGS) as i32;
                         c.shape(Shape::Soft, [p[0] - 28.0, p[1] - 13.0, 62.0, 32.0], 9.0, [0.0, 0.0, 0.0, 0.55]);
                         c.icon(icon, [p[0] - 24.0, p[1] - 9.0, 48.0, 18.5], [114.0, 44.0]);
+                    }
+                }
+                Carry::Line => {
+                    if let Some(o) = &self.floats.quick.carried {
+                        // as the gem it is to be: its name on a block
+                        let w = c.width(0.55, &o.name).min(90.0) + 14.0;
+                        let at = [p[0] - w / 2.0, p[1] - 9.0, w, 16.0];
+                        c.shape(Shape::Soft, [at[0] - 5.0, at[1] - 4.0, w + 10.0, 26.0], 9.0, [0.0, 0.0, 0.0, 0.55]);
+                        Pane::over(&mut c, &mut Vec::new(), None).button(at, &o.name, true, Act::Ground);
                     }
                 }
                 Carry::Ability(id) => {

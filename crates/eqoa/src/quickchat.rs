@@ -166,7 +166,7 @@ pub fn command(line: &[u16]) -> Option<(u32, i32)> {
 
 /// A choice's name as a macro gem shows it (`macrogems`): its menu's (the
 /// label, its words filled in), else its command's word, else the line.
-fn gem_name(vui: &Vui, label: &[u16], line: &[u16]) -> Vec<u16> {
+pub(crate) fn gem_name(vui: &Vui, label: &[u16], line: &[u16]) -> Vec<u16> {
     // in English: a macro gem keeps it, and is found by it when it is edited
     let word = |n: i32| wide(vui.words.english(n, vui.language));
     let words = |n: i32| Some(word(n));

@@ -28,6 +28,7 @@ pub mod loot;
 pub mod mastery;
 pub mod pane;
 pub mod portrait;
+pub mod quick;
 pub mod quests;
 pub mod roster;
 pub mod settings;
@@ -71,9 +72,11 @@ pub enum Win {
     Guilds,
     /// the Group Finder
     Finder,
+    /// the quick chat
+    Quick,
 }
 
-pub const WINS: [Win; 25] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Menu, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops, Win::Map, Win::Xp, Win::Guilds, Win::Finder];
+pub const WINS: [Win; 26] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Menu, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops, Win::Map, Win::Xp, Win::Guilds, Win::Finder, Win::Quick];
 
 impl Win {
     fn key(self) -> &'static str {
@@ -103,6 +106,7 @@ impl Win {
             Win::Xp => "xp",
             Win::Guilds => "guilds",
             Win::Finder => "finder",
+            Win::Quick => "quick",
         }
     }
 
@@ -133,6 +137,7 @@ impl Win {
             Win::Xp => "Experience",
             Win::Guilds => crate::guildfinder::TITLE,
             Win::Finder => crate::groupfinder::TITLE,
+            Win::Quick => "Quick Actions",
         }
     }
 
@@ -228,6 +233,7 @@ impl Win {
             Win::Xp => ([430.0, 262.0], true),
             Win::Guilds => ([490.0, 262.0], true),
             Win::Finder => ([478.0, 262.0], true),
+            Win::Quick => ([426.0, 224.0], true),
         }
     }
 
@@ -248,6 +254,7 @@ impl Win {
             Win::Xp => [390.0, 226.0],
             Win::Guilds => [404.0, 206.0],
             Win::Finder => [424.0, 236.0],
+            Win::Quick => [388.0, 212.0],
             Win::Bank => [262.0, 116.0],
             Win::Menu => [300.0, 190.0],
             Win::Options => [370.0, 214.0],
@@ -283,6 +290,8 @@ impl Win {
             Win::Xp => [0.50, 0.40],
             Win::Guilds => [0.46, 0.30],
             Win::Finder => [0.48, 0.32],
+            // clear of the pet's buttons and the target
+            Win::Quick => [0.63, 0.37],
         }
     }
 }
@@ -410,6 +419,8 @@ pub enum Act {
     Guild(guilds::Do),
     /// the Group Finder's
     Finder(grouper::Do),
+    /// the quick chat's
+    Quick(quick::Do),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -445,6 +456,8 @@ pub enum Carry {
     Kept(u32),
     /// something on the corpse, by its key
     Corpse(u32),
+    /// something of the quick chat's (`Quick::carried`)
+    Line,
 }
 
 /// What is said of the thing under the pointer.
@@ -525,6 +538,8 @@ pub enum Answer {
     AbandonLoot,
     /// someone who applied to the guild, by their id, told no
     TurnDown(u32),
+    /// the quick chat's line being edited deleted
+    DropLine,
     Keep,
 }
 
@@ -569,6 +584,7 @@ pub struct Floats {
     pub xp: xp::XpWnd,
     pub guilds: guilds::Guilds,
     pub grouper: grouper::Grouper,
+    pub quick: quick::Quick,
     /// what the server has shown of items last looked over
     pub looked: i64,
     /// how many, asked over them
@@ -711,6 +727,9 @@ impl Floats {
         if w == Win::Finder {
             self.grouper.rest();
         }
+        if w == Win::Quick {
+            self.quick.rest();
+        }
         if w == Win::Bags {
             self.bags_at = None;
         }
@@ -848,6 +867,7 @@ impl Floats {
             Win::Group => Some(&mut self.groups.field),
             Win::Guilds => Some(self.guilds.line()),
             Win::Finder => Some(self.grouper.field_now()),
+            Win::Quick => Some(self.quick.line()),
             Win::Factions => Some(&mut self.standings.field),
             Win::Auction => Some(&mut self.house.field),
             Win::Merchant => Some(&mut self.shop.field),
@@ -872,6 +892,7 @@ impl Floats {
             Win::Group => self.groups.field.active,
             Win::Guilds => self.guilds.typing(),
             Win::Finder => self.grouper.typing(),
+            Win::Quick => self.quick.typing(),
             Win::Factions => self.standings.field.active,
             Win::Auction => self.house.field.active,
             Win::Merchant => self.shop.field.active,

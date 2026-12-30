@@ -19,14 +19,17 @@ pub mod loot;
 pub mod marks;
 pub mod mods;
 pub mod palette;
+pub mod petbar;
 pub mod ping;
 pub mod places;
 pub mod prices;
 pub mod shelf;
+pub mod strokes;
 pub mod temper;
 pub mod toast;
 pub mod vitals;
 pub mod welcome;
+pub mod wheel;
 pub mod xp;
 
 /// The extras' state, in `Play::extras`.
@@ -49,6 +52,8 @@ pub struct Extras {
     /// Which creatures attack on sight.
     pub tempers: temper::Known,
     pub palette: palette::Palette,
+    /// The quick chat's wheel.
+    pub wheel: wheel::Wheel,
     pub menu: Option<actions::Menu>,
     /// The welcome, brought up again.
     pub welcome: Option<Box<welcome::Welcome>>,
