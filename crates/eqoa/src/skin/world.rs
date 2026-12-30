@@ -61,7 +61,7 @@ pub fn card_at(size: (u32, u32), pointer: [f32; 2], k: f32) -> [f32; 2] {
 /// the mouse buttons do, at its own size with its corner at 0, 0 (`card_at`
 /// and `card_scale` put it by the pointer).
 #[allow(clippy::too_many_arguments)]
-fn hover_card(out: &mut Vec<render::ui::Quad>, ui: &Ui, font: usize, white: usize, e: &net::entity::Entity, self_pos: [f32; 3], target: bool, temper: Option<Temper>) {
+fn hover_card(out: &mut Vec<render::ui::Quad>, ui: &Ui, font: usize, white: usize, e: &net::entity::Entity, self_pos: [f32; 3], target: bool, temper: Option<Temper>, class: Option<String>) {
     let Some(c) = e.creature.as_ref() else { return };
     let kind = if e.p18 & 2 != 0 || e.p19 == 0 {
         3
@@ -97,14 +97,18 @@ fn hover_card(out: &mut Vec<render::ui::Quad>, ui: &Ui, font: usize, white: usiz
     let pct = format!("{}%", crate::hud::health_percent(e.p19));
     raw::bar(out, white, x + 9.0, y + 23.5, w - 18.0, 13.0, e.p19 as f32 / 255.0, if kind == 3 { paint::DIM } else { paint::FOE });
     raw::bar_text(out, ui, font, x + 9.0, y + 23.5, w - 18.0, 13.0, 0.6, paint::WHITE, &pct);
+    // a player by their class, and so a mercenary
+    let class = class.filter(|_| kind != 3);
+    let known = class.is_some();
+    let kind_name = class.unwrap_or_else(|| kind_name.to_string());
     let left = match tag {
         Some(t) => format!("{t}  {kind_name}"),
-        None => kind_name.to_string(),
+        None => kind_name,
     };
     // whether it attacks who comes near; one it can be asked of, how to know
     let (left, ink) = match temper {
         Some(t) => (t.word().to_string(), t.color()),
-        None if kind == 2 && !target && c.npc_flags & 0x80 == 0 => ("Click to see if it attacks".to_string(), paint::DIM),
+        None if kind == 2 && !known && !target && c.npc_flags & 0x80 == 0 => ("Click to see if it attacks".to_string(), paint::DIM),
         None => (left, paint::WHITE),
     };
     let hint = match kind {
@@ -165,7 +169,7 @@ pub fn world(play: &mut Play, walker: &Walker, ui: &mut Ui, view_proj: Mat4, siz
             }
         }
         let from = out.len();
-        hover_card(&mut out, ui, font, white, e, self_pos, Some(e.id) == target_id, play.temper(e));
+        hover_card(&mut out, ui, font, white, e, self_pos, Some(e.id) == target_id, play.temper(e), play.class_shown(e));
         let k = card_scale(size, crate::settings::client().hover_card);
         let at = card_at(size, p, k);
         for q in &mut out[from..] {

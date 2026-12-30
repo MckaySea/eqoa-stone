@@ -139,8 +139,20 @@ impl Play {
         if !matches!(c, Click::Right(..)) {
             self.cues.push(Cue::Ui(13));
             self.do_action(crate::quickchat::COMMANDS[petbar::ORDERS[n].command as usize].0, 0);
+        } else if self.floats_on() {
+            let words = "Hide the pet's buttons? They come back in Settings, HUD, Group & Raid, Pet Buttons.".into();
+            self.floats.ask = Some(Ask { words, answers: vec![("Hide Them".into(), Answer::HidePetButtons), ("Never Mind".into(), Answer::Keep)] });
+            self.cues.push(Cue::Ui(13));
         }
         true
+    }
+
+    /// Pet Buttons off, and kept so.
+    pub(super) fn hide_pet_buttons(&mut self) {
+        crate::settings::set_client(crate::settings::client().stone_with(|s| s.pet_buttons = false));
+        if let Err(e) = crate::settings::save_client() {
+            crate::say(&format!("the pet buttons' setting was not kept: {e}"));
+        }
     }
 
     /// The pet's name, and its health of a hundred.

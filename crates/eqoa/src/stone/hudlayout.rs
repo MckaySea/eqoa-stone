@@ -8,8 +8,8 @@ pub(super) const SIZE_LEAST: u16 = 40;
 pub(super) const SIZE_MOST: u16 = 300;
 
 /// Each piece: the official ones, and after the chat's own windows a channel's.
-pub const PIECES: [Piece; THEIR_PIECES.len() + CHANNELS.len() + 1] = {
-    let mut out = [Piece::Player; THEIR_PIECES.len() + CHANNELS.len() + 1];
+pub const PIECES: [Piece; THEIR_PIECES.len() + CHANNELS.len() + 2] = {
+    let mut out = [Piece::Player; THEIR_PIECES.len() + CHANNELS.len() + 2];
     let (mut i, mut j) = (0, 0);
     while i < THEIR_PIECES.len() {
         out[j] = THEIR_PIECES[i];
@@ -25,6 +25,7 @@ pub const PIECES: [Piece; THEIR_PIECES.len() + CHANNELS.len() + 1] = {
         i += 1;
     }
     out[j] = Piece::Xp;
+    out[j + 1] = Piece::PetBar;
     out
 };
 
@@ -61,6 +62,9 @@ impl Piece {
         if self == Piece::Xp {
             return "xp";
         }
+        if self == Piece::PetBar {
+            return "petbuttons";
+        }
         CHANNELS.iter().position(|&p| p == self).map_or("", |i| CHANNEL_NAMES[i].0)
     }
 
@@ -71,6 +75,9 @@ impl Piece {
         }
         if self == Piece::Xp {
             return Some("XP Tracker");
+        }
+        if self == Piece::PetBar {
+            return Some("Pet Buttons");
         }
         CHANNELS.iter().position(|&p| p == self).map(|i| CHANNEL_NAMES[i].1)
     }
@@ -150,6 +157,15 @@ pub(super) const CARDS_AT: [f32; 2] = [20.0, 93.0];
 pub(super) fn column(s: &State, piece: Piece, b: Beyond) -> [f32; 2] {
     let k = crate::settings::client().hud_scale as f32 * 0.01;
     let factor = |p: Piece| k * f32::from(s.layout.percent[p.index()]) / 100.0;
+    if piece == Piece::PetBar {
+        // beside the pet's card wherever that is, on its other side where the screen ends
+        use crate::extras::petbar::{BESIDE, WIDTH};
+        let (at, pet, own) = (shift_in(s, Piece::Pet, b), factor(Piece::Pet), factor(piece));
+        let card = at[0] + CARDS_AT[0] * pet;
+        let after = card + (BESIDE - CARDS_AT[0]) * pet;
+        let x = if after + WIDTH * own > SCREEN_W + 2.0 * b.side { card - 3.0 * pet - WIDTH * own } else { after };
+        return [x - BESIDE * own, at[1] + CARDS_AT[1] * (pet - own)];
+    }
     let (me, own) = (factor(Piece::Player), factor(piece));
     let at = shift_in(s, Piece::Player, b);
     // the frame's own corner is the screen's, as the cards' is

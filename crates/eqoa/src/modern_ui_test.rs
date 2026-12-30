@@ -29,6 +29,10 @@ fn build() -> Play {
     p.entities.slots[2] = Some(actor(0x300, "Vaelstor", 240));
     p.entities.slots[3] = Some(actor(0x301, "Sorinthe", 150));
     p.entities.slots[4] = Some(actor(0x400, "Feral Spirit", 200));
+    for (slot, class, level) in [(2, 9, 52), (3, 13, 48)] {
+        let c = p.entities.slots[slot].as_mut().unwrap().creature.as_mut().unwrap();
+        (c.class, c.level) = (class, level);
+    }
     p.pet_id = 0x400;
     p.pet_name = "Feral Spirit".into();
     let m = |id: u32, name: &str, hp: u8| crate::group::Member { id, name: name.into(), active: true, hp_known: 1, hp, ..Default::default() };
@@ -1421,6 +1425,96 @@ fn a_teammate_clicked_in_a_fight_is_healed_not_targeted() {
     crate::settings::testing::reset(false);
 }
 
+/// The pet's buttons by hand: beside its card wherever that is, on its other side at the
+/// screen's edge; dragged off by their own handle the card stays, and the card moved they
+/// do; hidden from their own menu.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_pets_buttons_move_alone_by_hand() {
+    use crate::floats::Act;
+    use crate::hudlayout::{self as hud, Piece};
+    let mut d = Desk::new();
+    (d.p.keyboard, d.p.touched) = (true, false);
+    let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1.5);
+    let both = || (hud::drawn(Piece::Pet).expect("the pet's card"), hud::drawn(Piece::PetBar).expect("its buttons"));
+    let beside = |(pet, bar): ([f32; 4], [f32; 4])| (0.0..6.0).contains(&(bar[0] - pet[2])) && (bar[1] - pet[1]).abs() < 1.5 && (bar[3] - pet[3]).abs() < 1.5;
+    assert!(beside(both()), "{:?}", both());
+    let (pet, bar) = both();
+    d.point(mid(bar));
+    d.wait(420);
+    let (piece, mover, ..) = hud::testing_handles().expect("handles");
+    assert_eq!(piece, Piece::PetBar);
+    d.drag(mover, [mover[0] + 90.0, mover[1] + 70.0]);
+    let (still, went) = both();
+    assert!(near(still, pet) && near(went, [bar[0] + 90.0, bar[1] + 70.0, bar[2] + 90.0, bar[3] + 70.0]), "{still:?} {went:?}");
+    // its buttons are where it is, and the card moved leaves them
+    assert!(crate::extras::petbar::testing_hits().iter().all(|r| r[0] >= went[0] && r[3] <= went[3]));
+    hud::testing_put(Piece::Pet, [70.0, 120.0]);
+    d.frames(3);
+    assert!(near(both().1, went) && !near(both().0, pet));
+    // put back they go with it, at any size, and never off the screen
+    hud::reset_piece(Piece::PetBar);
+    d.frames(3);
+    assert!(beside(both()), "{:?}", both());
+    hud::set_piece_scale_percent(Piece::Pet, 150);
+    d.frames(3);
+    let (p, b) = both();
+    assert!((0.0..7.0).contains(&(b[0] - p[2])) && (b[1] - p[1]).abs() < 1.5, "{p:?} {b:?}");
+    hud::set_piece_scale_percent(Piece::Pet, 100);
+    hud::testing_put(Piece::Pet, [2000.0, 120.0]);
+    d.frames(4);
+    let (p, b) = both();
+    assert!((0.0..6.0).contains(&(p[0] - b[2])), "on its other side: {p:?} {b:?}");
+    hud::reset_piece(Piece::Pet);
+    d.frames(3);
+    let at = mid(crate::extras::petbar::testing_hits()[1]);
+    d.click(at, true);
+    let yes = mid(d.p.floats.hits.iter().rev().find(|h| h.act == Act::Answer(0)).expect("asked").rect);
+    d.click(yes, false);
+    assert!(!crate::settings::client().pet_buttons && hud::drawn(Piece::PetBar).is_none() && hud::drawn(Piece::Pet).is_some());
+    crate::settings::testing::reset(false);
+}
+
+/// The party's cards with each one's emblem, what is said of who is under the mouse, one
+/// dead, one whose class is not known, and the pet's buttons beside its card, put
+/// elsewhere, and gone; in both themes.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_party_png() {
+    use crate::hudlayout::{self as hud, Piece};
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    let party = || {
+        let mut p = build();
+        for (id, name, class, hp) in [(0x302, "Mirelda", 3, 200), (0x303, "Halvor", 5, 0), (0x304, "Thornwickle of the Long Name", 11, 90)] {
+            p.group.members.push(crate::group::Member { id, name: name.into(), active: true, hp_known: 1, hp, ..Default::default() });
+            let c = net::entity::Creature { name: name.into(), p256: 2, class, level: 40, ..Default::default() };
+            *p.entities.slots.iter_mut().find(|s| s.is_none()).unwrap() = Some(net::entity::Entity { id, kind: net::entity::TYPE_CREATURE, p19: hp, creature: Some(c), ..Default::default() });
+        }
+        p
+    };
+    for (name, theme) in [("", kept.theme), ("-slate", crate::skin::stone::Theme::Slate)] {
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        let mut shot = |n: &str, p: Play| take(&mut lib, &src, &out, &format!("party-{n}{name}"), 1500, p);
+        crate::extras::petbar::testing_reset();
+        shot("cards", party());
+        let group = hud::drawn(Piece::Group).unwrap_or_default();
+        let mut p = party();
+        let at = render::ui::window_from_frame(SIZE, [group[0] + 60.0, group[1] + 8.0]);
+        p.pointer = Some((f64::from(at[0]), f64::from(at[1])));
+        shot("hover", p);
+        hud::testing_put(Piece::PetBar, [130.0, 90.0]);
+        shot("moved", party());
+        hud::reset_piece(Piece::PetBar);
+        crate::settings::set_client(kept.stone_with(|s| (s.theme, s.pet_buttons) = (theme, false)));
+        shot("off", party());
+    }
+    crate::extras::petbar::testing_reset();
+    crate::settings::testing::reset(false);
+}
+
 /// Prepare by hand: from a weapon's menu and by letting go of it on the Equipment
 /// Switch; the server asked for the set once the weapon is in hand, and not before.
 #[test]
@@ -1579,7 +1673,7 @@ fn offline_what_attacks_png() {
     let (at, eye) = (glam::Vec3::from(w.cam.walk.phys.position.to_array()), glam::Vec3::from(w.eye_position()));
     let fwd = glam::Vec3::new(at.x - eye.x, 0.0, at.z - eye.z).normalize();
     let side = fwd.cross(glam::Vec3::Y);
-    for (name, face, con, target, hover) in [("attacks", 0, 1, 0x200, None), ("low", 0, 5, 0x200, None), ("neutral", 2, 3, 0x202, None), ("friend", 4, 2, 0x203, None), ("hover", 0, 1, 0x203, Some((1200.0, 570.0))), ("hover-unknown", 0, 1, 0x203, Some((1880.0, 540.0)))] {
+    for (name, face, con, target, hover) in [("attacks", 0, 1, 0x200, None), ("low", 0, 5, 0x200, None), ("neutral", 2, 3, 0x202, None), ("friend", 4, 2, 0x203, None), ("hover", 0, 1, 0x203, Some((1200.0, 570.0))), ("hover-unknown", 0, 1, 0x203, Some((1880.0, 540.0))), ("hover-player", 0, 1, 0x200, Some((1200.0, 570.0)))] {
         let mut p = build();
         p.dump.player.name = "Tarynjopy".into();
         p.group = Default::default();
@@ -1591,6 +1685,14 @@ fn offline_what_attacks_png() {
         };
         for (slot, e) in [mob(0x200, "goblin novice", WOLF, -3.4, 5.0), mob(0x201, "goblin novice", WOLF, -0.9, 9.0), mob(0x202, "Forest Bear", BEAR, 1.6, 6.5), mob(0x203, "Grizzly pygmy", BEAR, 4.0, 7.5), mob(0x204, "Strange Wolf", WOLF, 6.0, 9.0)].into_iter().enumerate() {
             p.entities.slots[slot + 1] = Some(e);
+        }
+        if name == "hover-player" {
+            for (n, class) in [(1, 9), (2, 5), (3, 3), (4, 13), (5, 0)] {
+                let e = p.entities.slots[n].as_mut().unwrap();
+                (e.model, e.drawn_model) = (BEAR, BEAR);
+                let c = e.creature.as_mut().unwrap();
+                (c.name, c.p256, c.class) = ("Vaelstor".into(), 2, class);
+            }
         }
         p.target = target;
         p.target_info = Some(if hover.is_some() { 4 } else { face });
@@ -4687,7 +4789,13 @@ fn quick_actions_by_hand() {
     let m = op(&sent(&mut d), 0x41);
     assert!(m.len() == 1 && m[0][2] == 8, "an attack, not a target: {m:?}");
     d.click(p, true);
-    assert!(sent(&mut d).iter().all(|m| m[0] != 0x41) && d.p.extras.menu.is_none(), "the right button does nothing");
+    assert!(sent(&mut d).iter().all(|m| m[0] != 0x41) && d.p.extras.menu.is_none(), "the right button gives no order");
+    // ... it asks whether they are to go
+    d.p.keyboard = true;
+    d.click(mid(petbar::testing_hits()[0]), true);
+    let p = at(&d, Act::Answer(1));
+    d.click(p, false);
+    assert!(d.p.floats.ask.is_none() && crate::settings::client().pet_buttons);
     // a line said, and one found
     let before = d.p.session.record.as_ref().unwrap().len();
     let p = of(&d, "Assist Me");

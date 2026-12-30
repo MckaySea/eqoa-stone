@@ -540,6 +540,35 @@ fn buff_toggle_tile(r: &mut UiRaster, font: usize, white: usize, cx: f32, cy: f3
     text(r, font, cx + (BUFF_CELL - w) * 0.5, cy + (BUFF_CELL - fh * scale) * 0.5, scale, if hovered { WHITE } else { GOLD }, &s);
 }
 
+/// The hollow a member's emblem lies in: its size.
+const BADGE: [f32; 2] = [25.0, 19.0];
+
+/// A class's emblem in its hollow, its corner at `x`, `y`; `dim`: they are dead. False for
+/// a class that has none.
+fn badge(r: &mut UiRaster, white: usize, [x, y]: [f32; 2], class: u8, dim: bool) -> bool {
+    use super::shape::Shape;
+    let Some(t) = class_emblem(i32::from(class)) else { return false };
+    let [w, h] = BADGE;
+    if super::stone::on() {
+        shape(r, white, Shape::Socket, [x, y, w, h], 0.0, [1.0; 4]);
+    } else {
+        shape(r, white, Shape::Round, [x, y, w, h], 3.0, [0.018, 0.022, 0.034, 0.95]);
+        shape(r, white, Shape::Ring, [x, y, w, h], 3.0, [0.36, 0.41, 0.52, 0.45]);
+    }
+    let from = r.ui.quads.len();
+    crest(r, t, [x + w / 2.0, y + h / 2.0], [w - 4.0, h - 4.0]);
+    if dim {
+        r.ui.quads[from..].iter_mut().for_each(|q| q.color = [0.45, 0.45, 0.45, 1.0]);
+    }
+    true
+}
+
+/// Whether the mouse is on `at` (x, y, width, height) as it is placed.
+fn pointed(hud: &Hud, r: &UiRaster, at: [f32; 4]) -> bool {
+    let (a, b) = (r.ui.placed([at[0], at[1]]), r.ui.placed([at[0] + at[2], at[1] + at[3]]));
+    hud.fx_point.is_some_and(|p| p[0] >= a[0] && p[0] < b[0] && p[1] >= a[1] && p[1] < b[1])
+}
+
 /// One compact party card: name, health percentage clear of the health bar,
 /// and health and power bars; a member with effects gets the buff strip
 /// under them, each effect its icon with its time left (Buff
@@ -579,20 +608,27 @@ pub fn group(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> boo
         let pct = m.hp.map(|(hp, _, _)| format!("{}%", crate::hud::health_percent(hp)));
         let pw = pct.as_deref().map_or(0.0, |t| width(&r.ui, font, 0.64, t));
         let face = name_face(r, font);
-        let name = fit(&r.ui, face, 0.70, &m.name, (PARTY_W - 12.0 - pw - 5.0).max(20.0));
+        // their class's emblem at the left, the name and the bars beside it
+        let known = crate::extras::party::of(m.id);
+        let from = 6.0 + if known.as_ref().is_some_and(|k| badge(r, white, [x + 4.5, y + 3.6], k.class, dead)) { BADGE[0] + 2.0 } else { 0.0 };
+        let name = fit(&r.ui, face, 0.70, &m.name, (PARTY_W - 6.0 - from - pw - 5.0).max(20.0));
+        let head = [x, y, PARTY_W, PARTY_HEAD - 1.4];
+        if let Some(k) = known.filter(|_| pointed(hud, r, head)) {
+            hud.fx_named = Some((crate::hudlayout::Piece::Group, [x, y, PARTY_W, PARTY_HEAD], format!("{}: {}", m.name, k.said()), net::buffs::NO_END));
+        }
         // clear of the bar with the foot of a g or a y
-        super::paint::name(r, x + 6.0, y - 0.5, 0.70, if m.is_target { GOLD } else if ally { super::paint::FRIEND } else if dead { DIM } else { WHITE }, &name);
+        super::paint::name(r, x + from, y - 0.5, 0.70, if m.is_target { GOLD } else if ally { super::paint::FRIEND } else if dead { DIM } else { WHITE }, &name);
         match &pct {
             Some(t) => text_right(r, font, x + PARTY_W - 6.0, y + 1.4, 0.64, DIM, t),
             None => text_right(r, font, x + PARTY_W - 6.0, y + 1.4, 0.64, DIM, "-"),
         }
-        let bw = PARTY_W - 12.0;
+        let bw = PARTY_W - 6.0 - from;
         if let Some((hp, _, _)) = m.hp {
             let frac = hp as f32 / 255.0;
-            bar_trail(r, white, x + 6.0, y + 15.5, bw, 5.6, frac, trail(Whose::Member(m.id), frac, s.time_ms), super::stone::health(HP));
+            bar_trail(r, white, x + from, y + 15.5, bw, 5.6, frac, trail(Whose::Member(m.id), frac, s.time_ms), super::stone::health(HP));
         }
         if let Some(p) = m.power {
-            bar(r, white, x + 6.0, y + 21.6, bw, 2.8, p as f32 / 255.0, MP);
+            bar(r, white, x + from, y + 21.6, bw, 2.8, p as f32 / 255.0, MP);
         }
         if buffs {
             let (shown, hidden) = party_buff_slots(n, expanded);
@@ -658,7 +694,6 @@ pub fn expand_party_buffs(id: u32) {
 
 /// The pet's row, the group row's shape in its own piece.
 pub fn pet(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> bool {
-    crate::extras::petbar::away();
     if !crate::settings::pc_mode() {
         return false;
     }
@@ -666,7 +701,7 @@ pub fn pet(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> bool 
     let Some((font, white, _)) = fonts(r) else { return false };
     let (x, y) = (at[0] as f32, at[1] as f32);
     // a little smaller than the player's own frame, which it hangs under
-    let (w, h) = (126.0, 26.0);
+    let (w, h) = (126.0, PARTY_HEAD);
     hud.note(r, [x as i32, y as i32, (x + w) as i32, (y + h) as i32], Pick::Pet);
     panel(r, white, x, y, w, h);
     let ally = pet.is_ally;
@@ -688,8 +723,17 @@ pub fn pet(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> bool 
     if let Some(p) = pet.power {
         bar(r, white, x + 6.0, y + 21.6, bw, 2.6, p as f32 / 255.0, MP);
     }
-    if crate::settings::client().pet_buttons {
-        crate::extras::petbar::draw(hud, r, white, [x + w + 3.0, y], h);
-    }
     true
+}
+
+/// The pet's orders (`extras::petbar`), beside its card while they are not put elsewhere.
+pub fn pet_orders(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) {
+    use crate::extras::petbar;
+    petbar::away();
+    if s.pet.is_none() || !crate::settings::pc_mode() || !crate::settings::client().pet_buttons {
+        return;
+    }
+    if let Some((_, white, _)) = fonts(r) {
+        petbar::draw(hud, r, white, [petbar::BESIDE, at[1] as f32], PARTY_HEAD);
+    }
 }

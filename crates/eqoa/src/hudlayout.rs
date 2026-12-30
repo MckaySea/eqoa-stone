@@ -43,8 +43,8 @@ use std::cell::RefCell;
 pub enum Piece {
     /// a channel's tab in a window of its own (`chat::CHANNEL_TABS`; the Stone UI's, a hook)
     SayChat, PartyChat, GuildChat, TellsChat, LfgChat, ShoutChat, CombatChat, SystemChat,
-    /// the experience tracker (the Stone UI's, a hook)
-    Xp,
+    /// the experience tracker, the pet's buttons (the Stone UI's, a hook)
+    Xp, PetBar,
     /// the portrait's frame, the compass, the health, power and experience gauges
     Player,
     /// the group's bars, or a raid's list
@@ -269,7 +269,7 @@ impl Piece {
     /// across a wider window and up or down a taller one.
     pub fn own(self) -> (Edge, Edge) {
         match self {
-            Piece::Player | Piece::Group | Piece::Pet | Piece::Effects | Piece::MapTooltip | Piece::SpellTooltip => (Edge::Start, Edge::Start),
+            Piece::Player | Piece::Group | Piece::Pet | Piece::PetBar | Piece::Effects | Piece::MapTooltip | Piece::SpellTooltip => (Edge::Start, Edge::Start),
             Piece::Target | Piece::TargetOfTarget | Piece::Focus => (Edge::Start, Edge::End),
             Piece::Stats => (Edge::Start, Edge::Middle),
             Piece::TargetInfo => (Edge::End, Edge::Middle),
@@ -874,7 +874,7 @@ fn shift_in(s: &State, piece: Piece, b: Beyond) -> [f32; 2] {
         None if piece == Piece::Mail => return s.mail_stack,
         None if s.read_for.is_some_and(|(_, pc)| pc) => match pc_offset(piece, b, &s.layout) {
             Some(offset) => offset,
-            None if matches!(piece, Piece::Pet | Piece::Group) => column(s, piece, b),
+            None if matches!(piece, Piece::Pet | Piece::Group | Piece::PetBar) => column(s, piece, b),
             None if s.layout.percent[piece.index()] != 100 => [0.0; 2],
             None => return [0.0; 2],
         },

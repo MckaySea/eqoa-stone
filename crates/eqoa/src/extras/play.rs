@@ -667,6 +667,10 @@ impl Play {
         if !matches!(c, Click::Right(..)) || self.mode != 0 || self.search.open || crate::hideui::hidden() || self.links.carded(f) {
             return false;
         }
+        // the pet's buttons: whether they are to go
+        if !self.floats_cover([c.at().0 as f32, c.at().1 as f32], size) && self.petbar_click(c, f) {
+            return true;
+        }
         // a name in the chat
         let at = c.at();
         let name = self.wnd_chat.as_ref().and_then(|w| {

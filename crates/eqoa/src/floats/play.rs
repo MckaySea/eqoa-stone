@@ -251,6 +251,7 @@ impl Play {
         }
         self.step_grouper();
         self.step_quick();
+        self.step_party();
         self.step_house();
         self.step_shops();
         self.step_prepare();
@@ -1376,6 +1377,7 @@ impl Play {
             Answer::Deed(w, d, id) => self.deed_done(w, d, id),
             Answer::TurnDown(id) => self.guilds_turned_down(id),
             Answer::DropLine => self.quick_drop(),
+            Answer::HidePetButtons => self.hide_pet_buttons(),
             Answer::Bid(..) | Answer::PutUp(..) => self.house_yes(a),
             Answer::Buy(id, all) => {
                 let now = self.session.now() as i64;

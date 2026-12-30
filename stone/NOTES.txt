@@ -2,6 +2,16 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-29 · Party classes and pet buttons
+
+- Everyone in your party has their class's emblem on their frame. Point at a frame for their level
+  and class.
+- The card you get by pointing at a player in the world says their class.
+- The pet's buttons move on their own: rest the mouse on them and drag the handle over them, or use
+  /hud. Until you move them they stay beside your pet's frame.
+- Right-click the pet's buttons to hide them. They come back in Settings, HUD, Group & Raid, Pet
+  Buttons.
+
 ## 2026-12-29 · Prepare
 
 - Click a weapon in your bags and press Prepare to put it on the Equipment Switch, the bar at the

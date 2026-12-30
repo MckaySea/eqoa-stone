@@ -81,6 +81,8 @@ mod quickplay;
 mod xpplay;
 #[path = "extras/meterplay.rs"]
 mod meterplay;
+#[path = "extras/partyplay.rs"]
+mod partyplay;
 #[path = "floats/chartplay.rs"]
 mod chartplay;
 #[path = "floats/lootplay.rs"]

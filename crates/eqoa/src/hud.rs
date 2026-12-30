@@ -959,6 +959,10 @@ impl Hud {
             self.draw_pet(vui, ui, PET_AT, s);
         }
         crate::hudlayout::end(ui.ui, m);
+        // Stone UI (hook): the pet's buttons, a piece of their own
+        let m = crate::hudlayout::begin(ui.ui, Piece::PetBar);
+        crate::skin::pet_orders(self, ui, s, PET_AT);
+        crate::hudlayout::end(ui.ui, m);
         ui.ui.vertical = Vertical::Bottom;
         let p = [-3, 331];
         if s.chat_open {

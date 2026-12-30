@@ -1,5 +1,6 @@
 //! The pet's orders beside its card (the PC interface's; Settings, HUD, Group & Raid,
-//! Pet Buttons): attack and back off, and the four ways it may stand, the one it is in lit.
+//! Pet Buttons), a piece of the HUD of its own, that goes with the card until it is put
+//! somewhere else: attack and back off, and the four ways it may stand, the one it is in lit.
 //! Each does what the start menu's Pet entry does.
 //!
 //! No server tells how a pet stands but in words, after it is told to: what was asked is
@@ -127,10 +128,14 @@ const GAP: f32 = 1.6;
 const EDGE: f32 = 4.0;
 const SPLIT: f32 = 5.0;
 
+/// How long the strip is, and where the pet's drawing has its left end (`hud::PET_AT`,
+/// the card, a gap).
+pub const WIDTH: f32 = 2.0 * EDGE + ORDERS.len() as f32 * SIDE + (ORDERS.len() - 1) as f32 * GAP + SPLIT;
+pub const BESIDE: f32 = 20.0 + 126.0 + 3.0;
+
 /// The buttons in a strip `h` high from `x`, `y`: the pet's card's height, beside it.
 pub fn draw(hud: &mut Hud, r: &mut UiRaster, white: usize, [x, y]: [f32; 2], h: f32) {
-    let n = ORDERS.len() as f32;
-    paint::panel(r, white, x, y, 2.0 * EDGE + n * SIDE + (n - 1.0) * GAP + SPLIT, h);
+    paint::panel(r, white, x, y, WIDTH, h);
     let lit = stance();
     let mut hits = Vec::new();
     let mut cx = x + EDGE;
@@ -150,7 +155,7 @@ pub fn draw(hud: &mut Hud, r: &mut UiRaster, white: usize, [x, y]: [f32; 2], h: 
         }
         if over {
             let said = if on { format!("{} (now): {}", o.name, o.about) } else { format!("{}: {}", o.name, o.about) };
-            hud.fx_named = Some((crate::hudlayout::Piece::Pet, cell, said, net::buffs::NO_END));
+            hud.fx_named = Some((crate::hudlayout::Piece::PetBar, cell, said, net::buffs::NO_END));
         }
         hits.push(rect);
         cx += SIDE + GAP;

@@ -19,6 +19,7 @@ pub mod loot;
 pub mod marks;
 pub mod mods;
 pub mod palette;
+pub mod party;
 pub mod petbar;
 pub mod ping;
 pub mod places;

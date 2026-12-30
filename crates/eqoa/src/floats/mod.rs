@@ -545,6 +545,8 @@ pub enum Answer {
     TurnDown(u32),
     /// the quick chat's line being edited deleted
     DropLine,
+    /// the pet's buttons off the HUD (Pet Buttons)
+    HidePetButtons,
     Keep,
 }
 
