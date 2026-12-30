@@ -216,7 +216,7 @@ pub fn hover(p: Option<[f32; 2]>, now: i64) {
         {
             return;
         }
-        let fixed = |k: Piece| k.clicks_through() || matches!(k, Piece::MapTooltip | Piece::RaidPrompts | Piece::TargetInfo) || s.layout.pinned[k.index()];
+        let fixed = |k: Piece| k.clicks_through() || matches!(k, Piece::MapTooltip | Piece::SpellTooltip | Piece::RaidPrompts | Piece::TargetInfo) || s.layout.pinned[k.index()];
         let at = piece_at_in(s, p).filter(|&k| !fixed(k));
         if s.stone.under.map(|u| u.0) != at {
             s.stone.under = at.map(|k| (k, now));
@@ -346,6 +346,12 @@ pub fn draw_handles(r: &mut crate::ui::UiRaster, now: i64) {
     (r.ui.anchor, r.ui.vertical, r.ui.shift) = (anchor, vertical, shift);
     let row = piece.chat_tab().map_or(0.0, |_| ((r.ui.fonts[font].height as f32 * crate::settings::chat_text_scale()).round() - 4.0).max(1.0) * scale(piece, b).factor);
     with(|s| s.stone.handles = Some(Handles { piece, mover, corner: grip, row }));
+}
+
+/// The pieces where a file of the player's has them.
+#[cfg(test)]
+pub(crate) fn testing_text(text: &str) {
+    with(|s| s.layout = Layout::from_text(text));
 }
 
 /// The handles up: their piece, the mover's middle and the corner's, and which

@@ -77,6 +77,8 @@ mod guildsplay;
 mod grouperplay;
 #[path = "extras/xpplay.rs"]
 mod xpplay;
+#[path = "extras/meterplay.rs"]
+mod meterplay;
 #[path = "floats/chartplay.rs"]
 mod chartplay;
 #[path = "floats/lootplay.rs"]
@@ -491,6 +493,9 @@ pub struct Play {
     /// Each player's jump as drawn, by slot (`jump::Air`): its fall in by the
     /// top of its arc, its landing played once it comes down.
     airs: Vec<crate::jump::Air>,
+    /// Where each creature last had a floor since its last update, by slot:
+    /// what one not heard of for a while goes back to (`late`).
+    footing: Vec<crate::late::Footing>,
     /// Each slot's creature carried by a flying vehicle (`carried_by`): the
     /// sleigh's team, Santa at the reins, its riders. Carried along their
     /// velocity like the vehicle, never stood on a floor.
@@ -1501,6 +1506,10 @@ fn drains_power_only(a: &net::dump::Ability) -> bool {
     let power = ["drain group power", "drains the target's power", "drains power from target", "power is drained from the target", "epic power path"].iter().any(|w| d.contains(w));
     power && !["hitpoints", "hit points", "hp ", "life force", "health"].iter().any(|w| d.contains(w))
 }
+
+/// A chat line in the language, its links, its English where it changed, and
+/// where a player's name in it went (`Play::line_in_language`).
+type InLanguage = (String, Vec<net::itemlink::ChatLink>, Option<String>, Option<(u16, u16)>);
 
 impl Play {
     /// `ShowDialog` as 0x0046 calls it (`b` 1): expanded (`%p` and the icon
@@ -5104,7 +5113,7 @@ impl Play {
         // from here the settings are this character's (`settings`)
         crate::settings::set_character(player.server_id, &dump.player.name);
         let item_quickbar = crate::itemquickbar::ItemQuickbar::load(player.server_id, &dump.player.name);
-        let mut p = Play { from_menu: None, items_due: false, items_alone: false, ctrl: false, cast_bar: Default::default(), extras: Default::default(), floats: Default::default(), allies: Default::default(), option_due: None, session, player, dump, entities: Entities::default(), view_sent: None, last_send: -1, stood_sent: false, last_pos: [0.0; 3], send_interval: 100, puppets: (0..MAX_SLOTS).map(|_| None).collect(), cues: vec![crate::sound::Cue::Named("respawn", 0.4)], weather: Vec::new(), regional: Default::default(), cinder_pool: None, rime: Default::default(), cutscene: Default::default(), scene_mark: None, regional_clock: web_time::Instant::now(), retail_weather: 0, weather_fog: None, abilities: Default::default(), ability_token: 0, presses: Default::default(), hud_menus: Default::default(), bar_hold: None, pc_gems: Default::default(), autocast: Default::default(), one_hand: Default::default(), steer_locked: false, macro_gems: Default::default(), macro_run: Default::default(), item_quickbar, slot_asked: None, gear: Default::default(), walks: (0..MAX_SLOTS).map(|_| None).collect(), aloft_vy: vec![None; MAX_SLOTS], airs: vec![Default::default(); MAX_SLOTS], carried: vec![false; MAX_SLOTS], carry_buf: vec![Default::default(); MAX_SLOTS], server_at: vec![None; MAX_SLOTS], actors: vec![None; MAX_SLOTS], actor_passes: vec![false; MAX_SLOTS], shortcuts: (false, false), self_actor: None, actors_in: 0, refresh_collision: false, self_model: None, self_puppet: None, self_shown: true, cam_inside: false, cam_carry: None, chat: Default::default(), typing: None, target: u32::MAX, auto_attack: false, attack: Default::default(), swung: 0, stats: Default::default(), effects: Default::default(), damage: Default::default(), rings: Default::default(), self_at: None, words: None, ui_textures: None, ui_data: None, ui_assets: None, ui_art: None, modules_taken: [false; 2], hud: None, target_info: None, target_title: String::new(), target_guild: String::new(), info_up: false, mob_info: None, talk_held: false, mob_shown_at: None, pet_id: u32::MAX, pet_name: String::new(), info_window: Default::default(), chat_pending: Vec::new(), links: Default::default(), mobwnd: Default::default(), buffs: Default::default(), link_draft: None, event_no: 0, macro_circle: false, button_macro: false, next_links: None, shift: false, wnd_chat: None, hud_last: 0, channel: 0, reply_name: String::new(), mode: 0, dialogs: Default::default(), priv_chat: Default::default(), response: Default::default(), pending_box: None, world_change: None, arrival: Vec::new(), group: Default::default(), mbox: Default::default(), trails: Default::default(), trail_strips: Vec::new(), race_cams: None, light: Default::default(), cam_preset: Default::default(), cam_saved: Default::default(), cam_entered: false, race_framed: false, race_frame_due: Vec::new(), death: None, fade: Default::default(), dead_casters: Vec::new(), death_ms: 0, death_eye: None, start: None, quit: false, booted: false, disconnected: None, hc_fall: None, start_open: None, menu_asked: None, start_keys: Vec::new(), emote: None, edit: Default::default(), edit_keys: Vec::new(), who: Default::default(), who_wnd: Default::default(), who_open: false, search_mode: false, search: Default::default(), who_keys: Vec::new(), who_tell: None, edit_typed: 0, spells: None, projectiles: Default::default(), casts: Vec::new(), petart: Default::default(), pet_tops: Default::default(), spell_ids: vec![None; MAX_SLOTS], spell_rand: Rand(1), book: Default::default(), book_open: false, book_keys: Vec::new(), items: Default::default(), waiting: false, quests: Default::default(), quest_log: Default::default(), quest_open: false, quest_from_hud: false, quest_keys: Vec::new(), guide: Default::default(), server_quests: false, guide_from: None, guide_forced: std::env::var_os("EQOA_QUEST_GUIDE").is_some(), trainer: Default::default(), trainer_open: false, trainer_refresh: false, trainer_keys: Vec::new(), cm: Default::default(), cm_wnd: Default::default(), cm_wait_since: None, cm_open: false, cm_msgs: Vec::new(), cm_keys: Vec::new(), factions: Default::default(), faction_wnd: Default::default(), faction_open: false, faction_keys: Vec::new(), faction_follow: Default::default(), faction_heard: None, npcw: Default::default(), options: crate::options::GameOptions { compact: std::env::var_os("EQOA_SOFT_KEYBOARD").is_none() as u8, ..Default::default() }, options_wnd: Default::default(), sound_ops: Vec::new(), apply_camera: false, filters_sent: None, shouts_told: false, shouts_dropped: false, guild_told: false, guild_dropped: false, guild_said: None, chat_unsent: 0, reopened: 0, buddies: Default::default(), buddy_wnd: crate::social::BuddyList::new(0), ignore: Default::default(), ignore_wnd: crate::social::IgnoreList::new(0), panel_open: false, pc_windows: Default::default(), hud_cursor: Default::default(), panel_keys: Vec::new(), controls_open: false, guild: Default::default(), guild_cmds: Default::default(), guild_wnd: Default::default(), guild_open: None, guild_keys: Vec::new(), craft: Default::default(), recipe_wnd: Default::default(), exp_wnd: Default::default(), craft_keys: Vec::new(), craft_outs: Vec::new(), mail: Default::default(), support: Default::default(), bank: Default::default(), autorun: false, following: false, follow_id: u32::MAX, cast_window: (0, 0), rooted: false, ride: None, locks: (true, true), aim_hold: false, aim_at: 0, manual_on: false, reticle_alpha: F::new(0.5), reticle_at: None, reticle_shown: None, pad_mode: 0, last_group: false, keyboard: true, touched: false, hud_size: (640, 480), rumbles: Vec::new(), glyphs: Default::default(), bars: Vec::new(), bar_follow: None, wheel: 0.0, key_queue: Default::default(), held: None, quick: Default::default(), quick_held: None, alarm: Default::default(), quick_typed: (0, 0), map: Default::default(), loading: Default::default(), speed, walk_speed: 3.0, drawn: 0, far_last: 0, fish: Default::default(), admin: Default::default(), live: Default::default(), duel: Default::default(), record: Default::default(), group_finder: Default::default(), guild_list: Default::default(), bestiary: Default::default(), raid: Default::default(), meter: Default::default(), merc: Default::default(), dyepick: Default::default(), stat_panel: None, focus: None, freecam_seen: false, freecam_key: None, pointer: None, pointer_view: None, coach_talk: None, self_name_at: None, fp_body_eye: None, fp_body_said: None, acct: Default::default() };
+        let mut p = Play { from_menu: None, items_due: false, items_alone: false, ctrl: false, cast_bar: Default::default(), extras: Default::default(), floats: Default::default(), allies: Default::default(), option_due: None, session, player, dump, entities: Entities::default(), view_sent: None, last_send: -1, stood_sent: false, last_pos: [0.0; 3], send_interval: 100, puppets: (0..MAX_SLOTS).map(|_| None).collect(), cues: vec![crate::sound::Cue::Named("respawn", 0.4)], weather: Vec::new(), regional: Default::default(), cinder_pool: None, rime: Default::default(), cutscene: Default::default(), scene_mark: None, regional_clock: web_time::Instant::now(), retail_weather: 0, weather_fog: None, abilities: Default::default(), ability_token: 0, presses: Default::default(), hud_menus: Default::default(), bar_hold: None, pc_gems: Default::default(), autocast: Default::default(), one_hand: Default::default(), steer_locked: false, macro_gems: Default::default(), macro_run: Default::default(), item_quickbar, slot_asked: None, gear: Default::default(), walks: (0..MAX_SLOTS).map(|_| None).collect(), aloft_vy: vec![None; MAX_SLOTS], airs: vec![Default::default(); MAX_SLOTS], footing: vec![Default::default(); MAX_SLOTS], carried: vec![false; MAX_SLOTS], carry_buf: vec![Default::default(); MAX_SLOTS], server_at: vec![None; MAX_SLOTS], actors: vec![None; MAX_SLOTS], actor_passes: vec![false; MAX_SLOTS], shortcuts: (false, false), self_actor: None, actors_in: 0, refresh_collision: false, self_model: None, self_puppet: None, self_shown: true, cam_inside: false, cam_carry: None, chat: Default::default(), typing: None, target: u32::MAX, auto_attack: false, attack: Default::default(), swung: 0, stats: Default::default(), effects: Default::default(), damage: Default::default(), rings: Default::default(), self_at: None, words: None, ui_textures: None, ui_data: None, ui_assets: None, ui_art: None, modules_taken: [false; 2], hud: None, target_info: None, target_title: String::new(), target_guild: String::new(), info_up: false, mob_info: None, talk_held: false, mob_shown_at: None, pet_id: u32::MAX, pet_name: String::new(), info_window: Default::default(), chat_pending: Vec::new(), links: Default::default(), mobwnd: Default::default(), buffs: Default::default(), link_draft: None, event_no: 0, macro_circle: false, button_macro: false, next_links: None, shift: false, wnd_chat: None, hud_last: 0, channel: 0, reply_name: String::new(), mode: 0, dialogs: Default::default(), priv_chat: Default::default(), response: Default::default(), pending_box: None, world_change: None, arrival: Vec::new(), group: Default::default(), mbox: Default::default(), trails: Default::default(), trail_strips: Vec::new(), race_cams: None, light: Default::default(), cam_preset: Default::default(), cam_saved: Default::default(), cam_entered: false, race_framed: false, race_frame_due: Vec::new(), death: None, fade: Default::default(), dead_casters: Vec::new(), death_ms: 0, death_eye: None, start: None, quit: false, booted: false, disconnected: None, hc_fall: None, start_open: None, menu_asked: None, start_keys: Vec::new(), emote: None, edit: Default::default(), edit_keys: Vec::new(), who: Default::default(), who_wnd: Default::default(), who_open: false, search_mode: false, search: Default::default(), who_keys: Vec::new(), who_tell: None, edit_typed: 0, spells: None, projectiles: Default::default(), casts: Vec::new(), petart: Default::default(), pet_tops: Default::default(), spell_ids: vec![None; MAX_SLOTS], spell_rand: Rand(1), book: Default::default(), book_open: false, book_keys: Vec::new(), items: Default::default(), waiting: false, quests: Default::default(), quest_log: Default::default(), quest_open: false, quest_from_hud: false, quest_keys: Vec::new(), guide: Default::default(), server_quests: false, guide_from: None, guide_forced: std::env::var_os("EQOA_QUEST_GUIDE").is_some(), trainer: Default::default(), trainer_open: false, trainer_refresh: false, trainer_keys: Vec::new(), cm: Default::default(), cm_wnd: Default::default(), cm_wait_since: None, cm_open: false, cm_msgs: Vec::new(), cm_keys: Vec::new(), factions: Default::default(), faction_wnd: Default::default(), faction_open: false, faction_keys: Vec::new(), faction_follow: Default::default(), faction_heard: None, npcw: Default::default(), options: crate::options::GameOptions { compact: std::env::var_os("EQOA_SOFT_KEYBOARD").is_none() as u8, ..Default::default() }, options_wnd: Default::default(), sound_ops: Vec::new(), apply_camera: false, filters_sent: None, shouts_told: false, shouts_dropped: false, guild_told: false, guild_dropped: false, guild_said: None, chat_unsent: 0, reopened: 0, buddies: Default::default(), buddy_wnd: crate::social::BuddyList::new(0), ignore: Default::default(), ignore_wnd: crate::social::IgnoreList::new(0), panel_open: false, pc_windows: Default::default(), hud_cursor: Default::default(), panel_keys: Vec::new(), controls_open: false, guild: Default::default(), guild_cmds: Default::default(), guild_wnd: Default::default(), guild_open: None, guild_keys: Vec::new(), craft: Default::default(), recipe_wnd: Default::default(), exp_wnd: Default::default(), craft_keys: Vec::new(), craft_outs: Vec::new(), mail: Default::default(), support: Default::default(), bank: Default::default(), autorun: false, following: false, follow_id: u32::MAX, cast_window: (0, 0), rooted: false, ride: None, locks: (true, true), aim_hold: false, aim_at: 0, manual_on: false, reticle_alpha: F::new(0.5), reticle_at: None, reticle_shown: None, pad_mode: 0, last_group: false, keyboard: true, touched: false, hud_size: (640, 480), rumbles: Vec::new(), glyphs: Default::default(), bars: Vec::new(), bar_follow: None, wheel: 0.0, key_queue: Default::default(), held: None, quick: Default::default(), quick_held: None, alarm: Default::default(), quick_typed: (0, 0), map: Default::default(), loading: Default::default(), speed, walk_speed: 3.0, drawn: 0, far_last: 0, fish: Default::default(), admin: Default::default(), live: Default::default(), duel: Default::default(), record: Default::default(), group_finder: Default::default(), guild_list: Default::default(), bestiary: Default::default(), raid: Default::default(), meter: Default::default(), merc: Default::default(), dyepick: Default::default(), stat_panel: None, focus: None, freecam_seen: false, freecam_key: None, pointer: None, pointer_view: None, coach_talk: None, self_name_at: None, fp_body_eye: None, fp_body_said: None, acct: Default::default() };
         p.take_abilities();
         p.npcw_world_entry();
         // world entry: LoadModels and StreamFillCache under the loading screen
@@ -5276,6 +5285,10 @@ impl Play {
         if let Some(d) = self.session.decor.take() {
             crate::decorlights::set(d);
         }
+        // the New Year's show, a firework near, a glass of champagne (`newyear`)
+        for p in std::mem::take(&mut self.session.party) {
+            crate::newyear::take(p);
+        }
         // the pets' dyes (`petdye`): the pets whose dyes changed made again in
         // them (`apply`)
         if let Some(d) = self.session.pet_dyes.take() {
@@ -5385,6 +5398,7 @@ impl Play {
                         let lines: Vec<String> = m.lines.iter().map(|l| format!("{}{} {} (pet {}) heal {} (pet {}) power {}{}", l.name, if l.own { "*" } else { "" }, l.damage, l.pet, l.heal, l.heal_pet, l.power, if l.left { " left" } else { "" })).collect();
                         eprintln!("dps: layout {} fight {} {} {} ms, {} of {} lines (own place {}), whole {} heal {} power {}: {}", m.layout, m.fight, if m.over { "over" } else { "on" }, m.length_ms, m.lines.len(), m.count, m.place, m.total, m.heal_total, m.power_total, lines.join(", "));
                     }
+                    self.heard_meter(&m); // Stone UI (hook)
                     self.meter.take(m);
                 }
                 // the followed faction's standing (`factiontrack`)
@@ -5826,6 +5840,8 @@ impl Play {
                     let jumps = self.session.jumps;
                     let vy = &mut self.aloft_vy[slot];
                     let air = &mut self.airs[slot];
+                    let footing = &mut self.footing[slot];
+                    *footing = Default::default();
                     // the live game's look, when the server said it is in force
                     self.entities.live_look = self.session.live_look;
                     crate::s2::set_server_armor(self.session.armor_look);
@@ -5887,6 +5903,7 @@ impl Play {
                             // never on its own actor (`jump::ground`)
                             let own = had.filter(|a| a.id == e.id).map_or(-1, |a| a.actor as i32);
                             let stood = crate::jump::ground(scene, own, skel, aloft, &mut pos, &mut hpr);
+                            *footing = crate::late::Footing::heard(stood, (pos.to_array(), hpr.to_array()));
                             // its jump as drawn: up from the update in the air,
                             // down at one on a floor's gait or stood on one
                             if let Some(c) = e.creature.as_ref() {
@@ -6162,6 +6179,12 @@ impl Play {
                 crate::say(&format!("arena music: {}", arena.as_deref().unwrap_or("off")));
                 s.arena = arena;
             }
+            // midnight's song at the New Year's show (`newyear`)
+            let party = if self.loading() { None } else { crate::newyear::music(self.player.world) };
+            if party != s.party {
+                crate::say(&format!("new year's song: {}", party.as_deref().unwrap_or("off")));
+                s.party = party;
+            }
             // the Music Player's track in the zone music's place, the next
             // one as it ends (`jukebox`)
             let c = crate::settings::client();
@@ -6281,6 +6304,15 @@ impl Play {
             e.pos = pos.to_array();
             e.hpr = hpr.to_array();
             e.extrapolated = game_ms;
+            // not heard of for a while and come to its floor's edge: it goes no
+            // farther (`late`)
+            let silent = self.server_at[slot].filter(|s| s.id == e.id).map_or(0, |s| game_ms - s.ms);
+            if let Some((place, new)) = self.footing[slot].step(stood, (e.pos, e.hpr), c.state, silent) {
+                (e.pos, e.hpr) = place;
+                if new {
+                    e.ease(now, UPDATE_RATE);
+                }
+            }
         }
         self.entities.extrapolate(self_id, now, UPDATE_RATE);
         self.draw_carried(game_ms);
@@ -6424,7 +6456,9 @@ impl Play {
                             w.update_sprite(cs, &p.anims, &mut p.rand);
                         }
                         _ => {
-                            cs.set_locomotion(c.state as i32, &p.anims, &mut p.rand);
+                            // (one held at its floor's edge stands: `late`)
+                            let gait = if self.footing[slot].held() { 0 } else { c.state as i32 };
+                            cs.set_locomotion(gait, &p.anims, &mut p.rand);
                             // a player's jump: the fall in by its top, the
                             // landing once down (`jump::draw_air`)
                             crate::jump::draw_air(&mut self.airs[slot], self.aloft_vy[slot], cs, &p.anims, &mut p.rand);
@@ -6962,6 +6996,8 @@ impl Play {
         let ear = crate::lod::ear(&walker.cam, &walker.eye);
         spells.frame(&mut bodies, &casts, if has_self { SELF } else { -1 }, Some(&mut walker.cam.effect), game_ms, &ear, lib, sound);
         self.rumbles.append(&mut spells.rumbles);
+        // the New Year's dragons' breaths, players of their own (`newyear`)
+        crate::newyear::breathe(lib, self.player.world, &ear, game_ms);
     }
 
     /// The projectiles in flight (`Spells::flying`), each drawn as
@@ -8911,6 +8947,12 @@ impl Play {
         if matches!(self.mode, 0 | 33 | 38) && !self.search.open && !crate::hideui::hidden() && self.mobwnd.wheel(f, lines) {
             return true;
         }
+        // where a window lies over the box or one of its panes, the wheel is
+        // the window's (Live petition 8201: over the menus it stepped a
+        // detached tab under them)
+        if self.pc_window().is_some_and(|(k, _)| self.pc_windows.covers(k, f)) {
+            return false;
+        }
         let held = self.mode == 33;
         let now = self.session.now();
         self.wnd_chat.as_mut().is_some_and(|c| {
@@ -9310,12 +9352,16 @@ impl Play {
             self.send_channel_line(self.channel, text, &l);
             return;
         }
-        // `/autotarget` (`autocast`), the client's own: longer than the
-        // game's ten characters of a command's word
-        if let Some((word, rest)) = text.split_once(' ').or(Some((text, "")))
-            && word.eq_ignore_ascii_case("/autotarget")
-        {
+        // the client's own that are longer than the game's ten characters of a
+        // command's word: `/autotarget` (`autocast`), and a local look at the
+        // regional weather (`weather_zones`), never sent
+        let (word, rest) = text.split_once(' ').unwrap_or((text, ""));
+        if word.eq_ignore_ascii_case("/autotarget") {
             self.autotarget_command(rest);
+            return;
+        }
+        if word.eq_ignore_ascii_case("/weatherpreview") {
+            self.weather_preview_command(rest);
             return;
         }
         // The command: up to ten characters, to a space, A-Z lowered.
@@ -9332,8 +9378,15 @@ impl Play {
         }
         let rest_at = if wide.get(n) == Some(&(b' ' as u16)) { n + 1 } else { n };
         let rest = String::from_utf16_lossy(&wide[rest_at.min(wide.len())..]);
-        // the live client's `/lfg` on a server that sends its feature word (`liveplay`)
-        if cmd == "/lfg" && crate::live::features().live() && self.lfg_command(&wide[n..]) {
+        // `/lfg` alone: the group finder, on a server that has it
+        if cmd == "/lfg" && rest.trim().is_empty() && self.group_finder_command() {
+            return;
+        }
+        // the live client's `/lfg` on a server that sends its feature word (`liveplay`);
+        // with the group finder `/lfg on`, `off` and `auto` go as typed: the server puts the
+        // player on the finder's list, or takes it off
+        let finders = self.session.group_finder && matches!(rest.trim().to_ascii_lowercase().as_str(), "on" | "off" | "register" | "unregister" | "auto" | "auto on" | "auto off");
+        if cmd == "/lfg" && !finders && crate::live::features().live() && self.lfg_command(&wide[n..]) {
             return;
         }
         if let Some(channel) = Channel::command(&cmd) {
@@ -9377,8 +9430,6 @@ impl Play {
                     self.add_chat(mark.to_string(), FREECAM_WORDS);
                 }
             }
-            // a local look at the regional weather (`weather_zones`), never sent
-            "/weatherpreview" => self.weather_preview_command(&rest),
             // the chat tabs' (`chat`, ticket 1951), the client's own
             "/tab" => self.tab_command(&rest),
             "/tabname" => self.tabname_command(&rest),
@@ -9629,13 +9680,36 @@ impl Play {
         self.add_chat_said(text, color, here, None);
     }
 
+    /// What is known here of a name in a line of the server's: a player's, or a
+    /// thing's (a creature in view, one of the player's own abilities, effects
+    /// and items). A player's goes first, whatever else is called so; and a
+    /// player out of view may be called as a spell is ("Root"), so an ability,
+    /// an effect or an item of one word is no more certain than its entry.
+    fn known_as(&self, name: &str) -> lang::Who {
+        let name = name.trim();
+        let same = |n: &str| n.trim_matches(['\0', ' ']).eq_ignore_ascii_case(name);
+        let creatures = || self.entities.slots.iter().flatten().filter_map(|e| e.creature.as_ref()).filter(|c| same(&c.name));
+        if same(&self.player.name) || (!self.pet_name.is_empty() && same(&self.pet_name)) || creatures().any(|c| c.p256 >= 2) {
+            return lang::Who::Player;
+        }
+        let ours = || self.dump.abilities.iter().any(|a| same(&a.name)) || self.session.buffs.iter().any(|b| same(&b.name)) || self.dump.inventory.items.iter().any(|i| same(&i.item.name));
+        let one_name = name.starts_with(char::is_uppercase) && name.chars().all(char::is_alphabetic);
+        if creatures().next().is_some() || (!one_name && ours()) { lang::Who::Thing } else { lang::Who::Unknown }
+    }
+
     /// A line of the server's as it is shown in the player's language: what
     /// it names of its own. The items linked in it, whoever said it; and, no
-    /// player's words, a line that has its entry, whole, and the creatures in
-    /// view it names ("a gnoll hits you for 5"). The line, its links in their
-    /// places there, and its English, where it changed.
-    fn line_in_language(&self, text: String, color: [f32; 4], links: Vec<net::itemlink::ChatLink>) -> (String, Vec<net::itemlink::ChatLink>, Option<String>) {
+    /// player's words, a line that has its entry, whole, or fits one with holes
+    /// for its values ("a gnoll hits you for 5", `lang::said_with`), else the
+    /// creatures in view it names. A player's words are as typed, with what the
+    /// server puts round them ("Bob shouts: hi") in the language
+    /// (`lang::relayed`). The line, its links in their places there, its
+    /// English, where it changed, and where the name of a player who says it
+    /// is, where that moved.
+    fn line_in_language(&self, text: String, color: [f32; 4], links: Vec<net::itemlink::ChatLink>) -> InLanguage {
         use crate::chat::Kind;
+        let places: Vec<(u16, u16)> = links.iter().map(|l| (l.start, l.len)).collect();
+        let linked = |at: &[(u16, u16)]| links.iter().zip(at).map(|(l, &(start, len))| net::itemlink::ChatLink { start, len, ..*l }).collect::<Vec<_>>();
         // a say's speaker: a creature's, or a player's
         let said_by = |t: &str| t.split_once(": ").map(|(who, _)| who.to_string());
         let creatures = || self.entities.slots.iter().flatten().filter_map(|e| e.creature.as_ref());
@@ -9645,8 +9719,15 @@ impl Play {
                 !in_view && crate::chat::player_name(who)
             }
         };
-        let own = match crate::chat::kind_of(&text, color) {
-            Kind::Tells | Kind::Group | Kind::Guild | Kind::Raid | Kind::Shouts => false,
+        let kind = crate::chat::kind_of(&text, color);
+        let own = match kind {
+            // (a creature's shout: one in view, no player's name there; or a
+            // name with a space in it, which no player has, from any distance)
+            Kind::Shouts => text.split_once(" shouts: ").is_some_and(|(who, _)| (crate::chat::plain_name(who).contains(' ') && !who.contains([':', '*'])) || (creatures().any(|c| c.p256 < 2 && c.name.trim() == who) && self.known_as(who) != lang::Who::Player)),
+            Kind::Tells | Kind::Raid | Kind::Lfg => false,
+            // the channel's colour alone: a notice of the server's ("The group
+            // search found you a group."), never what is said in it
+            Kind::Group | Kind::Guild => !text.contains(": ") && !text.contains(" tells the "),
             _ if self.speaker_of(&text, color).is_some() => false,
             Kind::Say => said_by(&text).is_some_and(|who| !is_player(&who)),
             _ => true,
@@ -9655,7 +9736,19 @@ impl Play {
             && links.is_empty()
             && let Some(t) = lang::said(&text)
         {
-            return (t, links, Some(text));
+            return (t, links, Some(text), None);
+        }
+        if own && let Some((t, at)) = lang::said_with(&text, &places, &|h| self.known_as(h)) {
+            return (t, linked(&at), Some(text), None);
+        }
+        // (a say has no frame of the server's: "Bob: Ann shouts: hi")
+        if !own
+            && kind != Kind::Say
+            && let Some((t, at)) = lang::relayed(&text, crate::chat::speaker(&text, color).unwrap_or_default(), &places)
+        {
+            // (the player's own name is no link: `speaker_of`)
+            let name = self.speaker_of(&text, color).map(|_| at[0]);
+            return (t, linked(&at[1..]), Some(text), name);
         }
         let wide: Vec<u16> = text.encode_utf16().collect();
         // what goes where: (from, to, the words in its place)
@@ -9668,7 +9761,7 @@ impl Play {
                 edits.push((a, b, t.encode_utf16().collect()));
             }
         }
-        if own {
+        if own && !lang::typed(&text) {
             let mut names: Vec<(Vec<u16>, Vec<u16>)> = Vec::new();
             for c in creatures().filter(|c| c.p256 < 2 && !creatures().any(|p| p.p256 >= 2 && p.name == c.name)) {
                 let en: Vec<u16> = c.name.trim().encode_utf16().collect();
@@ -9705,7 +9798,7 @@ impl Play {
             }
         }
         if edits.is_empty() {
-            return (text, links, None);
+            return (text, links, None, None);
         }
         edits.sort_by_key(|e| e.0);
         // where a place of the line's is in what it becomes
@@ -9724,7 +9817,7 @@ impl Play {
             from = *b;
         }
         out.extend_from_slice(&wide[from..]);
-        (String::from_utf16_lossy(&out), links, Some(text))
+        (String::from_utf16_lossy(&out), links, Some(text), None)
     }
 
     fn add_chat_said(&mut self, text: String, color: [f32; 4], here: bool, english: Option<String>) {
@@ -9737,7 +9830,10 @@ impl Play {
             Some((n, l)) if n + 1 == self.event_no => l,
             _ => Vec::new(),
         };
-        let (text, links, english) = if english.is_none() && lang::on() { self.line_in_language(text, color, links) } else { (text, links, english) };
+        let (text, links, english, moved) = if english.is_none() && lang::on() { self.line_in_language(text, color, links) } else { (text, links, english, None) };
+        if let Some(en) = english.as_ref().filter(|_| std::env::var_os("EQOA_CHAT_LOG").is_some()) {
+            eprintln!("chat: shown {text:?} for {en:?}");
+        }
         if !links.is_empty() && std::env::var_os("EQOA_CHAT_LOG").is_some() {
             let w: Vec<u16> = text.encode_utf16().collect();
             for l in &links {
@@ -9747,7 +9843,9 @@ impl Play {
             }
         }
         // a translation's colon makes no speaker the English had not
-        let name = if english.as_ref().is_some_and(|e| self.speaker_of(e, color).is_none()) { None } else { self.speaker_of(&text, color) };
+        let name = if moved.is_some() {
+            moved
+        } else if english.as_ref().is_some_and(|e| self.speaker_of(e, color).is_none()) { None } else { self.speaker_of(&text, color) };
         self.chat_pending.push((text.clone(), color, self.session.now(), links, name, here, english));
         self.chat.push_back((text, color));
         while self.chat.len() > 8 {
@@ -10287,7 +10385,7 @@ impl Play {
             jumps: self.session.jumps,
             stood_sent: self.stood_sent && self.arrival.is_empty(),
             // a frame of the game's: the walker's (`frame_with`)
-            step: true,
+            frames: 1.0,
         }
     }
 
@@ -10395,6 +10493,11 @@ impl Play {
             self.chat_scroll_key(key, down);
             return true;
         }
+        // □ with an item link's window up whose description goes on: its next
+        // page, as its foot says, in play as beside a creature's words
+        if key == 133 && down && self.link_page_key() {
+            return true;
+        }
         // play, and the manual camera (the game window's own keys)
         if self.mode == 0 || self.mode == 38 {
             return false;
@@ -10471,6 +10574,9 @@ impl Play {
         }
         self.keyboard = false;
         self.touched = false;
+        if down {
+            self.gem_tooltip_away();
+        }
         if self.action_menu_key(key, down) {
             return;
         }
@@ -12083,8 +12189,9 @@ impl Play {
                 0x0B0F_0000 => {
                     self.chat_line_linked(&text, &links);
                     // /bug opened F3's form (support.rs), /macro the quick
-                    // chat (`macro_command`): each keeps its mode
-                    if matches!(self.mode, 30 | 31) {
+                    // chat (`macro_command`), /lfg the group finder: each keeps
+                    // its mode
+                    if matches!(self.mode, 30 | 31 | groupfinderplay::MODE) {
                         self.edit.title.clear();
                         keep = true;
                     }
@@ -15064,6 +15171,9 @@ impl Play {
             }
             // Move HUD (`hudlayout`): the pieces outlined and named, the bar
             // at the top with Lock and Reset, over everything but the fade
+            if self.hud_moving() {
+                self.draw_gem_tooltip_sample(vui, &mut r, size);
+            }
             crate::hudlayout::frame_end();
             if self.hud_moving() {
                 crate::hudlayout::draw_moving(&mut r);
@@ -15088,6 +15198,7 @@ impl Play {
             }
             self.draw_bar_tip(vui, &mut r, now as i64);
             self.draw_roll_tip(vui, &mut r);
+            self.draw_meter_tip(&hud, &mut r, now as i64);
             self.draw_extras(&mut r, now as i64);
             self.draw_cursor_gem(vui, &mut r, size);
             self.hud_cursor.draw(&mut r);
@@ -15662,6 +15773,8 @@ impl Play {
     /// The meter cleared, and the server told to drop the fight under way.
     fn dps_reset(&mut self) {
         self.meter.reset();
+        self.extras.tally.reset(); // Stone UI (hook)
+        if crate::settings::pc_mode() { return; } // Stone UI (hook): told of it, the server says no more of a group's fight until its next
         self.session.reset_dps_meter();
     }
 
@@ -15673,7 +15786,7 @@ impl Play {
             let hide_mercs = (self.session.dps_meter_layout >= net::session::DPS_METER_MERC_LINES).then_some(c.dps_hide_mercenary);
             let own_rows = self.session.dps_meter_layout >= net::session::DPS_METER_MERC_ROWS && c.dps_merc_rows;
             let s = self.meter.shown_with(c.dps_view, &self.pet_name, c.dps_columns, c.dps_sort, hide_mercs, own_rows);
-            crate::dpsmeter::Shown { most_rows: c.dps_lines, ..s }
+            crate::dpsmeter::Shown { most_rows: c.dps_lines, own: self.meter_own(), ..s } // Stone UI (hook): `own`
         })
     }
 
@@ -15700,6 +15813,7 @@ impl Play {
                 let first = self.meter.first;
                 self.meter.first = self.hud.as_ref().map_or(0, |h| h.2.meter_page(first));
             }
+            Hit::Own(d) => return self.meter_do(d), // Stone UI (hook)
         }
         self.cues.push(crate::sound::Cue::Ui(8));
     }
@@ -15794,7 +15908,7 @@ impl Play {
                 self.add_chat(line, [1.0; 4]);
             }
             Some(None) => self.end_weather_preview("The weather preview is off."),
-            None => self.add_chat("Usage: /weatherpreview rain|snow|sand|whiteout|clear [light|moderate|heavy], or off (on this client only).".to_string(), [1.0; 4]),
+            None => self.add_chat("Usage: /weatherpreview rain, snow, sand, whiteout or clear, then light, moderate or heavy; or off (on this client only).".to_string(), [1.0; 4]),
         }
     }
 
@@ -16314,11 +16428,14 @@ impl Play {
         // the art the looks and the pets' looks draw, read once
         // (`decorlights::poll_assets`)
         crate::decorlights::poll_assets();
-        if !crate::decorlights::any() {
-            return Vec::new();
+        let mut out = Vec::new();
+        if crate::decorlights::any() {
+            let holders = self.decor_holders();
+            out = crate::decorlights::batches(&holders, self.player.world, eye, ms);
         }
-        let holders = self.decor_holders();
-        crate::decorlights::batches(&holders, self.player.world, eye, ms)
+        // the New Year's ball, its fireworks and its confetti (`newyear`)
+        out.extend(crate::newyear::batches(self.player.world, eye));
+        out
     }
 
     /// The decorations' model bulbs this frame (`decorlights::globes`), drawn
@@ -16390,10 +16507,10 @@ impl Play {
     /// The Strings of Lights' glass this frame (`toys::glass`), unlit.
     pub fn worn_light_glass(&self, walker: &Walker, matrix: [[f32; 4]; 4], ms: i64) -> Vec<render::billboard::Strips> {
         let d = self.worn_lights(walker, matrix);
-        if d.strings.is_empty() {
-            return Vec::new();
-        }
-        crate::toys::glass(&d, ms)
+        let mut out = if d.strings.is_empty() { Vec::new() } else { crate::toys::glass(&d, ms) };
+        // the New Year's ball's crystals and its signs, their own light (`newyear`)
+        out.extend(crate::newyear::panels(self.player.world, walker.eye_position().to_array()));
+        out
     }
 
     /// The creatures drawn a string may hang on (`decorlights::Holder`).
@@ -21651,7 +21768,7 @@ mod commands {
         see(&mut p, 5, "Bob", 2);
         let white = [1.0; 4];
         let said = |text: &str, links: Vec<ChatLink>| {
-            let (t, l, en) = p.line_in_language(text.into(), white, links);
+            let (t, l, en, _) = p.line_in_language(text.into(), white, links);
             assert_eq!(en.is_some(), t != text);
             assert!(en.is_none_or(|e| e == text));
             (t, l)
@@ -21676,6 +21793,87 @@ mod commands {
         assert_eq!(p.target_name().as_deref(), Some("a gnoll"), "what is compared and sent stays English");
         let c = p.entities.slots[2].as_ref().unwrap().creature.as_ref().unwrap();
         assert_eq!((&*crate::language::creature(c), c.name.as_str()), ("un gnoll", "a gnoll"));
+    }
+
+    /// A server's line with values in it, by its entry with holes: a creature
+    /// and a linked item in the language, the link where the item is now, the
+    /// tab the English's, its English kept. The controls: a player's name that
+    /// is an entry too, a player's words, the channels' colours, no language.
+    #[test]
+    fn a_servers_line_with_values_is_in_the_language() {
+        if !offline_hud_test::has_disc() {
+            return;
+        }
+        use crate::chat::{Kind, kind_of};
+        use net::itemlink::ChatLink;
+        let g = |en: &str, to: &str| format!("g\t{:016x}\t{to}\n", lang::hash(en));
+        let pack = g("a gnoll", "un gnoll")
+            + &g("Tavin", "Tavino")
+            + &g("Rusty Sword", "Espada vieja")
+            + "s\t{} hits you for {} damage.\t{} te golpea: {}.\ns\t{} has looted {}.\t{} ha cogido {}.\ns\t{} joined the group.\t{} entra en el grupo.\ns\t{} shouts: {}\tGrita {}: {}\ns\t{} tells the group: {}\t{} al grupo: {}\ns\t{} shouts: Last call in {} minutes!\t{} grita: quedan {} minutos\n";
+        let mut p = offline_hud_test::fixture_play();
+        let see = |p: &mut Play, slot: usize, name: &str, p256: u8| {
+            let mut e = net::entity::Entity { id: 0x900 + slot as u32, ..p.entities.slots[1].as_ref().unwrap().clone() };
+            let c = e.creature.as_mut().unwrap();
+            (c.name, c.p256) = (name.into(), p256);
+            p.entities.slots[slot] = Some(e);
+        };
+        see(&mut p, 2, "a gnoll", 0);
+        let white = [1.0; 4];
+        let sword = |start: u16| vec![ChatLink { start, len: 11, id: 7 }];
+        let en = "A gnoll hits you for 5 damage.";
+        assert_eq!(p.line_in_language(en.into(), white, sword(3)), (en.into(), sword(3), None, None), "English: nothing");
+        let _l = lang::testing("xx", &pack);
+        assert_eq!(p.line_in_language(en.into(), white, Vec::new()), ("Un gnoll te golpea: 5.".into(), Vec::new(), Some(en.into()), None));
+        assert_eq!(kind_of(en, white), Kind::Combat);
+        let (t, l, ..) = p.line_in_language("Tavin has looted Rusty Sword.".into(), white, sword(17));
+        assert_eq!((t.as_str(), l), ("Tavin ha cogido Espada vieja.", vec![ChatLink { start: 16, len: 12, id: 7 }]), "nobody here knows a Tavin");
+        see(&mut p, 3, "Tavin", 1);
+        assert_eq!(p.line_in_language("Tavin has looted Rusty Sword.".into(), white, sword(17)).0, "Tavino ha cogido Espada vieja.", "a creature in view");
+        see(&mut p, 4, "Tavin", 2);
+        assert_eq!(p.line_in_language("Tavin has looted Rusty Sword.".into(), white, sword(17)).0, "Tavin ha cogido Espada vieja.", "a player in view");
+        assert_eq!(p.line_in_language("Bob: a gnoll hits you for 5 damage.".into(), white, Vec::new()).2, None, "a player's say");
+        // handed on: the words as typed, the name still to be clicked
+        let shout = [63.0 / 255.0, 1.0, 63.0 / 255.0, 1.0];
+        assert_eq!(p.line_in_language("Bob shouts: a gnoll".into(), shout, Vec::new()), ("Grita Bob: a gnoll".into(), Vec::new(), Some("Bob shouts: a gnoll".into()), Some((6, 3))));
+        assert_eq!(p.line_in_language("Bob shouts: Last call in 5 minutes!".into(), shout, Vec::new()).0, "Grita Bob: Last call in 5 minutes!");
+        assert_eq!(p.line_in_language("Old Santa shouts: Last call in 5 minutes!".into(), shout, Vec::new()).0, "Old Santa grita: quedan 5 minutos", "no player has a space in the name");
+        for by in ["[L] Bob", "[GM] [OG] Bob", "v.Bob", "[HC]v.Bob"] {
+            let (t, _, _, name) = p.line_in_language(format!("{by} shouts: Last call in 5 minutes!"), shout, Vec::new());
+            assert_eq!(t, format!("Grita {by}: Last call in 5 minutes!"), "a player's");
+            assert!(name.is_some());
+        }
+        // a player called as one of the player's own spells
+        p.dump.abilities.push(net::dump::Ability { name: "Root".into(), ..Default::default() });
+        p.dump.abilities.push(net::dump::Ability { name: "Boil Blood".into(), ..Default::default() });
+        assert_eq!((p.known_as("Root"), p.known_as("Boil Blood")), (lang::Who::Unknown, lang::Who::Thing));
+        assert_eq!(p.line_in_language("Root shouts: Last call in 5 minutes!".into(), shout, Vec::new()).0, "Grita Root: Last call in 5 minutes!");
+        assert_eq!(p.line_in_language("Bob shouts: he tells the group: go".into(), shout, Vec::new()).0, "Grita Bob: he tells the group: go");
+        assert_eq!(p.line_in_language("Bob: Ann shouts: hi".into(), white, Vec::new()).2, None, "a say has no frame");
+        // the player's own away message, a creature's name in it
+        assert_eq!(p.line_in_language("Your away message: a gnoll".into(), white, Vec::new()).2, None);
+        p.chat_pending.clear();
+        p.server_line("Bob shouts: a gnoll".into(), shout);
+        assert_eq!(p.chat_pending.last().unwrap().4, Some((6, 3)));
+        let blue = [128.0 / 255.0, 128.0 / 255.0, 1.0, 1.0];
+        assert_eq!(p.line_in_language("Bob: Ann joined the group.".into(), blue, Vec::new()).2, None);
+        assert_eq!(p.line_in_language("Ann joined the group.".into(), blue, Vec::new()).0, "Ann entra en el grupo.");
+        // a box's text is looked up as it is drawn, its "%%" one
+        drop(_l);
+        let _l = lang::testing("xx", "s\tYou gain {}% more, {}.\tGanas un {}% m\u{e1}s, {}.\n");
+        p.mode = 1;
+        p.dialog_box(1, &crate::ui::wide("You gain 5%% more, Bob."), &[crate::ui::wide("Take 10%%")]);
+        let b = p.pending_box.take().unwrap();
+        let boxed = |t: &[u16]| lang::server(&String::from_utf16_lossy(t)).into_owned();
+        assert_eq!((boxed(&b.text).as_str(), boxed(&b.options[0]).as_str()), ("Ganas un 5% m\u{e1}s, Bob.", "Take 10%"));
+        p.mode = 0;
+        drop(_l);
+        let _l = lang::testing("xx", &pack);
+        // the chat's own: shown translated, told by its English
+        p.chat_pending.clear();
+        p.server_line(en.into(), white);
+        let shown = p.chat_pending.last().unwrap();
+        assert_eq!((shown.0.as_str(), shown.6.as_deref()), ("Un gnoll te golpea: 5.", Some(en)));
     }
 
     /// One of the client's own lines goes to the tab its English goes to, and
@@ -22480,6 +22678,165 @@ mod stacked_pad_tests {
         assert!(super::stacked_for(true, false), "a pad or a key since: stacked");
         assert!(!super::stacked_for(true, true), "a finger: the carousel");
         assert!(!super::stacked_for(false, false), "the control: the row off");
+    }
+}
+
+#[cfg(test)]
+mod tempest_tests {
+    use super::*;
+    use crate::tempest::tests::{Options, known, world};
+    use crate::weather::Weather;
+    use render::tempest::{LIQUID, Storm};
+
+    fn storm(wx: &Weather) -> Storm {
+        wx.tempest.storm(&render::View::daylight(glam::Mat4::IDENTITY)).unwrap_or_default()
+    }
+
+    /// `/weatherpreview` started, changed and ended, over a server's light
+    /// rain and over its blown sand: each kind alone while it is up, and once
+    /// it is off the server's own storm as it was before, with nothing of a
+    /// preview's left. The control: each preview is seen.
+    #[test]
+    fn a_weather_preview_leaves_nothing_stuck() {
+        let _o = Options::set(1, 100);
+        for sandy in [false, true] {
+            let mut land = world(Some(40.0));
+            let mut wx = Weather::new(&mut Library::new(), 0);
+            // no sky off a disc: the atmosphere's weather runs without it
+            wx.atm.initialised = true;
+            let mut p = super::commands::play();
+            p.regional.set_world(p.world_id());
+            if sandy {
+                let phase = |at_ms| net::weather::Phase { at_ms, kind: net::weather::SAND, strength: 255 };
+                let timeline = net::weather::Timeline { squares: !0, revision: 1, seed: 7, wind: [3.0, 0.0], phases: vec![phase(-1000), phase(i32::MAX)] };
+                p.regional.take(vec![net::weather::Zone { world: p.world_id() as u8, col: 12, row: 7, timelines: vec![timeline] }], 0);
+            } else {
+                p.retail_weather = 1;
+                p.weather.push(Atmos::Weather(1, true));
+            }
+            let at = Vect3::of(25_000.0, 58.0, 15_000.0);
+            let eye = vi::camera::Eye { position: Vect3::of(25_000.0, 60.0, 15_000.0), direction: Vect3::of(0.0, 0.0, 1.0) };
+            let mut now = 0;
+            let mut run = |p: &mut Play, wx: &mut Weather, secs: i64| {
+                for _ in 0..secs * 10 {
+                    now += 100;
+                    wx.take(&mut p.weather, &land, &eye, false);
+                    wx.set_regional(Some(p.weather_sample(at.x.0, at.z.0)), now);
+                    wx.frame(&mut land, None, &eye, &at, now, 12.0);
+                }
+                let s = storm(wx);
+                [s.rain, s.snow, s.sand, s.whiteout, s.wet, s.pools, s.snow_lying, s.sand_lying, s.mist, s.clouds, s.rainbow]
+            };
+            let close = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01);
+            let before = run(&mut p, &mut wx, 150);
+            assert!(close(&before[..4], &if sandy { [0.0, 0.0, 1.0, 0.0] } else { [0.15, 0.0, 0.0, 0.0] }), "the server's: {before:?}");
+            for (arg, falls) in [("snow", [0.0, 1.0, 0.0, 0.0]), ("rain", [1.0, 0.0, 0.0, 0.0]), ("sand", [0.0, 0.0, 1.0, 0.0]), ("whiteout", [0.0, 0.0, 0.0, 1.0]), ("snow light", [0.0, 0.15, 0.0, 0.0])] {
+                p.weather_preview_command(arg);
+                let s = run(&mut p, &mut wx, 150);
+                // a sand preview leaves the game's own rain, the server's byte
+                let falls = if arg == "sand" && !sandy { [0.15, 0.0, 1.0, 0.0] } else { falls };
+                assert!(close(&s[..4], &falls), "{arg}: {s:?}");
+            }
+            p.weather_preview_command("off");
+            assert!(p.regional.preview.is_none());
+            let after = run(&mut p, &mut wx, 150);
+            assert!(close(&after, &before), "the server's again: {before:?} {after:?}");
+            // and off a moment after it began, the change still under way
+            p.weather_preview_command("snow");
+            run(&mut p, &mut wx, 1);
+            p.weather_preview_command("off");
+            let after = run(&mut p, &mut wx, 150);
+            assert!(close(&after, &before), "off at once: {before:?} {after:?}");
+        }
+    }
+
+    /// `/weatherpreview` as it is typed: longer than the ten characters a
+    /// command's word has here, it was cut to them, met no command of the
+    /// client's and went to the server, which answered "Unrecognized command",
+    /// from the day it came. The control: the ten characters are none.
+    #[test]
+    fn a_weather_preview_is_typed() {
+        let mut p = super::commands::play();
+        // in the world: before it no line goes (`chat_line_linked`)
+        assert!(p.session.self_id.is_some());
+        let said = |p: &Play, words: &str| p.chat.iter().any(|(l, _)| l.contains(words));
+        p.chat_line("/weatherpreview sand light");
+        let up = p.regional.preview.expect("a preview is up");
+        assert_eq!((up.kind, up.strength), (net::weather::SAND, 0.15));
+        p.chat_line("/WeatherPreview");
+        assert!(said(&p, "Usage: /weatherpreview") && p.regional.preview.is_some(), "no word: how it goes, and nothing changes");
+        p.chat_line("/weatherpreview off");
+        assert!(p.regional.preview.is_none());
+        p.chat_line("/weatherpr sand");
+        assert!(p.regional.preview.is_none());
+    }
+
+    /// Every loading screen holds the storm: the login's, a port's in the
+    /// same world, a respawn's and another world's, by `Play::loading` as the
+    /// window's frame hands it over; then the map is the ground's and the
+    /// puddles are there. Needs the disc.
+    #[test]
+    fn the_storm_waits_for_every_loading_screen() {
+        let _o = Options::set(1, 100);
+        let (x, z) = (25275.0f32, 15766.0f32);
+        let there = || crate::walker::tests::tunaria_round(x, z);
+        let Some(scene) = there() else { return };
+        // the window's frame hands it over, before the weather's own
+        let source = include_str!("viewer.rs");
+        let handed = source.find("wx.tempest.loading = play.as_ref().is_some_and(|p| p.loading());").expect("handed over");
+        assert!(source[handed..].find("wx.frame(").is_some_and(|n| n < 200), "just before the frame");
+        assert_eq!(source.matches("wx.frame(").count(), 1, "the window's one frame");
+        let mut walker = Walker::arrive(scene, Spawn::ground(x, z, 0.0));
+        let mut wx = Weather::new(&mut Library::new(), 0);
+        let mut p = super::commands::play();
+        p.player.world = 0;
+        let mut now = 0;
+        let mut frames = |p: &mut Play, walker: &mut Walker, wx: &mut Weather, n: usize| {
+            for _ in 0..n {
+                now += 33;
+                let pending = p.world_pending();
+                wx.take(&mut p.weather, &walker.scene, &walker.eye, pending);
+                wx.set_regional(Some(crate::weather_zones::Sample { rain: 1.0, wind: [4.0, 1.0], ..Default::default() }), now);
+                wx.tempest.loading = p.loading();
+                let at = walker.cam.walk.phys.position;
+                wx.frame(&mut walker.scene, None, &walker.eye, &at, now, 12.0);
+            }
+            (known(&wx.tempest), storm(wx).pools)
+        };
+        let ago = |p: &Play| p.session.now() as i64 - crate::loading::FAR_HOLD_MS;
+        for what in ["the login", "a port", "a respawn", "the server's move", "another world"] {
+            let pos = [x, 60.0, z];
+            match what {
+                "a port" => {
+                    p.teleport(&mut walker, 0, pos, [0.0; 3], ago(&p));
+                }
+                "a respawn" => {
+                    p.teleport_as(&mut walker, 0, pos, [0.0; 3], ago(&p), Placing::Respawn);
+                }
+                "the server's move" => p.msg_00b2(&mut walker, 0, pos, [0.0; 3], 7, ago(&p)),
+                "another world" => {
+                    p.teleport(&mut walker, 2, pos, [0.0; 3], ago(&p));
+                    assert!(p.world_pending());
+                    assert_eq!(frames(&mut p, &mut walker, &mut wx, 5), (0, 0.0), "while its file is read");
+                    let (_, spawn) = p.take_world_change().unwrap();
+                    // Tunaria stands in for it
+                    walker = Walker::arrive(there().unwrap(), spawn);
+                    p.world_entered(&mut walker);
+                }
+                _ => {}
+            }
+            assert!(p.loading(), "{what}: the screen is up");
+            assert_eq!(frames(&mut p, &mut walker, &mut wx, 30), (0, 0.0), "{what}: nothing under it");
+            p.loading_step(&mut walker, true);
+            assert!(!p.loading());
+            let (cells, pools) = frames(&mut p, &mut walker, &mut wx, 1);
+            assert_eq!(cells, 300, "{what}: the first cells");
+            assert!((pools - 0.8).abs() < 0.01, "{what}: the puddles there at once: {pools}");
+            frames(&mut p, &mut walker, &mut wx, 200);
+            let map = wx.tempest.shelter.take_new(true).unwrap();
+            let ground = map.iter().filter(|&&h| h > 0.0 && (h < 300.0 || h > LIQUID)).count();
+            assert_eq!(ground, map.len(), "{what}: every cell something of the world's");
+        }
     }
 }
 

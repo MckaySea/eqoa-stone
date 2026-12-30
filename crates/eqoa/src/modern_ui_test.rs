@@ -3086,6 +3086,205 @@ fn the_xp_tracker_by_hand() {
     crate::hudlayout::testing_reset();
 }
 
+/// Fights for the DPS meter, as a server of layout 6 tells of them: the group's, with the
+/// player's pet and a merc, or a raid's (`many`).
+fn meter_fights(p: &mut Play, many: bool) {
+    use net::session::{DpsLine, DpsMeter, DpsRankedTotals};
+    crate::settings::set_client(crate::settings::ClientOptions { dps_meter: true, ..crate::settings::client() });
+    (p.session.dps_meter_offer, p.session.dps_meter_layout) = (true, 6);
+    let now = p.session.now() as i64;
+    let who = |t: u32| -> Vec<DpsLine> {
+        let line = |name: &str, class, damage: u32, heal: u32, taken: u32| DpsLine { name: name.into(), class, damage: damage * t, heal: heal * t, taken: taken * t, ..Default::default() };
+        let mut v = vec![
+            DpsLine { own: true, pet: 41 * t, merc_share: [44 * t, 12 * t, 0], ..line("Tarin", 11, 118, 9, 6) },
+            line("Vaelstor", 13, 187, 0, 3),
+            line("Brannoch", 0, 96, 0, 88),
+            line("Sorinthe", 9, 22, 131, 4),
+            line("Isolde", 6, 143, 0, 11),
+            DpsLine { power: 38 * t, ..line("Mirelda", 12, 61, 0, 2) },
+        ];
+        if many {
+            let names = ["Halvor", "Edrulian", "Thornwick", "Kellina", "Ordwyn", "Fennick", "Galadhir", "Maerwynn", "Ulfric", "Jorunn", "Aldous", "Petra", "Cormac", "Yseult"];
+            v.extend(names.iter().enumerate().map(|(i, n)| line(n, (i % 14) as u8, 170 - 9 * i as u32, i as u32 * 6, 5)));
+        }
+        v
+    };
+    let mut tell = |id: u32, began: i64, secs: u32, over: bool, foes: &[(u32, &str, u8)]| {
+        for s in 0..=secs {
+            let lines = who(s.max(1));
+            let sum = |f: &dyn Fn(&DpsLine) -> u32| lines.iter().map(f).sum::<u32>();
+            let own = [sum(&|l| l.damage), sum(&|l| l.heal), sum(&|l| l.power)];
+            let mercs = [sum(&|l| l.merc_share[0]), sum(&|l| l.merc_share[1]), sum(&|l| l.merc_share[2])];
+            let m = DpsMeter {
+                layout: 6,
+                fight: id,
+                over: over && s == secs,
+                length_ms: s * 1000,
+                total: own[0] + mercs[0],
+                heal_total: own[1] + mercs[1],
+                power_total: own[2] + mercs[2],
+                taken_total: sum(&|l| l.taken),
+                without_mercs: Some(DpsRankedTotals { totals: own, places: [1; 3] }),
+                count: lines.len() as u16,
+                place: 1,
+                merc_lines: vec![DpsLine { merc: true, own_merc: true, damage: 44 * s.max(1), heal: 12 * s.max(1), owner: "Tarin".into(), name: "Ordelia".into(), class: 9, ..Default::default() }],
+                lines,
+                ..Default::default()
+            };
+            let at = began + i64::from(s) * 1000;
+            p.extras.tally.step(at, foes.iter().map(|f| crate::dpsmeter::Foe { id: f.0, name: f.1, level: f.2, alive: true }));
+            p.extras.tally.take(&m, at);
+        }
+    };
+    tell(1, now - 300_000, 48, true, &[(1, "Gnoll Scout", 20), (2, "Gnoll Shaman", 22)]);
+    tell(2, now - 200_000, 71, true, &[(3, "Fippy Darkpaw the Unbowed", 30)]);
+    tell(3, now - 83_000, 83, false, &[(4, "Gnoll Shaman", 22), (5, "Gnoll Scout", 20), (6, "Gnoll Scout", 20)]);
+}
+
+/// The DPS meter for the eye: its views and tabs, a raid's, moved and small, and its cards.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_meter_png() {
+    use crate::dpsmeter::{Columns, Metric, View};
+    use crate::settings::ClientOptions;
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    for (name, theme) in [("", kept.theme), ("-slate", crate::skin::stone::Theme::Slate)] {
+        let set = |f: &dyn Fn(&mut ClientOptions)| {
+            let mut c = kept.stone_with(|s| s.theme = theme);
+            f(&mut c);
+            crate::settings::set_client(c);
+        };
+        let going = |many| {
+            let mut p = build();
+            meter_fights(&mut p, many);
+            p
+        };
+        let mut shot = |n: &str, p: Play| take(&mut lib, &src, &out, &format!("meter-{n}{name}"), 1500, p);
+        set(&|_| {});
+        shot("fight", going(false));
+        shot("tip", {
+            let mut p = going(false);
+            p.extras.pointer = Some([615.0, 261.0]);
+            p
+        });
+        shot("none", {
+            let mut p = going(false);
+            p.extras.tally = Default::default();
+            p
+        });
+        set(&|c| c.dps_view = View::Overall);
+        shot("overall", going(false));
+        set(&|c| (c.dps_sort, c.dps_merc_rows) = (Metric::Healing, true));
+        shot("healing", going(false));
+        set(&|c| (c.dps_sort, c.dps_columns) = (Metric::Taken, Columns::All));
+        shot("columns", going(false));
+        set(&|c| c.dps_lines = 10);
+        shot("raid", going(true));
+        // where a player had it before
+        set(&|_| {});
+        shot("moved", {
+            let p = going(false);
+            crate::hudlayout::testing_text("size minimap 138\nminimap r 57 t -34\nsize quests 84\nquests r 38 m 58\nsize dps 75\ndps r 28 m 124\n");
+            p
+        });
+        crate::hudlayout::testing_reset();
+    }
+    crate::settings::testing::reset(false);
+}
+
+/// The DPS meter by hand: its tabs, its views, the fights before, the mercs and Reset, each
+/// clicked, and that a line's click goes a page on.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_dps_meter_by_hand() {
+    use crate::dpsmeter::{Do, Hit, Metric, View};
+    use crate::hud::Pick;
+    let mut d = Desk::new();
+    meter_fights(&mut d.p, true);
+    d.frames(3);
+    let find = |d: &Desk, what: Do| -> Option<[f32; 2]> {
+        let r = crate::hudlayout::drawn(crate::hudlayout::Piece::Meter)?;
+        let hud = &d.p.hud.as_ref()?.2;
+        let (mut n, mut sum) = (0.0f32, [0.0f32; 2]);
+        for y in (r[1] as i32)..=(r[3] as i32) {
+            for x in (r[0] as i32)..=(r[2] as i32) {
+                if hud.pick([x as f32, y as f32]) == Some(Pick::Meter(Hit::Own(what))) {
+                    (n, sum) = (n + 1.0, [sum[0] + x as f32, sum[1] + y as f32]);
+                }
+            }
+        }
+        (n > 8.0).then(|| sum.map(|v| (v / n).round()))
+    };
+    let at = |d: &Desk, what: Do| find(d, what).unwrap_or_else(|| panic!("{what:?} is not there"));
+    let own = |d: &Desk| d.p.meter_own().unwrap().sheet;
+    // (the scout the player is on, hurt, is in it too)
+    assert_eq!((own(&d).title.as_str(), own(&d).live), ("Gnoll Shaman +3", true));
+    let target = d.p.target;
+    for m in [Metric::Healing, Metric::Taken, Metric::Power, Metric::Damage] {
+        let to = at(&d, Do::Sort(m));
+        d.click(to, false);
+        assert_eq!((crate::settings::client().dps_sort, own(&d).sort), (m, m));
+        assert_eq!(d.p.target, target, "nothing in the world was clicked");
+    }
+    // the fights before this one, and back
+    let older = at(&d, Do::Turn(1));
+    assert!(find(&d, Do::Turn(-1)).is_none());
+    d.click(older, false);
+    assert_eq!((own(&d).title.as_str(), own(&d).live), ("Fippy Darkpaw the Unbowed", false));
+    d.click(older, false);
+    assert_eq!(own(&d).title, "Gnoll Shaman +1");
+    assert!(find(&d, Do::Turn(1)).is_none(), "the oldest");
+    for _ in 0..2 {
+        let newer = at(&d, Do::Turn(-1));
+        d.click(newer, false);
+    }
+    assert!(own(&d).live);
+    // all of them, mercs or none
+    let all = at(&d, Do::View(View::Overall));
+    d.click(all, false);
+    let with = own(&d).whole;
+    assert!(own(&d).overall && own(&d).fights == 3);
+    let mercs = at(&d, Do::Mercs);
+    d.click(mercs, false);
+    assert_eq!(with - own(&d).whole, 44 * (48 + 71 + 83));
+    d.click(mercs, false);
+    assert_eq!(own(&d).whole, with);
+    // a raid's lines, a page on and round, and by the wheel
+    let first = at(&d, Do::Row(0));
+    d.click(first, false);
+    assert!(d.p.meter.first > 0 && find(&d, Do::Row(0)).is_none());
+    for _ in 0..9 {
+        if d.p.meter.first == 0 {
+            break;
+        }
+        let row = at(&d, Do::Row(d.p.meter.first + 1));
+        d.click(row, false);
+    }
+    assert_eq!(d.p.meter.first, 0);
+    let c = render::ui::window_from_frame(SIZE, first);
+    assert!(d.p.meter_wheel((c[0] as f64, c[1] as f64), SIZE, -2.0) && d.p.meter.first == 2);
+    // the card of a line, once the mouse has rested
+    d.point(first);
+    d.wait(300);
+    assert!(d.p.extras.meter_rest.up, "its card is up");
+    let fight = at(&d, Do::View(View::Fight));
+    d.click(fight, false);
+    assert!(!own(&d).overall && d.p.meter.first == 0);
+    let reset = at(&d, Do::Reset);
+    d.click(reset, false);
+    d.frames(2);
+    assert!(own(&d).rows.is_empty() && own(&d).title == "DPS Meter");
+    // off, there is none of it
+    crate::settings::set_client(crate::settings::ClientOptions { dps_meter: false, ..crate::settings::client() });
+    d.frames(2);
+    assert!(find(&d, Do::Reset).is_none());
+    crate::settings::testing::reset(false);
+    crate::hudlayout::testing_reset();
+}
+
 /// A list of guilds as a server sends it, the player's `standing` with it.
 fn guild_list(standing: u8, applicants: bool) -> Vec<u8> {
     use crate::guildfinder::{Applicant, Guild, Head, tests::part};
@@ -3831,14 +4030,25 @@ fn the_group_finder_by_hand() {
     assert_eq!(sent(&d), Some(ask_open(true)));
     fill_finder(&mut d.p, &alone, true);
     d.frames(2);
-    // looking for a group, with auto join
-    own(&mut d, Do::Look);
-    assert_eq!(sent(&d), FinderUp::Look(false).ask());
-    fill_finder(&mut d.p, &Standing { looking: Some(false), ..alone.clone() }, true);
+    // `/lfg`: up where one looks for a group, from any tab, and not away again
+    d.p.floats.grouper.go(crate::floats::grouper::MINE);
+    d.p.chat_line("/lfg");
     d.frames(2);
-    own(&mut d, Do::Auto);
+    assert!(d.p.floats.is_open(Win::Finder) && d.p.mode == 0 && d.p.floats.grouper.tab == crate::floats::grouper::FIND);
+    d.p.close_float(Win::Finder);
+    d.frames(2);
+    d.p.chat_line("/lfg");
+    d.frames(2);
+    assert!(d.p.floats.is_open(Win::Finder) && d.p.mode == 0);
+    assert_eq!(sent(&d), Some(ask_open(true)), "the server hears of the window alone");
+    // looking for a group, auto join on until it is turned off
+    own(&mut d, Do::Look);
     assert_eq!(sent(&d), FinderUp::Look(true).ask());
     fill_finder(&mut d.p, &Standing { looking: Some(true), ..alone.clone() }, true);
+    d.frames(2);
+    own(&mut d, Do::Auto);
+    assert_eq!(sent(&d), FinderUp::Look(false).ask());
+    fill_finder(&mut d.p, &Standing { looking: Some(false), ..alone.clone() }, true);
     d.frames(2);
     own(&mut d, Do::Look);
     assert_eq!(sent(&d), FinderUp::LookOff.ask());
@@ -3859,10 +4069,10 @@ fn the_group_finder_by_hand() {
     d.frames(2);
     assert!(there(&d, Act::Finder(Do::Pick(9))) && !there(&d, Act::Finder(Do::Pick(5))));
     assert!(d.key(Typed::Escape));
-    // the keys: down to one, Enter joins it, and nothing that would undo
+    // the keys: down to one (the lowest levels' first), Enter joins it, and nothing that would undo
     d.p.floats.keyed = Some(Win::Finder);
     assert!(d.p.floats_key("down") && d.p.floats_key("enter"));
-    assert_eq!(sent(&d), FinderUp::Join(5).ask());
+    assert_eq!(sent(&d), FinderUp::Join(6).ask());
     // the players: someone invited, one who was is not again
     tab(&mut d, 1);
     assert!(!there(&d, Act::Finder(Do::Invite(72))) && !there(&d, Act::Finder(Do::Invite(73))));
@@ -3894,7 +4104,6 @@ fn the_group_finder_by_hand() {
     d.typed("30");
     assert!(d.key(Typed::Enter));
     own(&mut d, Do::Step(1, -1));
-    own(&mut d, Do::AtOnce);
     own(&mut d, Do::List);
     let mut want = Listing { at_once: true, min: 30, max: 59, seats: [ANY, ROLES[2].0, 1 << 13 | 1 << 7], note: "Crushbone, all night".into() };
     assert_eq!(sent(&d), FinderUp::List(want.clone()).ask());
@@ -4012,6 +4221,52 @@ fn offline_finder_png() {
         shot("icon-asking", p);
         shot("none", { let mut p = build(); p.floats.raise(Win::Finder); p });
     }
+    crate::settings::testing::reset(false);
+}
+
+/// What the official update of 2026-12-29 brought, in the PC interface, for the eye: the
+/// texture packs' warning, Advanced Weather, the Group Finder's button turned off, and a
+/// leader's Loot Rules in the menu, there once though the game's has them in two places.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_official_1229_png() {
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    for (name, theme) in [("", kept.theme), ("-slate", crate::skin::stone::Theme::Slate)] {
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        let mut shot = |n: &str, p: Play| take(&mut lib, &src, &out, &format!("1229-{n}{name}"), 1500, p);
+        for (n, item) in [("textures", 50), ("weather", 540), ("button", 344)] {
+            let mut p = build();
+            up(&mut p, &Win::Options);
+            let page = if item == 344 { "Map & Quests" } else { "Graphics" };
+            p.floats.settings.choose(crate::options::groups().iter().position(|g| g.0 == page).unwrap());
+            p.floats.settings.look = Some(item);
+            shot(n, p);
+        }
+        let mut p = build();
+        p.session.raid_offer = true;
+        (p.group.in_group, p.group.leader) = (true, true);
+        p.raid_menu();
+        up(&mut p, &Win::Menu);
+        p.floats.escape.field.text = "loot rules".into();
+        shot("loot-rules", p);
+    }
+    crate::settings::testing::reset(false);
+    // by hand: once in the menu, and what it sends
+    let mut d = Desk::new();
+    d.p.session.raid_offer = true;
+    (d.p.group.in_group, d.p.group.leader) = (true, true);
+    d.p.raid_menu();
+    d.p.open_start_menu(true);
+    d.frames(3);
+    let rules: Vec<_> = d.p.floats.escape.rows.iter().flat_map(|r| match r {
+        crate::floats::escape::Row::Category(_, s) => s.iter().filter(|s| s.title.ends_with("Loot Rules")).cloned().collect(),
+        _ => Vec::new(),
+    }).collect();
+    assert_eq!(rules.len(), 1, "{rules:?}");
+    assert!(!rules[0].title.contains("Raid") && rules[0].entries.len() == 2, "{rules:?}");
     crate::settings::testing::reset(false);
 }
 

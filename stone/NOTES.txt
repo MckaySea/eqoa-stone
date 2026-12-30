@@ -2,6 +2,58 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-29 · Ready for New Year's Eve
+
+- A New Year's party at Muniel's Tea Garden in Freeport, once your server turns it on: the ball drop
+  at each US midnight, fireworks, Party Poppers, and champagne that makes the screen sway.
+
+## 2026-12-29 · Group Finder
+
+- Type /lfg to open it where you look for a group.
+- The lowest level groups come first, and Auto join starts on. Turn it off and it stays off until
+  you close the game.
+- You can hide its button on the minimap: Settings, Map & Quests, Group Finder Button.
+
+## 2026-12-29 · Advanced Weather
+
+- New, and off until you turn it on: Settings, Graphics, Advanced Weather, On or Ultra. Rain leaves
+  puddles, snow and sand settle on the ground, fog drifts and lightning forks. It costs some frame
+  rate while there is weather.
+- To see one now, type /weatherpreview rain (or snow, sand, whiteout). /weatherpreview off ends it.
+
+## 2026-12-29 · From the official client
+
+- No more long freeze the first time you enter the world after an update.
+- HD texture packs take far less graphics memory, and no longer go back to the game's own textures.
+  Settings warns you what card they need.
+- Thick foliage costs much less.
+- Edge Smoothing is sharper. Shadows on snow are grey, not blue. Spells no longer turn the screen
+  white in snow or storms.
+- A skin color you choose is the same on the face, the neck and the body.
+- Holding R1 or L1 turns your view smoothly, and character select is smooth too. A controller runs
+  straight when your thumb leans a little.
+- Auto Cast knows Glamours, buffs that grow with your level, Tracker's Instinct and Tracker's Wisdom,
+  and potions made three at a time.
+- A buff's time rounds up, so three minutes starts at 3m.
+- A group's leader has Loot Rules in Community, Group.
+- 56 camps on the map are in the right zone.
+- The game carries on at once after your PC has slept.
+
+## 2026-12-29 · A DPS meter you can trust
+
+PC interface only, on servers that keep one. Turn it on with /dps on.
+
+- Everyone's DPS is over the time they were really fighting. Somebody who joined an hour after you is
+  no longer divided by the hour, and walks between monsters no longer count against anybody.
+- Each fight is a fight of its own, named after what you fought. The arrows at the top look back
+  through your last 25.
+- Damage, Healing, Taken and Power each have a tab. Fight or Overall, with or without mercs, one
+  click each.
+- Rest your mouse on somebody to see it all: their total, their last 10 seconds, their pet's and
+  mercs' parts, their healing, what they took, and how long they were fighting.
+- Reset works in the middle of a fight: it counts on from there.
+- A full group is always shown, and it takes the look of your theme.
+
 ## 2026-12-28 · What a monster drops, all of it
 
 PC interface only. Right-click a monster, on servers that tell what they drop.

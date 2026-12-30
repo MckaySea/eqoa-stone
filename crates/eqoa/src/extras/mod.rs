@@ -36,6 +36,9 @@ pub struct Extras {
     pub vitals: vitals::Vitals,
     /// The card over the bars (`floats/bartip.rs`).
     pub rest: crate::play::Rest,
+    /// The fights the DPS meter shows, and its cards.
+    pub tally: crate::dpsmeter::Tally,
+    pub meter_rest: crate::play::Rest,
     /// How the player's experience goes.
     pub xp: xp::Tracker,
     /// What things go for at the auction house, and the reading of it.

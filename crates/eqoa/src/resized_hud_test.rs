@@ -576,6 +576,70 @@ fn offline_map_tooltip_and_bars_move_independently() {
     }
 }
 
+/// The spells' tooltip in Move HUD on the Controller interface, with its quick
+/// menus and its stacked bars: a sample to drag and size, and then a real
+/// spell's where it was put. (Stone UI: the PC interface's card goes with its
+/// bars, `floats/bartip.rs`, and Move HUD has none of it.)
+#[test]
+#[ignore = "manual real-disc offline GPU, Controller"]
+fn offline_spell_tooltip_moves() {
+    let (lib, source, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    let mut p = fixture_play();
+    for a in p.abilities.values_mut() {
+        a.desc = "Calls down a burning bolt that strikes the target at once, then burns for a while after. The heat grows with the caster's skill, and a target weak to fire takes more.".into();
+    }
+    let mut world = World::new(lib, &source, &mut p);
+    let size = (960, 540);
+    let tip = Piece::SpellTooltip;
+    let black = p.hud.as_ref().unwrap().1.surface(vi::ui::icon_id("black")).unwrap();
+    // the tooltip's backdrop as drawn: none is up without one
+    let card = |world: &World| world.renderer.ui.as_ref().unwrap().quads.iter().rev().find(|q| q.tex == black && q.color[3] == 0.85)
+        .map(|q| [q.pos[0][0], q.pos[0][1], q.pos[2][0], q.pos[2][1]]);
+    for (name, pc, stacked) in [("menus", false, false), ("stacked", false, true)] {
+        crate::settings::set_ui_mode(pc).unwrap();
+        crate::settings::set_client(crate::settings::ClientOptions { stacked_bars: stacked, ..crate::settings::client() });
+        hudlayout::testing_reset();
+        hudlayout::reset();
+        let save = |world: &mut World, p: &Play, what: &str| crate::texpack::write_png(&out.join(format!("spell-tip-{name}-{what}.png")), size.0, size.1, &world.pixels(p, size)).unwrap();
+        for _ in 0..8 { world.frame(&mut p, size); }
+        let bars = if pc || stacked { Piece::SpellBars } else { Piece::QuickMenus };
+        assert!(hudlayout::drawn(tip).is_none() && card(&world).is_none(), "{name}: no pointer, no tooltip");
+        let r = rect(bars);
+        let gem = (0..40).flat_map(|x| (0..40).map(move |y| [x as f32 / 40.0, y as f32 / 40.0])).map(|[x, y]| in_rect(r, x, y))
+            .find(|&at| { p.spell_hover(Some(pixel(size, at)), size); world.frame(&mut p, size); card(&world).is_some() })
+            .expect("a spell under the pointer");
+        save(&mut world, &p, "hover");
+        p.chat_line("/hud move");
+        for _ in 0..3 { world.frame(&mut p, size); }
+        save(&mut world, &p, "move");
+        let auto = rect(tip);
+        let from = in_rect(auto, 0.5, 0.6);
+        let to = [from[0] - (auto[0] - 40.0), from[1] - (auto[1] - 150.0)];
+        if pc {
+            assert!(p.hud_press(pixel(size, from), size));
+            assert_eq!(hudlayout::dragged(), Some(tip));
+            assert!(p.hud_drag(pixel(size, to), size) && p.hud_release());
+        } else {
+            p.test_pad_drag(size, from, to);
+        }
+        world.frame(&mut p, size);
+        assert_eq!(&rect(tip)[..2], &[40.0, 150.0], "{name}");
+        resize(&mut world, &mut p, size, tip);
+        let placed = rect(tip);
+        p.chat_line("/hud lock");
+        hudlayout::testing_reset();
+        p.spell_hover(Some(pixel(size, gem)), size);
+        world.frame(&mut p, size);
+        let shown = card(&world).expect("the spell's tooltip");
+        // (its top where it was put; one put near the middle grows both ways from there)
+        assert!((shown[1] - placed[1]).abs() <= 1.0 && shown[0] <= placed[0] + 1.0 && shown[2] >= placed[2] - 1.0, "{name}: {shown:?} at {placed:?}");
+        assert!(hudlayout::drawn(tip).is_none(), "{name}: not a piece in play");
+        save(&mut world, &p, "placed");
+        p.spell_hover(None, size);
+    }
+}
+
 #[test]
 #[ignore = "manual real-disc offline GPU, Controller"]
 fn offline_controller_hud_edits_and_raid_input() {
@@ -758,7 +822,7 @@ fn offline_mail_icon() {
         assert!(icon[0] > (screen[0] + screen[2]) * 0.5, "{name}: at the right, {icon:?}");
         assert!(icon[1] > (screen[1] + screen[3]) * 0.5, "{name}: low, {icon:?}");
         for (piece, r) in hudlayout::drawn_all() {
-            let transient = piece.clicks_through() || matches!(piece, Piece::MapTooltip | Piece::TargetInfo | Piece::RaidPrompts | Piece::Focus);
+            let transient = piece.clicks_through() || matches!(piece, Piece::MapTooltip | Piece::SpellTooltip | Piece::TargetInfo | Piece::RaidPrompts | Piece::Focus);
             assert!(transient || !overlaps(icon, r), "{name}: {piece:?} {r:?} under {icon:?}");
         }
         for r in crate::touch::covered() {
@@ -810,12 +874,12 @@ fn offline_group_finder() {
     let healer = 0b11_1000_0000;
     let mut groups = vec![
         group(1, "Kardinal", (1, 60), "Lower Guk, bring a light. Two hours or so"),
-        group(2, "Bramblefoot", (1, 60), "Need a bard!"),
-        group(3, "Yulia", (1, 60), ""),
-        group(4, "Ponce", (1, 60), "Class quest help, then XP till late tonight ok"),
-        group(5, "Xandar", (1, 60), "2 healers and a tank for Permafrost"),
-        group(6, "Shadowmender", (1, 60), "All damage welcome"),
-        group(7, "Last", (1, 60), "Scrolled off"),
+        group(2, "Bramblefoot", (15, 27), "Need a bard!"),
+        group(3, "Yulia", (38, 52), ""),
+        group(4, "Ponce", (45, 60), "Class quest help, then XP till late tonight ok"),
+        group(5, "Xandar", (50, 60), "2 healers and a tank for Permafrost"),
+        group(6, "Shadowmender", (52, 60), "All damage welcome"),
+        group(7, "Last", (5, 12), "Scrolled off"),
     ];
     groups[1].at_once = true;
     groups[3].asked = true;
@@ -849,6 +913,14 @@ fn offline_group_finder() {
         assert_eq!(hud.pick([(map[0] + map[2]) / 2., (map[1] + map[3]) / 2.]), Some(crate::hud::Pick::Minimap));
         let corner = (0..60).flat_map(|y| (0..60).map(move |x| [map[0] - 20. + x as f32, map[3] - 40. + y as f32])).filter(|&q| hud.pick(q) == Some(crate::hud::Pick::GroupFinder)).count();
         assert!(corner > 200, "{tag}: the icon can be clicked, {corner}");
+        crate::settings::set_client(crate::settings::ClientOptions { minimap_scroll: false, ..crate::settings::client() });
+        shot(&mut p, "icon-plain-frame");
+        crate::settings::set_client(crate::settings::ClientOptions { minimap_scroll: true, finder_button: false, ..crate::settings::client() });
+        shot(&mut p, "icon-hidden");
+        let hud = &p.hud.as_ref().unwrap().2;
+        let map = rect(Piece::Minimap);
+        assert!((0..60).flat_map(|y| (0..60).map(move |x| [map[0] - 20. + x as f32, map[3] - 40. + y as f32])).all(|q| hud.pick(q) != Some(crate::hud::Pick::GroupFinder)), "{tag}: hidden, no click");
+        crate::settings::set_client(crate::settings::ClientOptions { finder_button: true, ..crate::settings::client() });
         p.open_group_finder();
         shot(&mut p, "asking");
         p.group_finder_data(&standing(&Standing { asking: Vec::new(), ..mine.clone() }));
@@ -861,7 +933,7 @@ fn offline_group_finder() {
         shot(&mut p, "list");
         p.group_finder_key(crate::pointer::key::LEFT, true);
         p.group_finder_key(crate::pointer::key::LEFT, false);
-        shot(&mut p, "other-level");
+        shot(&mut p, "high-first");
         p.group_finder_key(crate::pointer::key::RIGHT, true);
         p.group_finder_key(crate::pointer::key::RIGHT, false);
         p.group_finder_data(&list(3, &[]));

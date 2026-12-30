@@ -190,7 +190,7 @@ impl ItemMenu {
         let moved = std::mem::take(&mut self.hover_dirty);
         if moved {
             if !popup_open && self.focus == Focus::Menu {
-                self.hover_row = self.pointer.and_then(|p| crate::skin::menus::inv_row_at(p, count, top));
+                self.hover_row = self.pointer.at().and_then(|p| crate::skin::menus::inv_row_at(p, count, top));
                 if let Some(row) = self.hover_row {
                     sel = row;
                 }
@@ -225,7 +225,7 @@ impl ItemMenu {
         let body = if shown >= 0 { self.detail_body(shown, info) } else { String::new() };
         let detail = (shown >= 0 && !title.is_empty()).then_some((title, body.as_str()));
         let summary = if self.tabs.is_none() { format!("{} / {} items", info.inv.items.len(), crate::inventory::pack_cap()) } else { String::new() };
-        let detail_hover = self.pointer.is_some_and(|p| crate::skin::menus::in_rect(crate::skin::menus::DETAIL, p));
+        let detail_hover = self.pointer.at().is_some_and(|p| crate::skin::menus::in_rect(crate::skin::menus::DETAIL, p));
         let moving_name: Option<String> = if self.menus[tab].list.x60 {
             let row = self.menus[tab].list.sel_row;
             entries
@@ -246,7 +246,7 @@ impl ItemMenu {
                 sel,
                 top,
                 hover: hover_row,
-                pointer: self.pointer,
+                pointer: self.pointer.at(),
                 detail,
                 detail_hover,
                 moving: moving_name.as_deref(),
@@ -276,7 +276,7 @@ impl ItemMenu {
         if let Some(s) = self.menus[tab].sub.as_mut().filter(|s| s.visible) {
             let labels = s.labels(vui, &self.built.0);
             if moved
-                && let Some(p) = self.pointer
+                && let Some(p) = self.pointer.at()
                 && let Some(row) = crate::skin::menus::popup_hover(r, s.list.pos, &labels, p)
             {
                 s.list.sel = row;

@@ -69,6 +69,9 @@ const SIDE: f32 = 112.0;
 const ROW: f32 = 17.0;
 const HEAD: f32 = 16.0;
 const NOTE: f32 = 25.0;
+/// A page's warning, a line of it, and its ink.
+const WARN: f32 = 12.0;
+const RED: [f32; 4] = [1.0, 0.44, 0.38, 1.0];
 
 fn arrow(p: &mut Pane, at: [f32; 4], d: f32, act: Act) {
     let on = p.on(at);
@@ -214,11 +217,15 @@ impl Settings {
 
     fn draw_lines(&mut self, p: &mut Pane, [x, y0, w, view]: [f32; 4], s: &Said) {
         let w = w - 9.0;
-        let tall: f32 = s.sections.iter().map(|s| HEAD + s.1.len() as f32 * ROW + 6.0).sum::<f32>() - 6.0;
+        // what a page warns of, over its rows, and how much room it takes
+        let warned: Vec<Vec<String>> = s.sections.iter().map(|s| crate::options::warning_over(&s.1).map_or_else(Vec::new, |t| p.wrap(0.52, t, w - 12.0))).collect();
+        let room = |k: usize| if warned[k].is_empty() { 0.0 } else { warned[k].len() as f32 * WARN + 6.0 };
+        let tall: f32 = s.sections.iter().enumerate().map(|(k, s)| HEAD + room(k) + s.1.len() as f32 * ROW + 6.0).sum::<f32>() - 6.0;
         // one looked for comes to the middle
         if let Some(item) = self.look.take() {
             let mut y = 0.0;
-            for (_, lines) in s.sections {
+            for (n, (_, lines)) in s.sections.iter().enumerate() {
+                y += room(n);
                 if let Some(k) = lines.iter().position(|l| l.item == item) {
                     self.top = (y + HEAD + k as f32 * ROW - view / 2.0).max(0.0) as i32;
                     self.lit = Some(item);
@@ -234,11 +241,18 @@ impl Settings {
         let fits = |y: f32, h: f32| y > y0 - 0.5 && y + h < y0 + view + 0.5;
         // the names half the way across, the rest what changes them
         let cw = (w * 0.44).clamp(104.0, 170.0);
-        for (name, lines) in s.sections {
+        for (k, (name, lines)) in s.sections.iter().enumerate() {
             if fits(y, HEAD) {
                 p.section(x, y, w, name);
             }
             y += HEAD;
+            for (i, l) in warned[k].iter().enumerate() {
+                let at = y + 2.0 + i as f32 * WARN;
+                if fits(at, WARN) {
+                    p.text(x + 6.0, at, 0.52, RED, l);
+                }
+            }
+            y += room(k);
             for (n, l) in lines.iter().enumerate() {
                 if fits(y, ROW) {
                     let at = [x, y, w, ROW];

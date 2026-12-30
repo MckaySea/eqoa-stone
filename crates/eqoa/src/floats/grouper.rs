@@ -74,13 +74,12 @@ pub struct Grouper {
     note: Field,
     num: Field,
     line: Line,
-    /// auto join, as the player last had it for itself
+    /// auto join, as the player last had it for itself: on till it is turned off
     auto: bool,
     only: bool,
     pub top: i32,
     pub most: i32,
-    /// what the list is sorted by, and which way (the server's order until a heading is
-    /// pressed)
+    /// what the list is sorted by, and which way (`first` until a heading is pressed)
     sort: usize,
     down: bool,
     chosen: Option<u32>,
@@ -104,7 +103,7 @@ pub struct Grouper {
 impl Default for Grouper {
     fn default() -> Self {
         let note = Field { most: NOTE_MOST, ..Default::default() };
-        Grouper { tab: FIND, field: Field::default(), note, num: Field::default(), line: Line::Search, auto: false, only: true, top: 0, most: 0, sort: usize::MAX, down: false, chosen: None, rows: Vec::new(), turned: true, searched: String::new(), moved: None, draft: Listing::default(), levels: false, seat: None, due: None, told: false }
+        Grouper { tab: FIND, field: Field::default(), note, num: Field::default(), line: Line::Search, auto: true, only: true, top: 0, most: 0, sort: first(FIND), down: false, chosen: None, rows: Vec::new(), turned: true, searched: String::new(), moved: None, draft: Listing::default(), levels: false, seat: None, due: None, told: false }
     }
 }
 
@@ -127,6 +126,12 @@ impl Said<'_> {
     fn who(&self, level: u8, class: u8) -> String {
         format!("Level {level} {}", self.class(class.into()))
     }
+}
+
+/// What tab `tab` is sorted by as it comes up: the groups by their levels, the lowest
+/// first; the players by how near they are to the player's own.
+fn first(tab: usize) -> usize {
+    if tab == FIND { 1 } else { usize::MAX }
 }
 
 /// In a group already, so there is none to join.
@@ -164,7 +169,7 @@ impl Grouper {
 
     pub fn go(&mut self, tab: usize) {
         if tab != self.tab {
-            (self.tab, self.sort, self.chosen, self.seat) = (tab, usize::MAX, None, None);
+            (self.tab, self.sort, self.down, self.chosen, self.seat) = (tab, first(tab), false, None, None);
             self.field.clear();
         }
         self.turn();
@@ -908,17 +913,40 @@ mod tests {
         let ids = |g: &Grouper| g.groups(&f).iter().map(|g| g.id).collect::<Vec<_>>();
         assert_eq!(ids(&g), [5, 7]);
         g.only();
+        assert_eq!(ids(&g), [5, 7, 6], "the lowest levels first, as it comes up");
+        g.sort_by(1);
+        assert_eq!(ids(&g), [6, 7, 5], "the highest");
+        g.sort_by(0);
         assert_eq!(ids(&g), [5, 6, 7]);
-        g.sort_by(1);
+        // back from another tab it is as it was at first
+        g.sort_by(0);
+        g.go(PLAYERS);
+        g.go(FIND);
         assert_eq!(ids(&g), [5, 7, 6]);
-        g.sort_by(1);
-        assert_eq!(ids(&g), [6, 7, 5]);
         g.field.text = "cast".into();
         assert_eq!(ids(&g), [7]);
         g.choose(5);
         assert_eq!(g.deed(&f), Some(FinderUp::Join(5)));
         g.choose(7);
         assert_eq!(g.deed(&f), None, "Enter takes no ask back");
+    }
+
+    /// Auto join is on for the player and for its group till it is turned off, and stays off
+    /// as the window comes and goes; what the server keeps wins.
+    #[test]
+    fn auto_join_starts_on() {
+        let mut f = finder();
+        let mut g = Grouper::default();
+        g.open(&f, (30, 40));
+        assert!(g.listing().at_once);
+        assert_eq!(g.look(&f), FinderUp::Look(true));
+        assert_eq!(g.auto(&f), None, "not on the list yet: nothing to tell");
+        g.rest();
+        g.open(&f, (30, 40));
+        assert_eq!(g.look(&f), FinderUp::Look(false));
+        f.standing.looking = Some(true);
+        g.take(&f, (30, 40));
+        assert_eq!(g.auto(&f), Some(FinderUp::Look(false)));
     }
 
     /// A seat: a role is the whole of it, a class takes its place, the last one out is

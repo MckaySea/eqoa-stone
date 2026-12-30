@@ -317,6 +317,7 @@ pub struct Shown {
     pub hide_mercs: Option<bool>,
     /// DPS Meter Lines: the most rows the panel shows, 0 as many as fit.
     pub most_rows: usize,
+    pub own: Option<Box<Own>>, // Stone UI (hook): the PC interface's (`stone/dpsmeter.rs`)
 }
 
 /// A player's figures for a fight or the sum across fights.
@@ -667,6 +668,7 @@ impl Meter {
             sort,
             hide_mercs,
             most_rows: 0,
+            own: None, // Stone UI (hook)
         }
     }
 }
@@ -757,6 +759,7 @@ pub struct Panel {
     pub items: usize,
     /// The farthest `first` goes: 0 when every item shows.
     pub room: usize,
+    pub does: Vec<([i32; 4], Do)>, // Stone UI (hook): what a click does where
 }
 
 /// The frame pixels the panel has above the column's bottom, where the quest
@@ -780,6 +783,7 @@ pub fn room(most_rows: usize, quests: i32, faction: i32, moved: bool) -> i32 {
 /// as many rows as it has, `s.most_rows` at most (0: no most), fewer to fit
 /// (one at least).
 pub fn panel(s: &Shown, room: i32) -> Panel {
+    if let Some(own) = &s.own { return stone_ui::own_panel(own, s.first, s.most_rows, room); } // Stone UI (hook)
     let all = items(s);
     let controls_h = HEAD_H + if s.hide_mercs.is_some() { ROW_H } else { 0 };
     let head_h = controls_h + if s.columns == Columns::Dps { 0 } else { ROW_H };
@@ -800,6 +804,7 @@ pub fn panel(s: &Shown, room: i32) -> Panel {
         shown,
         items: all.len(),
         room: all.len() - slots,
+        does: Vec::new(), // Stone UI (hook)
     }
 }
 
@@ -1027,6 +1032,7 @@ fn corners(r: [f32; 4]) -> [[f32; 2]; 4] {
 pub fn draw(ui: &mut UiRaster, s: &Shown, p: &Panel) {
     ui.ui.anchor = Anchor::Right;
     ui.ui.vertical = Vertical::Top;
+    if s.own.as_ref().is_some_and(|own| stone_ui::draw_own(ui, own, p)) { return; } // Stone UI (hook)
     let r = p.rect.map(|v| v as f32);
     if crate::skin::stone::on() {
         ui.shape(crate::skin::shape::Shape::Round, [r[0] - 3.0, r[1] - 3.0, r[2] - r[0] + 6.0, r[3] - r[1] + 6.0], 5.0, crate::skin::paint::PANEL);
@@ -1080,6 +1086,7 @@ pub enum Hit {
     HideMercs,
     /// the rows: a page on
     Rows,
+    Own(Do), // Stone UI (hook)
 }
 
 /// `/dps`'s words: no word, the other view; `fight`, `overall` or `all`, that
@@ -1630,3 +1637,9 @@ mod tests {
         assert_eq!(all.rows.iter().map(|r| (r.name.as_str(), r.damage)).collect::<Vec<_>>(), [("Kel (Dab's merc)", 600), ("Jib", 500), ("Dab", 400), ("Ord (Dab's merc)", 200)]);
     }
 }
+
+// Stone UI (hook)
+#[path = "stone/dpsmeter.rs"]
+mod stone_ui;
+#[allow(unused_imports)]
+pub use stone_ui::*;

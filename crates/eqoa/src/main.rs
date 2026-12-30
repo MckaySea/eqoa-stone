@@ -128,6 +128,7 @@ mod feet;
 mod footprints;
 mod jump;
 mod language;
+mod late;
 // text a system's input method puts together, and letters drawn as they are met
 mod ime;
 mod letters;
@@ -150,6 +151,7 @@ mod onehand;
 mod dpsmeter;
 #[cfg(not(target_arch = "wasm32"))]
 mod decorfit;
+mod newyear;
 mod decorlights;
 mod cinderpool;
 mod cutscene;
@@ -303,14 +305,14 @@ mod water_surfaces;
 mod weather;
 mod weather_zones;
 mod sanddust;
+mod tempest;
 mod winplace;
 // Windows' Xbox controllers, read in the background (its mapping checked
 // natively by its tests)
 #[cfg(any(windows, test))]
 mod xinput;
-// Windows' PlayStation and Switch Pro controllers, read over HID in the background, and
-// their motors there and on a Mac (`hidpad::mac`, IOKit; its reports checked
-// natively by its tests)
+// Windows' PlayStation and Switch Pro controllers and a Mac's PlayStation ones, read over HID
+// in the background, and their motors (their reports checked natively by its tests)
 #[cfg(any(windows, target_os = "macos", test))]
 mod hidpad;
 

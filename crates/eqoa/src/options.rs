@@ -1447,6 +1447,8 @@ impl WndOptions {
                     // Minimap Scroll Frame: the scroll or the window's frame
                     // round the minimap from the next frame (`map::mini`)
                     91 => c.minimap_scroll = !c.minimap_scroll,
+                    // Group Finder Button: in the minimap's corner or not
+                    FINDER_BUTTON => c.finder_button = !c.finder_button,
                     // Map Markers: the map's camps and coaches from its next
                     // frame (`map::markers`)
                     43 => c.map_markers = !c.map_markers,
@@ -1635,6 +1637,9 @@ impl WndOptions {
                     TERRAIN_BLENDING => c.terrain_blending = !c.terrain_blending,
                     PROCEDURAL_GRASS => c.procedural_grass = !c.procedural_grass,
                     WET_SURFACES => c.wet_surfaces = !c.wet_surfaces,
+                    // Advanced Weather: Off, On, Ultra, from the next frame
+                    // (`tempest`)
+                    ADVANCED_WEATHER => c.advanced_weather = (c.advanced_weather as i32 + d.signum()).rem_euclid(3) as u8,
                     MATERIAL_DETAIL => c.material_detail = !c.material_detail,
                     // HDR Lighting: Dynamic Lighting's range from the next
                     // frame (`viewer`, `render::set_hdr`)
@@ -2524,12 +2529,19 @@ impl WndOptions {
         matches!(item, pc_cursor::SYSTEM..=pc_cursor::ARROW).then_some(item)
     }
 
+    /// The rows over the open page's first item (`page_lead`).
+    fn lead(&self) -> i32 {
+        if self.page != 3 { return 0; }
+        self.cat.map_or(0, |c| page_lead(category(c)))
+    }
+
     /// `draw_rows` with a value drawn in its own colour where `paints` gives
     /// one (a Number Colors row's, `numcolor::swatch`), shadowed so a light
     /// one reads on the window; every other as the game's pages draw them.
     fn draw_rows_painted(&mut self, vui: &Vui, r: &mut dyn Raster, labels: &[Vec<u16>], values: &[Option<Vec<u16>>], paints: &[Option<[f32; 4]>]) {
         self.window2.draw(vui, r);
         let width = self.window2.size[0];
+        let first = self.lead() + 1;
         // a page the game leaves untitled is named in the row it leaves empty
         if r.skinned() && self.window2.title.chars().is_empty()
             && let Some(&id) = MENU.get(self.sel.max(0) as usize).filter(|&&id| id >= 0)
@@ -2539,15 +2551,15 @@ impl WndOptions {
         }
         for (k, label) in labels.iter().enumerate() {
             let c = UI_COLORS[(self.row == k as i32) as usize];
-            self.window2.text_box(vui, r, label, 40, k as i32 + 1, width - 80, 1, c, 0);
-            self.hits.push(rows_rect(&self.window2, vui, r, 40, k as i32 + 1, width - 176 - 48, 1), LABEL + k as i32);
+            self.window2.text_box(vui, r, label, 40, k as i32 + first, width - 80, 1, c, 0);
+            self.hits.push(rows_rect(&self.window2, vui, r, 40, k as i32 + first, width - 176 - 48, 1), LABEL + k as i32);
         }
         if (0..labels.len() as i32).contains(&self.row) {
-            self.window2.tick_r(vui, r, 36, self.row + 1, true);
+            self.window2.tick_r(vui, r, 36, self.row + first, true);
         }
         for (k, v) in values.iter().enumerate() {
             let Some(v) = v else { continue };
-            let row = k as i32 + 1;
+            let row = k as i32 + first;
             let arrows = self.row == k as i32 && self.cursor_row(self.row).is_none();
             self.window2.draw_frame(vui, r, width - 176, row, 132, 1, if arrows { 96 } else { 64 });
             let (c, shadow) = paints.get(k).copied().flatten().map_or((UI_COLORS[0], 0), |c| (c, 1));
@@ -2738,6 +2750,10 @@ impl WndOptions {
         let paints: Vec<Option<[f32; 4]>> = cat.items.iter().map(|&i| value_paint(i)).collect();
         self.draw_rows_painted(vui, r, &labels, &values, &paints);
         let width = self.window2.size[0];
+        let first = page_lead(cat) + 1;
+        if first > 1 {
+            self.window2.text_box(vui, r, &wide(PACK_WARNING), 40, 1, width - 80, PACK_WARNING_ROWS, PACK_WARNING_COLOR, 8);
+        }
         let knob = vui.entry(166).uv1[0];
         let at = self.window2.top_left()[0] + width - 180;
         // a number ends before its slider's left arrow, two units off it:
@@ -2747,9 +2763,9 @@ impl WndOptions {
         for (k, &item) in cat.items.iter().enumerate() {
             let Some((t, number)) = slider_at(item) else { continue };
             let k = k as i32;
-            self.window2.draw_hscroll(vui, r, width - 180, k + 1, 140, t, if self.row == k { 32 } else { 0 });
+            self.window2.draw_hscroll(vui, r, width - 180, k + first, 140, t, if self.row == k { 32 } else { 0 });
             let mid = at + (t * (140 - knob) as f32) as i32 + knob / 2;
-            self.halves(rows_rect(&self.window2, vui, r, width - 180, k + 1, 140, 1), at - 4, mid, at + 144, k);
+            self.halves(rows_rect(&self.window2, vui, r, width - 180, k + first, 140, 1), at - 4, mid, at + 144, k);
             if let Some(n) = number {
                 // with its unit where that stands clear of the label, bare
                 // where it would not (a long label's: F3 20261025-071119, a
@@ -2757,7 +2773,7 @@ impl WndOptions {
                 let with = wide(&format!("{n}{}", slider_unit(item)));
                 let clear = 40 + self.window2.text_width(vui, r, &labels[k as usize]) + 6;
                 let s = if end - self.window2.text_width(vui, r, &with) >= clear { with } else { wide(&n.to_string()) };
-                self.window2.text_box(vui, r, &s, 40, k + 1, end - 40, 1, UI_COLORS[(self.row == k) as usize], 0x10);
+                self.window2.text_box(vui, r, &s, 40, k + first, end - 40, 1, UI_COLORS[(self.row == k) as usize], 0x10);
             }
         }
         if cat.note == Note::Vr {
@@ -2835,6 +2851,7 @@ impl WndOptions {
                 DARK_PLACES => Some(dark_note(&crate::settings::client())),
                 TRACED_REFLECTIONS => Some(reflect_note(&crate::settings::client(), tracer(true))),
                 SPELL_EFFECTS => Some(spell_effects_note(crate::settings::client().spell_effects)),
+                ADVANCED_WEATHER => Some(advanced_weather_note(&crate::settings::client()).to_string()),
                 MATERIAL_DETAIL => {
                     let c = crate::settings::client();
                     Some(if c.material_detail && !c.dynamic_lighting { "Needs Dynamic Lighting" } else { "Relief and highlights" }.to_string())
@@ -3068,6 +3085,17 @@ fn ray_note(c: &ClientOptions, t: Tracer) -> String {
         "No shadow maps drawn"
     }
     .to_string()
+}
+
+/// Advanced Weather's note: what it is, and whose light the storm takes.
+fn advanced_weather_note(c: &crate::settings::ClientOptions) -> &'static str {
+    match c.advanced_weather {
+        0 => "Puddles, lit fog, lying snow",
+        _ if c.weather == 0 => "Needs Weather above 0",
+        _ if !(c.dynamic_lighting && c.sun_shadows) => "Best with Sun Shadows",
+        _ if c.ray_tracing => "Ray traced storms",
+        _ => "Storms lit by the world",
+    }
 }
 
 /// And while Traced Light is chosen: what its way does, or what it needs
@@ -3324,6 +3352,7 @@ const THEIR_ITEMS: &[(i32, &str)] = &[
     (CHAT_TAB_LFG, "LFG"),
     (TARGET_LEVEL, "Target Level"),
     (WEATHER, "Weather"),
+    (ADVANCED_WEATHER, "Advanced Weather"),
     (WEAPON_SWAP_BACK, "Weapon Swap Back"),
     (R2_CHANNELS, "R2 Changes Channel"),
     (HOLD_SCROLL, "Hold to Scroll"),
@@ -3399,6 +3428,7 @@ const THEIR_ITEMS: &[(i32, &str)] = &[
     (HUD_SAVE, "Save HUD Layout"),
     (TOWN_MAP, "Town Map First"),
     (MAP_HD, "HD Map"),
+    (FINDER_BUTTON, "Group Finder Button"),
     (FEET_ON_SLOPES, "Feet on Slopes"),
     (FOOTPRINTS, "Footprints"),
     (WERE_FORM_ARMOR, "Were Form Armor"),
@@ -3623,6 +3653,9 @@ const MATERIAL_DETAIL: i32 = 489;
 const TERRAIN_BLENDING: i32 = 490;
 const PROCEDURAL_GRASS: i32 = 491;
 const WET_SURFACES: i32 = 492;
+/// Advanced Weather's item (2026-12-26; `ClientOptions::advanced_weather`),
+/// under Weather.
+const ADVANCED_WEATHER: i32 = 540;
 
 /// Ray Tracing's item (Extended > Graphics > Ray Tracing, 2026-12-07): Sun Shadows traced
 /// on a card that traces rays (`render::rt`). 403, not the next free: 395
@@ -3658,6 +3691,11 @@ const VR_WARNING_HEAD: &str = "EARLY ALPHA: USE WITH CARE";
 const VR_WARNING: &str = "VR is unfinished and may have bugs, freezes or flicker. It may cause nausea, dizziness or eye strain: stop at once if you feel unwell. You can't see the room around you: clear your play area and be aware of your surroundings.";
 const VR_WARNING_ROWS: i32 = 7;
 const VR_WARNING_COLOR: [f32; 4] = [0.6, 0.05, 0.02, 1.0];
+/// Texture Packs' page's warning, in red over its rows (Jibrish,
+/// 2026-12-28), in `PACK_WARNING_ROWS` rows with a row clear under them.
+const PACK_WARNING: &str = "WARNING: CAUSES LAG. An 8gb graphics card is the recommended minimum, 12gb is recommended. With 12gb+, set pack memory to 8gb. Under 8gb, use at your own risk: it will lag.";
+const PACK_WARNING_ROWS: i32 = 6;
+const PACK_WARNING_COLOR: [f32; 4] = [0.75, 0.03, 0.02, 1.0];
 /// Dark Places' item (Extended > Graphics > Ray Tracing, 2026-12-07): how Traced Light's
 /// Bounce Light draws caves, dungeons and rooms (`render::rt::Dark`), after
 /// Traced Light's row. 406, the next free.
@@ -3713,6 +3751,9 @@ pub(crate) const HUD_SAVE: i32 = 341;
 /// Town Map First's (Live petition 5650): M in a town opens the map on the
 /// town (`map::Map::show`), on UI's Map page.
 pub(crate) const TOWN_MAP: i32 = 342;
+/// Group Finder Button's (the owner's of 2026-12-28, on by default): the
+/// group finder's icon in the minimap's corner, on UI's Map page.
+pub(crate) const FINDER_BUTTON: i32 = 344;
 /// HD Map's (Heirloom 4576, off by default): the map's zone pictures at
 /// twice the detail, on UI's Map page.
 pub(crate) const MAP_HD: i32 = 488;
@@ -4031,7 +4072,7 @@ const ALL_CATEGORIES: [Category; 51] = [
     // Traced Light, whose Bounce Light it shapes
     Category { name: "Ray Tracing", items: &[RAY_TRACING, TRACED_LIGHT, DARK_PLACES, TRACED_REFLECTIONS], note: Note::Lighting, folder: F_GRAPHICS },
     // what the effect volumes and spells draw, and the weather
-    Category { name: "Effects", items: &[SPELL_EFFECTS, 63, 37, 47, WEATHER], note: Note::Lighting, folder: F_GRAPHICS },
+    Category { name: "Effects", items: &[SPELL_EFFECTS, 63, 37, 47, WEATHER, ADVANCED_WEATHER], note: Note::Lighting, folder: F_GRAPHICS },
     // World Distance under Fog: past the game's fog only Fog turned down
     // shows the farther ground
     Category { name: "World", items: &[20, WORLD_DISTANCE, IMPROVED_WATER, CHARACTER_REFLECTIONS, IMPROVED_SKY, 25, TERRAIN_BLENDING, WET_SURFACES], note: Note::World, folder: F_GRAPHICS },
@@ -4057,7 +4098,7 @@ const ALL_CATEGORIES: [Category; 51] = [
     Category { name: "Chat Window", items: CHAT_WINDOW, note: Note::Links, folder: F_CHAT },
     Category { name: "Chat Tabs", items: &CHAT_TAB_ITEMS, note: Note::ChatTabs, folder: F_CHAT },
     // Map & Quests
-    Category { name: "Map", items: &[41, 42, TOWN_MAP, MAP_HD, 87, 91, 43], note: Note::None, folder: F_MAP },
+    Category { name: "Map", items: &[41, 42, TOWN_MAP, MAP_HD, 87, 91, FINDER_BUTTON, 43], note: Note::None, folder: F_MAP },
     Category { name: "Quests", items: &[44, 45, 85], note: Note::None, folder: F_MAP },
     Category { name: "Minimap Colors", items: &[300, 301, 302, 303, 304, 305, 306, crate::minimapcolor::SPELLS_SHOWN_ITEM], note: Note::None, folder: F_MAP },
     // Combat: the automation, the attacks and weapon sets, the floating
@@ -4448,10 +4489,16 @@ const fn menu_rows(entries: usize) -> i32 {
     entries as i32 + 3
 }
 
-/// The rows a category's page is sized for: its items, and on VR Headset's
-/// the warning under them, a row clear.
+/// The rows over a category's first item: Texture Packs' warning and a row
+/// clear (the browser's page has no rows, so none).
+const fn page_lead(cat: Category) -> i32 {
+    if matches!(cat.note, Note::Textures) && !cat.items.is_empty() { PACK_WARNING_ROWS + 1 } else { 0 }
+}
+
+/// The rows a category's page is sized for: its items, what is over them
+/// (`page_lead`), and on VR Headset's the warning under them, a row clear.
 const fn page_entries(cat: Category) -> usize {
-    cat.items.len() + if matches!(cat.note, Note::Vr) { 2 + VR_WARNING_ROWS as usize } else { 0 }
+    page_lead(cat) as usize + cat.items.len() + if matches!(cat.note, Note::Vr) { 2 + VR_WARNING_ROWS as usize } else { 0 }
 }
 
 /// A standard page fits six items and its legend over the category menu.
@@ -4529,6 +4576,7 @@ fn value_text(vui: &Vui, item: i32) -> Option<Vec<u16>> {
         42 => on_off(c.minimap),
         87 => wide(c.map_pointer.name()),
         91 => on_off(c.minimap_scroll),
+        FINDER_BUTTON => on_off(c.finder_button),
         43 => on_off(c.map_markers),
         44 => on_off(c.quest_helper),
         45 => on_off(c.quest_tracker),
@@ -4625,7 +4673,8 @@ fn value_text(vui: &Vui, item: i32) -> Option<Vec<u16>> {
             d => format!("{d} Degrees"),
         }),
         TRACED_LIGHT => wide(match c.traced_light {
-            1 => "Sky",
+            // (the light's, not the colour of that name)
+            1 => return Some(wide(&lang::meaning("Sky", "light"))),
             2 => "Bounce",
             _ => "Off",
         }),
@@ -4640,6 +4689,11 @@ fn value_text(vui: &Vui, item: i32) -> Option<Vec<u16>> {
         TERRAIN_BLENDING => on_off(c.terrain_blending),
         PROCEDURAL_GRASS => on_off(c.procedural_grass),
         WET_SURFACES => on_off(c.wet_surfaces),
+        ADVANCED_WEATHER => wide(match c.advanced_weather {
+            1 => "On",
+            2 => "Ultra",
+            _ => "Off",
+        }),
         MATERIAL_DETAIL => on_off(c.material_detail),
         63 => wide(if c.ps2_particles { "PS2" } else { "Exact" }),
         64..=69 | 80 | 81 | crate::numcolor::TAKEN_ITEM => wide(crate::numcolor::name(c.number_colors[crate::numcolor::row_of_item(item)?])),
@@ -4900,6 +4954,22 @@ fn words(vui: &Vui, ids: &[i32]) -> Vec<Vec<u16>> {
 
 #[cfg(test)]
 mod tests {
+    /// No two options share a number: two features built side by side each
+    /// took 507 (2026-12-27), and one row would have drawn and turned the
+    /// other's.
+    #[test]
+    fn no_two_options_share_a_number() {
+        let source = include_str!("options.rs");
+        let mut seen = std::collections::HashMap::new();
+        for line in source.lines() {
+            let line = line.strip_prefix("pub(crate) ").or(line.strip_prefix("pub ")).unwrap_or(line);
+            let Some((name, n)) = line.strip_prefix("const ").and_then(|l| l.split_once(": i32 = ")) else { continue };
+            let Some(n) = n.split(';').next().and_then(|n| n.parse::<i32>().ok()).filter(|n| (500..600).contains(n)) else { continue };
+            assert_eq!(seen.insert(n, name), None, "{n} is {name} too");
+        }
+        assert!(seen.len() > 3, "the control: the numbers are read: {seen:?}");
+    }
+
     #[test]
     fn walk_through_players_toggles_beside_pets() {
         use crate::pointer::testing::{vui, NullRaster};
@@ -6594,7 +6664,7 @@ mod tests {
         // Markers, the Quest Helper and Quest Tracker, each On then Off, one
         // moving no other (each reached on its page); Map Pointer Facing then
         // Camera, moving none of them
-        for (item, on) in [(41, settings::map as fn() -> bool), (42, settings::minimap), (TOWN_MAP, settings::town_map), (43, settings::map_markers), (44, settings::quest_helper), (45, settings::quest_tracker)] {
+        for (item, on) in [(41, settings::map as fn() -> bool), (42, settings::minimap), (TOWN_MAP, settings::town_map), (FINDER_BUTTON, || settings::client().finder_button), (43, settings::map_markers), (44, settings::quest_helper), (45, settings::quest_tracker)] {
             goto!(item);
             assert_eq!(w.item, item, "{}", label_of(item));
             assert!(on(), "{}: on by default", label_of(item));
@@ -7489,7 +7559,7 @@ mod tests {
                     ("Display", vec!["Display Mode", "Frame Rate Limit", "VSync", "Brightness", "Max Brightness", "Saturation", "Field of View"]),
                     ("Image Quality", vec!["Texture Filtering", "Edge Smoothing", "Mipmaps"]),
                     ("Lighting & Shadows", vec!["Dynamic Lighting", "Personal Light", "Sun Shadows", "Light Shadows", "Shadow Distance", "HDR Lighting", "Glow", "Material Detail", "Ambient Occlusion"]),
-                    ("Effects", vec!["Spell Effect Limit", "Particle Style", "Ambient Effects", "Ground Fog Style", "Weather"]),
+                    ("Effects", vec!["Spell Effect Limit", "Particle Style", "Ambient Effects", "Ground Fog Style", "Weather", "Advanced Weather"]),
                     ("World", vec!["Fog", "World Distance", "Improved Water", "Character Reflections", "Improved Sky", "World Art", "Terrain Blending", "Wet Surfaces"]),
                     ("Foliage", vec!["Foliage Shown", "Foliage Density", "Foliage Distance", "Foliage Reacts", "Procedural Grass"]),
                     ("Characters", vec!["Characters Shown", "Draw Distance", "Level of Detail", "Round Shadows", "Feet on Slopes", "Footprints", "Were Form Armor"]),
@@ -7529,7 +7599,7 @@ mod tests {
             assert_eq!(
                 of(&["Map & Quests"]),
                 vec![
-                    ("Map", vec!["Map", "Minimap", "Town Map First", "HD Map", "Map Pointer", "Minimap Scroll Frame", "Camp & Coach Markers"]),
+                    ("Map", vec!["Map", "Minimap", "Town Map First", "HD Map", "Map Pointer", "Minimap Scroll Frame", "Group Finder Button", "Camp & Coach Markers"]),
                     ("Quests", vec!["Quest Helper", "Quest Tracker", "Overhead Quest Marks"]),
                     ("Minimap Colors", crate::minimapcolor::LABELS.iter().copied().chain(["Spell Merchants Shown"]).collect()),
                 ],
@@ -7694,6 +7764,40 @@ mod tests {
         w.key(&vui, &mut r, &mut o, key::RIGHT, 0, &mut cues, &mut ups);
         assert!(!client().vr_headset, "off at once");
         testing::reset(false);
+    }
+
+    /// Texture Packs' page has its warning over its rows, and a click on a
+    /// row still answers for that row.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_texture_packs_page_warns_over_its_rows() {
+        use crate::pointer::testing::{NullRaster, vui};
+        crate::settings::testing::reset(false);
+        let vui = vui();
+        let mut r = NullRaster;
+        let mut o = GameOptions::default();
+        let mut w = WndOptions::default();
+        let (mut cues, mut ups) = (Vec::new(), Vec::new());
+        w.open(&vui, &r, &o);
+        w.sel = 3;
+        w.key(&vui, &mut r, &mut o, key::CROSS, 0, &mut cues, &mut ups);
+        go(&mut w, &vui, &mut o, "Texture Packs");
+        let lead = PACK_WARNING_ROWS + 1;
+        assert_eq!(w.lead(), lead);
+        assert_eq!(w.window2.rows, menu_rows(TEXTURES.len() + lead as usize), "room for it");
+        for k in 0..TEXTURES.len() as i32 {
+            let at = w.hits.middle_of(LABEL + k).unwrap();
+            let row = rows_rect(&w.window2, &vui, &r, 40, k + 1 + lead, 100, 1);
+            assert!((row[1] as f32..row[3] as f32).contains(&at[1]), "row {k} under the warning");
+        }
+        let at = w.hits.middle_of(LABEL + 2 * HIT_ROWS + 1).unwrap();
+        for k in w.point(at) {
+            w.key(&vui, &mut r, &mut o, k, 0, &mut cues, &mut ups);
+        }
+        assert_eq!((w.item, crate::settings::client().pack_memory), (PACK_MEMORY, 512), "Pack Memory's right side");
+        go(&mut w, &vui, &mut o, "Display");
+        assert_eq!(w.lead(), 0, "no other page moves");
+        crate::settings::testing::reset(false);
     }
 
     /// Slow in Background (petition 1634): On by default (since 2026-12-08),

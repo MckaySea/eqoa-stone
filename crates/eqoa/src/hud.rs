@@ -989,7 +989,7 @@ impl Hud {
             let skinned = crate::settings::pc_mode() && crate::skin::menus::ready(ui);
             if let Some(icon) = s.finder.filter(|_| !skinned) {
                 crate::groupfinder::draw_icon(vui, ui, icon);
-                self.note(ui, crate::groupfinder::icon_rect(), Pick::GroupFinder);
+                self.note(ui, crate::groupfinder::icon_rect(crate::settings::minimap_scroll()), Pick::GroupFinder);
             }
             // the Stone theme's compass on its corner (`skin`)
             // no part of what the piece covers: its rectangle is the map's, whose
@@ -1029,7 +1029,7 @@ impl Hud {
             };
             (m, crate::dpsmeter::panel(m, crate::dpsmeter::room(m.most_rows, quests, faction, placed(Piece::Meter) != [0.0; 2] && apart(Piece::Quests))))
         });
-        let under = |p: Piece| meter.as_ref().filter(|_| !apart(p)).map_or(col[3], |(_, p)| p.rect[1] - crate::dpsmeter::GAP);
+        let under = |p: Piece| meter.as_ref().filter(|_| !apart(p)).map_or(col[3], |(_, at)| crate::dpsmeter::foot_over(p, at, b)); // Stone UI (hook): p.rect[1] - GAP for the game's
         // the faction tracker (`factiontrack`) on what is left, the quest
         // tracker over it
         let faction = s.faction.as_ref().map(|f| (f, crate::factiontrack::panel(f, under(Piece::Faction))));
@@ -1054,6 +1054,7 @@ impl Hud {
                 self.note(ui, filter, Pick::Meter(crate::dpsmeter::Hit::HideMercs));
             }
             self.note(ui, p.rows, Pick::Meter(crate::dpsmeter::Hit::Rows));
+            for (at, d) in &p.does { self.note(ui, *at, Pick::Meter(crate::dpsmeter::Hit::Own(*d))); } // Stone UI (hook)
             let (a, b) = (ui.ui.placed([p.rect[0] as f32, p.rect[1] as f32]), ui.ui.placed([p.rect[2] as f32, p.rect[3] as f32]));
             self.meter_panel = Some(([a[0], a[1], b[0], b[1]], p.shown.len(), p.room));
             crate::hudlayout::end(ui.ui, mark);
@@ -1114,11 +1115,13 @@ impl Hud {
             vui.fill_rectangle(ui, [[ax, ay], [bx, by]], edge);
         }
         let line = vui.font_height(ui);
-        let fits = |ui: &mut UiRaster, s: &str| vui.string_width(ui, &wide(s)) <= w - 6;
+        // in the language before it is parted and cut, and drawn as it is then
+        let label = lang::text(&t.label);
+        let fits = |ui: &mut UiRaster, s: &str| lang::plain(|| vui.string_width(ui, &wide(s))) <= w - 6;
         // whole on one line, else over two where there is room for them
-        let mut lines = vec![t.label.clone()];
-        if h >= 2 * line && !fits(ui, &t.label)
-            && let Some((a, b)) = t.label.match_indices(' ').map(|(i, _)| (&t.label[..i], &t.label[i + 1..])).min_by_key(|(a, b)| a.len().max(b.len()))
+        let mut lines = vec![label.to_string()];
+        if h >= 2 * line && !fits(ui, &label)
+            && let Some((a, b)) = label.match_indices(' ').map(|(i, _)| (&label[..i], &label[i + 1..])).min_by_key(|(a, b)| a.len().max(b.len()))
         {
             lines = vec![a.to_string(), b.to_string()];
         }
@@ -1133,7 +1136,7 @@ impl Hud {
                 if s.len() <= 3 { break; }
             }
             let at = y + h / 2 - (n - 1) * line / 2 + i as i32 * line;
-            vui.draw_centered_string_ex(ui, &wide(&s), x + w / 2, at, [1.0, 1.0, 1.0, a], 0, true);
+            lang::plain(|| vui.draw_centered_string_ex(ui, &wide(&s), x + w / 2, at, [1.0, 1.0, 1.0, a], 0, true));
         }
         self.note(ui, [x, y, x + w, y + h], Pick::OneHand(t.press));
     }
@@ -1203,7 +1206,7 @@ impl Hud {
             let wide_all = ACROSS as i32 * (W + GAP) - GAP;
             let (x, y) = (320 - wide_all / 2, 130);
             vui.fill_rectangle(ui, [[x - 8, y - 30], [x + wide_all + 8, y + 3 * (H + GAP) + 2]], [0.0, 0.0, 0.0, 0.7]);
-            vui.draw_centered_string_ex(ui, &wide(&m.title), 320, y - 14, [1.0, 1.0, 1.0, 1.0], 0, true);
+            lang::plain(|| vui.draw_centered_string_ex(ui, &wide(&m.title), 320, y - 14, [1.0, 1.0, 1.0, 1.0], 0, true));
             for (i, t) in m.tiles.iter().enumerate() {
                 let r = [x + (i % ACROSS) as i32 * (W + GAP), y + (i / ACROSS) as i32 * (H + GAP), W, H];
                 match t {

@@ -79,7 +79,7 @@ mod unit;
 pub mod window;
 mod world;
 
-pub(crate) use unit::class_emblem;
+pub(crate) use unit::{class_emblem, crest as unit_crest};
 pub use unit::{click, group, pet, player, target};
 #[cfg(test)]
 pub use unit::expand_party_buffs;

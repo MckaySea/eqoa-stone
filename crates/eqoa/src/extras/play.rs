@@ -836,6 +836,7 @@ impl Play {
     pub(super) fn step_low_health(&mut self) {
         self.step_temper();
         self.step_xp();
+        self.step_meter();
         self.step_prices();
         let now = self.session.now() as i64;
         let (hp, max) = (self.stats.stat[7], self.stats.stat[8]);

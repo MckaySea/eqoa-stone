@@ -39,6 +39,11 @@ fn hour(start: Instant) -> f32 {
 /// `VIClient::UpdateTimeOfDay` keeps it (`Session::time_of_day`: 0x0013's
 /// clock B on the local timer); else, before the server set it, `hour`'s.
 pub fn game_hour(play: Option<&crate::play::Play>, start: Instant) -> f32 {
+    // night over the New Year's show while the ball drops (`newyear`)
+    crate::newyear::hour(play, clock_hour(play, start))
+}
+
+fn clock_hour(play: Option<&crate::play::Play>, start: Instant) -> f32 {
     // the GM's day-night entry stopped `UpdateTimeOfDay` (`adminplay`)
     if std::env::var_os("EQOA_HOUR").is_none()
         && let Some(h) = play.and_then(|p| p.frozen_hour())
@@ -81,13 +86,15 @@ pub fn lit(
     if let Some(flash) = weather.as_deref_mut().and_then(|w| w.lightning()) {
         (sun, dir) = tod.flash(&sun, flash, outdoors);
     }
+    // Advanced Weather's strike lights the world from where it stands
+    let struck = weather.as_deref().and_then(|w| w.tempest.flash_light());
     let rgb = |c: [F<Ee>; 3]| Vec3::new(c[0].0, c[1].0, c[2].0);
     let mut v = View {
         view_proj,
         camera: Some((proj, view)),
         // the camera, which the models are drawn relative to
         eye: view.inverse().w_axis.truncate(),
-        sun_dir: Vec3::from(dir.to_array()),
+        sun_dir: struck.unwrap_or(Vec3::from(dir.to_array())),
         sun: rgb(sun),
         ambient: rgb(amb),
         fog: None,
@@ -128,6 +135,10 @@ pub fn lit(
             // replaces (none, with the Extended page's Fog off: a fog as far
             // as the sky's) to the storm's, never farther than that one
             let (n0, f0, c0) = v.fog.unwrap_or((crate::fog::SKY_FAR, crate::fog::SKY_FAR, wc));
+            // none of the clear night's violet in it, nor in the sun's light
+            let veiled = |c: Vec3| Vec3::from(crate::weather_zones::veiled(c.into(), f.color, f.look));
+            let c0 = veiled(c0);
+            v.sun = veiled(v.sun);
             let (n1, f1) = (n0.min(near), f0.min(far));
             v.fog = Some((n0 + (n1 - n0) * f.look, f0 + (f1 - f0) * f.look, c0.lerp(wc, f.intensity)));
             // the far plane in to the storm's fog (`fog::set_storm_far`)
@@ -140,12 +151,17 @@ pub fn lit(
             // past the far plane, and the distance fog leaves it be
             v.sky_fog = f.sky;
         }
+        // Advanced Weather's air stops at a liquid's surface
+        if let Some(w) = weather.as_deref_mut() {
+            w.tempest.under = crate::weather_zones::in_liquid(flags);
+        }
         let mut c = tod.sky(hour, o, b);
         // the sky (the dome's colour and the clear) toward the storm's by its
         // sand and whiteout
         if let Some((f, _)) = storm {
+            let own = crate::weather_zones::veiled(c.map(|v| v as f32), f.color, f.look);
             for i in 0..3 {
-                c[i] = (c[i] as f32 + (f.color[i] * 255.0 - c[i] as f32) * f.sky).round().clamp(0.0, 255.0) as u8;
+                c[i] = (own[i] + (f.color[i] * 255.0 - own[i]) * f.sky).round().clamp(0.0, 255.0) as u8;
             }
         }
         v.clear = Vec3::new(c[0] as f32, c[1] as f32, c[2] as f32) / 255.0;
@@ -1492,6 +1508,7 @@ pub fn shot_with(
             crate::sky::update(&mut renderer, &device, &queue, &mut gpu, at, f, &textures);
         }
         view = frame.0;
+        storm_to(&mut renderer, Some(&mut weather), &view);
         // the last frame's bolts lit by the shot's lights, its trails unlit
         // after them (`spells::light_bolts`)
         crate::spells::light_bolts(&mut shot_bolts, &view, fx.as_ref().map_or(Vec3::ZERO, |f| f.raster_normal()));
@@ -1545,8 +1562,8 @@ pub fn shot_with(
                     vec![crate::flora::Mover { at: [at.x.0, at.y.0, at.z.0], reach: 1.2 }]
                 }
             };
-            let drawn = fl.frame(&mut walker.scene, &vi::vect::Vect3::of(shot_eye.x, shot_eye.y, shot_eye.z), view.view_proj, &movers);
-            fl.upload(&mut renderer, &device, &queue, lib, &walker.scene, &drawn);
+            fl.frame(&mut walker.scene, &vi::vect::Vect3::of(shot_eye.x, shot_eye.y, shot_eye.z), view.view_proj, &movers, true);
+            fl.upload(&mut renderer, &device, &queue, lib, &walker.scene);
             eprintln!("{}", fl.describe());
         }
         // the characters' blob shadows at the shot's camera (`shadows`),
@@ -2312,10 +2329,41 @@ fn image_finish(r: &mut render::Renderer, world: bool) {
     render::set_anisotropy(c.texture_filtering);
     render::set_hdr(c.hdr_lighting);
     r.material_detail = world && c.material_detail;
-    if !world || !c.wet_surfaces {
+    // Advanced Weather soaks the ground itself (`render::tempest`)
+    if !world || !c.wet_surfaces || crate::tempest::on() {
         r.wetness = 0.0;
     }
     r.curve.finish.set(world && c.edge_smoothing, if world { c.glow } else { render::finish::GlowLook::Off });
+    // and a glass of New Year's champagne (`newyear`)
+    r.curve.finish.woozy = if world { crate::newyear::woozy(c.screen_shake) } else { None };
+}
+
+/// What a page's WebGL2 refused of the lighting and the weather since last
+/// asked: said, and left off (`Renderer::refusals`).
+fn say_refusals(r: &mut Renderer) {
+    for r in r.refusals() {
+        crate::say(&format!("lighting refused by the browser's WebGL2: {r}"));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let (what, why) = r.split_once(": ").unwrap_or((r.as_str(), ""));
+            crate::web::problem(
+                "lighting",
+                &format!("{what} left off: this browser's graphics (WebGL2) would not take it ({why}). The rest of the game draws as before."),
+            );
+        }
+    }
+}
+
+/// Advanced Weather (`tempest`) for the frame `view`: the storm and the
+/// shelter map to the renderer, or none.
+fn storm_to(r: &mut Renderer, weather: Option<&mut crate::weather::Weather>, view: &View) {
+    let storm = weather.as_deref().and_then(|w| w.tempest.storm(view));
+    if storm.is_some()
+        && let Some(cells) = weather.and_then(|w| w.tempest.shelter.take_new(r.tempest.unsheltered()))
+    {
+        r.tempest.set_shelter(cells);
+    }
+    r.tempest.set(storm);
 }
 
 /// The options' Ambient Occlusion, unless `EQOA_AO` (in a page, `?ao=`)
@@ -2389,21 +2437,29 @@ fn draw_world(
     // the effect volumes' fans, then the particles over them,
     // all in the scene (the Brightness curve takes them too)
     let finishing = r.curve.finishing();
+    let stormy = w.world && r.tempest.over_plates();
     if w.world {
         r.draw_fans(device, queue, enc, t.color, t.depth, view);
         // the name plates where VIScene::Render draws them: the
         // particles and the rest after, over them; with Edge
         // Smoothing or Glow after their passes, over the
         // particles, so a name is neither blurred nor glows
-        if !finishing && plates {
+        if !finishing && !stormy && plates {
             r.draw_plates(device, enc, t.color, t.depth, t.size);
         }
     }
     if let Some(c) = &billboards {
         r.draw_billboards_and_shadows(device, queue, enc, t.color, t.depth, c.view, c.proj, w.batches, w.textures, view);
     }
-    if finishing {
+    // Advanced Weather's air, and past Edge Smoothing what falls in it
+    if stormy {
+        r.draw_tempest(enc, t.color, t.depth);
+    }
+    if finishing || stormy {
         r.curve.finish_scene(queue, enc);
+        if stormy {
+            r.draw_tempest_drops(enc, t.color, t.depth);
+        }
         if plates {
             r.draw_plates(device, enc, t.color, t.depth, t.size);
         }
@@ -7490,7 +7546,7 @@ impl ApplicationHandler for App {
         #[cfg(target_os = "android")]
         if self.host.is_some() && crate::discs::unsettled() && !self.android.disc_asked {
             self.android.disc_asked = true;
-            crate::android::pick_disc(crate::discs::note().as_deref());
+            crate::android::pick_disc(crate::discs::note().map(|n| crate::discs::shown(&n)).as_deref());
         }
         if let Some(p) = self.pending.take() {
             let window = Arc::new(el.create_window(p.attrs).expect("window"));
@@ -7962,11 +8018,11 @@ impl App {
             crate::discs::Verdict::Ask(line) => {
                 crate::say(&line);
                 self.android.disc_asking = Some(path);
-                crate::android::confirm_disc(&format!("{line}\n\nPlay with it anyway?"));
+                crate::android::confirm_disc(&crate::discs::shown(&format!("{line}\n\nPlay with it anyway?")));
             }
             crate::discs::Verdict::Refuse(line) => {
                 crate::say(&line);
-                crate::android::pick_disc(Some(&line));
+                crate::android::pick_disc(Some(&crate::discs::shown(&line)));
             }
         }
     }
@@ -9344,8 +9400,10 @@ impl App {
                     let ready = g.renderer.programs_ready(
                         &g.device,
                         &g.queue,
-                        render::ahead::Want { lit: dynamic, sun: sun_shadows, points: light_shadows, traced: ray_tracing && g.renderer.ray_traceable(), gi: traced, reflect, water },
+                        render::ahead::Want { lit: dynamic, sun: sun_shadows, points: light_shadows, traced: ray_tracing && g.renderer.ray_traceable(), gi: traced, reflect, water, storm: crate::tempest::asked() && !crate::vr::on() },
                     );
+                    // Advanced Weather's too: the game's own weather until then
+                    g.renderer.tempest.programs = ready;
                     if ready
                         && (g.renderer.dynamic_lighting() != dynamic
                             || g.renderer.sun_shadows() != sun_shadows
@@ -9354,7 +9412,7 @@ impl App {
                             || g.renderer.traced_light_set() != traced
                             || g.renderer.traced_reflections_set() != reflect)
                     {
-                        let set_up = Instant::now();
+                        let (set_up, compiled) = (Instant::now(), render::ahead::compiled());
                         crate::freeze::doing("the lighting's drawing programs made");
                         g.renderer.set_traced_light(&g.device, traced);
                         g.renderer.set_traced_reflections(&g.device, reflect);
@@ -9362,22 +9420,13 @@ impl App {
                         g.renderer.set_light_shadows(&g.device, light_shadows);
                         g.renderer.set_ray_tracing(&g.device, ray_tracing);
                         g.renderer.set_dynamic_lighting(&g.device, dynamic);
+                        let zones = Instant::now();
                         if let Some(s) = streamer.as_mut() {
+                            crate::freeze::doing("the zones recorded for the lighting");
                             s.relight(&g.renderer, &g.device);
                         }
-                        // what a page's WebGL2 refused of them: said, and
-                        // left off (`Renderer::refusals`)
-                        for r in g.renderer.refusals() {
-                            crate::say(&format!("lighting refused by the browser's WebGL2: {r}"));
-                            #[cfg(target_arch = "wasm32")]
-                            {
-                                let (what, why) = r.split_once(": ").unwrap_or((r.as_str(), ""));
-                                crate::web::problem(
-                                    "lighting",
-                                    &format!("{what} left off: this browser's graphics (WebGL2) would not take it ({why}). The rest of the game draws as before."),
-                                );
-                            }
-                        }
+                        let zones = zones.elapsed();
+                        say_refusals(&mut g.renderer);
                         if let Some(f) = g.renderer.light_shadow_filter().filter(|_| light_shadows && dynamic) {
                             crate::say(&format!("light shadows' filter: {f:?}"));
                         }
@@ -9392,7 +9441,7 @@ impl App {
                             (true, false, true) => "on, NOT made",
                         };
                         crate::say(&format!(
-                            "lighting: Dynamic Lighting {}, Sun Shadows {}, Light Shadows {}, Ray Tracing {}, Traced Light {}, Traced Reflections {} ({:?}, {}; {:.0?} to set up)",
+                            "lighting: Dynamic Lighting {}, Sun Shadows {}, Light Shadows {}, Ray Tracing {}, Traced Light {}, Traced Reflections {} ({:?}, {}; {:.0?} to set up, {zones:.0?} of it the zones; {} programs compiled on it)",
                             if dynamic { "on" } else { "off" },
                             made(sun_shadows, g.renderer.sun_shadow_drawn().is_some()),
                             // traced (Ray Tracing with Sun Shadows traced): no map
@@ -9419,6 +9468,7 @@ impl App {
                             render::device_info(&g.device).backend,
                             render::device_info(&g.device).name,
                             set_up.elapsed(),
+                            render::ahead::compiled() - compiled,
                         ));
                     }
                     // the particles' blend as the options have it (Particles:
@@ -9494,6 +9544,8 @@ impl App {
                         if let Some(p) = play.as_mut() {
                             p.weather_fog = crate::weather_zones::fog(&wx.regional, game_hour(Some(&*p), clock)).map(|f| (f.near, f.far, f.look));
                         }
+                        // Advanced Weather's shelter is asked of the zones: none yet
+                        wx.tempest.loading = play.as_ref().is_some_and(|p| p.loading());
                         wx.frame(&mut w.scene, sound.as_mut(), &w.eye, &e, now, game_hour(play.as_ref(), clock));
                     }
                     g.renderer.wetness = weather.as_ref().map_or(0.0, |wx| wx.wetness());
@@ -9687,8 +9739,8 @@ impl App {
                             } else {
                                 Vec::new()
                             };
-                            let drawn = fl.frame(&mut w.scene, &w.eye.position, proj * v, &movers);
-                            fl.upload(&mut g.renderer, &g.device, &g.queue, lib, &w.scene, &drawn);
+                            fl.frame(&mut w.scene, &w.eye.position, proj * v, &movers, false);
+                            fl.upload(&mut g.renderer, &g.device, &g.queue, lib, &w.scene);
                         } else {
                             fl.clear();
                         }
@@ -9922,6 +9974,8 @@ impl App {
                 let rig = rig.filter(|_| loading.is_none());
                 if rig.is_some() {
                     g.renderer.curve.finish.set(false, render::finish::GlowLook::Off);
+                    // nor the champagne: a headset's view never sways
+                    g.renderer.curve.finish.woozy = None;
                 }
                 // its Texture Pack Memory: a pack's budget from the next
                 // texture made (`render::packmem`)
@@ -9935,6 +9989,16 @@ impl App {
                 // the ground fog a PS2 frame keeps reads the frame: a target
                 // that cannot be copied (a page's canvas) draws the scene in
                 // the curve's texture (`render::fog16`)
+                // (and Advanced Weather's ground: the storm set first; its
+                // passes made under the loading screen)
+                if crate::tempest::on() && g.renderer.tempest.programs {
+                    g.renderer.warm_tempest(&g.device, &g.queue);
+                    say_refusals(&mut g.renderer);
+                }
+                // refused, not compiled yet, or drawn for two eyes, which its
+                // passes are not made for: the game's own weather
+                crate::tempest::set_refused(g.renderer.tempest_refused() || !g.renderer.tempest.programs || rig.is_some());
+                storm_to(&mut g.renderer, self.weather.as_mut().filter(|_| loading.is_none()), &view);
                 if loading.is_none() && rig.is_none() {
                     g.renderer.read_frame_through(&f.color);
                 } else {
@@ -9957,6 +10021,10 @@ impl App {
                 // recorded again where that, or the option, changed them
                 if loading.is_none() {
                     g.renderer.prepare_water(&g.device, st, &f.depth);
+                }
+                // Advanced Weather's passes readied for it (`tempest`)
+                if loading.is_none() && rig.is_none() {
+                    g.renderer.prepare_tempest(&g.device, &g.queue, &f, st);
                 }
                 if let Some(s) = self.streamer.as_mut() {
                     s.rewater(&g.renderer, &g.device);
@@ -10440,7 +10508,7 @@ fn programs_wanted(r: &Renderer, device: &render::wgpu::Device) -> render::ahead
     let apple = shadows_refused(i.backend, &i.name);
     let (sun, points, vr) = (c.sun_shadows && !apple, c.light_shadows && !apple, crate::vr::on());
     let traced = crate::vr::traces(c.ray_tracing, sun || points, r.ray_traceable()) && !apple && r.ray_traceable();
-    render::ahead::Want { lit: c.dynamic_lighting, sun, points, traced, gi: traced_gi().filter(|_| traced && !vr), reflect: traced_reflect() && traced && !vr, water: c.improved_water && !vr }
+    render::ahead::Want { lit: c.dynamic_lighting, sun, points, traced, gi: traced_gi().filter(|_| traced && !vr), reflect: traced_reflect() && traced && !vr, water: c.improved_water && !vr, storm: crate::tempest::asked() && !vr }
 }
 
 /// Whether the player was told `shadows_refused` (once a run).

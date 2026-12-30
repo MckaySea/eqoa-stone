@@ -462,7 +462,7 @@ impl Play {
             (!text.is_empty()).then_some(Entry { text, dim, key, msg: e.msg, id: e.id })
         };
         // a menu's own entries, then each menu in it under its name
-        fn open(menus: &crate::client_image::Menus, m: usize, trail: &str, depth: usize, entry: &dyn Fn(&crate::client_image::MenuEntry) -> Option<Entry>, out: &mut Vec<Section>) {
+        fn open(menus: &crate::client_image::Menus, m: usize, trail: &str, depth: usize, entry: &dyn Fn(&crate::client_image::MenuEntry) -> Option<Entry>, seen: &mut Vec<usize>, out: &mut Vec<Section>) {
             let Some(menu) = menus.list.get(m).filter(|_| depth < 6) else { return };
             let mut own: Vec<Entry> = menu.entries.iter().filter(|e| e.msg != 0).filter_map(entry).collect();
             // the experience tracker's, after the factions'
@@ -474,8 +474,13 @@ impl Play {
             }
             for e in menu.entries.iter().filter(|e| e.msg == 0) {
                 if let (Some(sub), Some(t)) = (e.sub, entry(e)) {
+                    // the leader's Loot Rules are in Group and in its Raid too: once is enough here
+                    if crate::startmenu::own_entry(e) && seen.contains(&sub) {
+                        continue;
+                    }
+                    seen.push(sub);
                     let name = if depth == 0 { t.text } else { format!("{trail} \u{203a} {}", t.text) };
-                    open(menus, sub, &name, depth + 1, entry, out);
+                    open(menus, sub, &name, depth + 1, entry, seen, out);
                 }
             }
         }
@@ -488,7 +493,7 @@ impl Play {
                     (escape::OPTIONS | escape::QUIT, _) => None,
                     (0, Some(sub)) => {
                         let mut sections = Vec::new();
-                        open(menus, sub, &t.text, 0, &entry, &mut sections);
+                        open(menus, sub, &t.text, 0, &entry, &mut Vec::new(), &mut sections);
                         Some(Row::Category(t.text, sections))
                     }
                     (0, None) => None,

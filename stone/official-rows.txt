@@ -291,3 +291,5 @@
 550 View Lock
 551 Voice Commands
 533 Fill Window
+540 Advanced Weather
+344 Group Finder Button

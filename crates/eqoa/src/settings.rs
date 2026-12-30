@@ -864,10 +864,10 @@ pub mod transfer {
     /// (a phone never gets a gaming PC's shadows, nor a card that cannot
     /// trace rays another's Ray Tracing). Display is the window's, not
     /// client.opt's; Texture Folder and Rebuild Pack Cache keep nothing.
-    pub const GRAPHICS_KEYS: [&str; 53] = [
+    pub const GRAPHICS_KEYS: [&str; 54] = [
         "lod", "brightness", "max_brightness", "saturation", "frame_rate", "show_fps", "vsync", "texture_filtering", "edge_smoothing", "fov",
         "fog", "world_distance", "mipmaps", "flora", "environment", "ground_fog", "art", "improved_water", "character_reflections", "improved_sky", "weather",
-        "terrain_blending", "procedural_grass", "wet_surfaces",
+        "terrain_blending", "procedural_grass", "wet_surfaces", "advanced_weather",
         "foliage_density", "foliage_reacts", "foliage_distance",
         "dynamic_lighting", "personal_light", "sun_shadows", "light_shadows", "shadow_distance", "ambient_occlusion", "hdr_lighting", "material_detail", "glow", "spell_effects", "particles",
         "ray_tracing", "traced_light", "dark_places", "traced_reflections",
@@ -901,7 +901,7 @@ pub mod transfer {
                 lod: d.lod, brightness: d.brightness, max_brightness: d.max_brightness, saturation: d.saturation, frame_rate: d.frame_rate, show_fps: d.show_fps, vsync: d.vsync,
                 texture_filtering: d.texture_filtering, edge_smoothing: d.edge_smoothing, fov: d.fov,
                 fog: d.fog, world_distance: d.world_distance, mipmaps: d.mipmaps, flora: d.flora, environment: d.environment, ps2_fog: d.ps2_fog, art: d.art, improved_water: d.improved_water, character_reflections: d.character_reflections, improved_sky: d.improved_sky, weather: d.weather,
-                terrain_blending: d.terrain_blending, procedural_grass: d.procedural_grass, wet_surfaces: d.wet_surfaces,
+                terrain_blending: d.terrain_blending, procedural_grass: d.procedural_grass, wet_surfaces: d.wet_surfaces, advanced_weather: d.advanced_weather,
                 foliage_density: d.foliage_density, foliage_reacts: d.foliage_reacts, foliage_distance: d.foliage_distance,
                 dynamic_lighting: d.dynamic_lighting, personal_light: d.personal_light, sun_shadows: d.sun_shadows, light_shadows: d.light_shadows, shadow_distance: d.shadow_distance,
                 ambient_occlusion: d.ambient_occlusion, hdr_lighting: d.hdr_lighting, material_detail: d.material_detail, glow: d.glow, spell_effects: d.spell_effects, ps2_particles: d.ps2_particles,
@@ -2219,6 +2219,10 @@ pub struct ClientOptions {
     /// and its bottom (`map::mini::draw_scroll`); off, the window's frame it
     /// had before.
     pub minimap_scroll: bool,
+    /// Group Finder Button (the owner, 2026-12-28: "add a toggle to hide it";
+    /// on by default): the group finder's icon in the minimap's corner
+    /// (`groupfinder::draw_icon`). Off, Community > Group Finder still opens it.
+    pub finder_button: bool,
     /// Map Pointer (petition 1848; the owner: "add as a toggle"): what the
     /// player's dart on the minimap and the map turns with, Facing (the way
     /// the character faces, as it always was; the default) or Camera (the
@@ -2439,6 +2443,10 @@ pub struct ClientOptions {
     pub terrain_blending: bool,
     pub procedural_grass: bool,
     pub wet_surfaces: bool,
+    /// Advanced Weather (Extended > Graphics > Effects, 2026-12-26;
+    /// `tempest`): 0 off, the game's fog and drops; 1 on, the storm on the
+    /// ground and through the air; 2 Ultra, more of each.
+    pub advanced_weather: u8,
     /// Sun Shadows (Extended > Lighting, 2026-11-08): on, and with Dynamic
     /// Lighting on, the sun's light stopped by what stands between a surface
     /// and the sun, walls, roofs, trees, characters and hills casting
@@ -2893,6 +2901,7 @@ impl Default for ClientOptions {
             minimap_here: false,
             item_links_here: false,
             minimap_scroll: true,
+            finder_button: true,
             map_pointer: crate::map::Pointer::Facing,
             map_markers: true,
             map_towns: true,
@@ -2937,6 +2946,7 @@ impl Default for ClientOptions {
             terrain_blending: false,
             procedural_grass: false,
             wet_surfaces: false,
+            advanced_weather: 0,
             sun_shadows: false,
             light_shadows: false,
             ray_tracing: false,
@@ -3379,6 +3389,7 @@ impl ClientOptions {
             (self.map, "map"),
             (self.minimap, "minimap"),
             (self.minimap_scroll, "minimap_scroll"),
+            (self.finder_button, "finder_button"),
             (self.map_markers, "map_markers"),
             (self.map_towns, "map_towns"),
             (self.town_map, "town_map"),
@@ -3526,6 +3537,11 @@ impl ClientOptions {
         }
         if self.wet_surfaces {
             s.push_str("wet_surfaces=on\n");
+        }
+        match self.advanced_weather {
+            1 => s.push_str("advanced_weather=on\n"),
+            2 => s.push_str("advanced_weather=ultra\n"),
+            _ => {}
         }
         if self.material_detail {
             s.push_str("material_detail=on\n");
@@ -3977,6 +3993,8 @@ impl ClientOptions {
                 ("item_links_here", "off") => c.item_links_here = false,
                 ("minimap_scroll", "on") => c.minimap_scroll = true,
                 ("minimap_scroll", "off") => c.minimap_scroll = false,
+                ("finder_button", "on") => c.finder_button = true,
+                ("finder_button", "off") => c.finder_button = false,
                 ("map_pointer", v) => {
                     if let Some(p) = crate::map::Pointer::from_key(v) {
                         c.map_pointer = p;
@@ -4079,6 +4097,9 @@ impl ClientOptions {
                 ("procedural_grass", "off") => c.procedural_grass = false,
                 ("wet_surfaces", "on") => c.wet_surfaces = true,
                 ("wet_surfaces", "off") => c.wet_surfaces = false,
+                ("advanced_weather", "on") => c.advanced_weather = 1,
+                ("advanced_weather", "ultra") => c.advanced_weather = 2,
+                ("advanced_weather", "off") => c.advanced_weather = 0,
                 ("material_detail", "on") => c.material_detail = true,
                 ("material_detail", "off") => c.material_detail = false,
                 ("hdr_lighting", "on") => c.hdr_lighting = true,
@@ -6649,6 +6670,21 @@ mod tests {
         }
     }
 
+    /// Advanced Weather: the same.
+    #[test]
+    fn advanced_weather_kept_only_when_on() {
+        let d = ClientOptions::default();
+        assert!(d.advanced_weather == 0 && !d.to_text().contains("advanced_weather"), "off by default, not written");
+        for (n, word) in [(1, "on"), (2, "ultra")] {
+            let on = ClientOptions { advanced_weather: n, ..Default::default() };
+            assert!(on.to_text().contains(&format!("advanced_weather={word}\n")));
+            assert_eq!(ClientOptions::from_text(&on.to_text()).advanced_weather, n);
+        }
+        for bad in ["advanced_weather=2", "advanced_weather=Ultra", "advanced_weather="] {
+            assert_eq!(ClientOptions::from_text(bad).advanced_weather, 0, "{bad}: off");
+        }
+    }
+
     /// Traced Light: off by default and not written then, its two ways kept,
     /// anything else off.
     #[test]
@@ -7520,8 +7556,8 @@ mod tests {
     #[test]
     fn the_map_and_the_quest_helper_kept_only_when_off() {
         let d = ClientOptions::default();
-        assert!(d.map && d.minimap && d.minimap_scroll && d.map_markers && d.map_towns && d.quest_helper && d.quest_markers && d.quest_tracker, "on by default");
-        for key in ["map", "minimap", "minimap_scroll", "map_markers", "map_towns", "quest_helper", "quest_markers", "quest_tracker"] {
+        assert!(d.map && d.minimap && d.minimap_scroll && d.finder_button && d.map_markers && d.map_towns && d.quest_helper && d.quest_markers && d.quest_tracker, "on by default");
+        for key in ["map", "minimap", "minimap_scroll", "finder_button", "map_markers", "map_towns", "quest_helper", "quest_markers", "quest_tracker"] {
             let off = ClientOptions::from_text(&format!("{key}=off"));
             assert_ne!(off, d, "{key}=off read");
             assert_eq!(off.to_text(), format!("lod=on\nbrightness=5\ncamera_distance=11\n{key}=off\n"), "{key}: only when off");
@@ -9336,7 +9372,7 @@ mod tests {
             fog: crate::fog::GAME + 2, world_distance: 200, mipmaps: false, flora: 50, environment: 50, ps2_fog: false, art: esf::Era::Y2002, improved_water: true, character_reflections: true, improved_sky: true, weather: 50,
             foliage_density: 2, foliage_reacts: true, foliage_distance: 200,
             dynamic_lighting: true, personal_light: false, sun_shadows: true, light_shadows: true, shadow_distance: SHADOW_DISTANCE_MAX, ambient_occlusion: true, hdr_lighting: true, material_detail: true, glow: render::finish::GlowLook::Full,
-            terrain_blending: true, procedural_grass: true, wet_surfaces: true,
+            terrain_blending: true, procedural_grass: true, wet_surfaces: true, advanced_weather: 2,
             spell_effects: SPELL_FX_DEFAULT - 8, ps2_particles: false,
             ray_tracing: true, traced_light: 2, dark_places: 1, traced_reflections: true,
             entity_slots: ENTITY_SLOTS_DEFAULT + 8, entity_view: ENTITY_VIEW_DEFAULT + 50, shadows: false, feet_on_slopes: !d.feet_on_slopes, footprints: true, were_form_armor: true,

@@ -142,7 +142,7 @@ pub(crate) fn class_emblem(class: i32) -> Option<[f32; 4]> {
 }
 
 /// The sheet's texels `t` centred on `c`, as large as `most` lets them be.
-pub(super) fn crest(r: &mut UiRaster, t: [f32; 4], c: [f32; 2], most: [f32; 2]) {
+pub(crate) fn crest(r: &mut UiRaster, t: [f32; 4], c: [f32; 2], most: [f32; 2]) {
     let Some(tex) = r.assets.surface(icon_id("sheet1")) else { return };
     let k = (most[0] / t[2]).min(most[1] / t[3]);
     let (w, h) = (t[2] * k, t[3] * k);

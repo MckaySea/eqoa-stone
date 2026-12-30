@@ -34,6 +34,22 @@ impl Play {
         true
     }
 
+    /// `/lfg`: the window up on those who want someone, over which the player puts itself on
+    /// the list. Never away, as the icon would have it.
+    pub(super) fn finder_looking(&mut self) -> bool {
+        if !self.floats_on() || !self.session.group_finder {
+            return false;
+        }
+        if !self.floats.is_open(Win::Finder) {
+            self.finder_popup();
+        } else if self.floats.open.last() != Some(&Win::Finder) {
+            self.floats.raise(Win::Finder);
+            self.cues.push(Cue::Ui(13));
+        }
+        self.floats.grouper.go(FIND);
+        true
+    }
+
     /// Each frame: the server told as the window comes and goes, whatever took it away,
     /// and what was changed sent once the player is done with it.
     pub(super) fn step_grouper(&mut self) {

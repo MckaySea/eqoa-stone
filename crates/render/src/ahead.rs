@@ -1,26 +1,24 @@
-//! Dynamic Lighting's, the shadows' and Improved Water's drawing programs
-//! (their pipelines), compiled before a frame needs them, on a thread of
+//! Dynamic Lighting's, the shadows', Improved Water's and Advanced Weather's
+//! drawing programs (their pipelines), compiled before a frame needs them, on a thread of
 //! their own.
 //!
 //! A driver compiles a pipeline the first time it sees it, and these are the
 //! large ones: 6 to 13 s on the frame's thread as a player came into the
 //! world, the window dead meanwhile (Slagbreath 7601, 7685, 7686), again
 //! after every update that changed a shader and with every new driver. So
-//! the same pipelines are made here first, over maps of no size, and thrown
-//! away: the game's pipeline cache (`pipecache`) keeps what the driver
-//! compiled, and the renderer then makes its own out of it in a moment. Until
-//! they are there the world is drawn as it was, and what the options ask for
-//! comes on by itself.
+//! the same pipelines are made here first, over maps of no size, and kept for
+//! the renderer (`kept`), whose own makers then find them made. Until they are
+//! there the world is drawn as it was, and what the options ask for comes on
+//! by itself.
 //!
-//! - Natively, and only with the pipeline cache open for the device
-//!   (Vulkan): without it nothing says that the second making is quick, so
-//!   `Renderer::programs_ready` is true at once and the frame makes them, as
-//!   it did.
+//! - Natively, on Vulkan, DirectX 12 and Metal (`off_the_frame`). GL has one
+//!   context, which the frame would wait for as long as the driver compiles:
+//!   there `Renderer::programs_ready` is true at once and the frame makes
+//!   them, as it did.
 //! - The thread runs the renderer's own makers (`lit::Lit::new`,
 //!   `sunshadow::Sun::new`, `lightshadow::Points::new`, `water`'s), so the
-//!   pipelines are the same to the byte; `dry` has them make their maps and
-//!   tables small. A test holds that the renderer's own then add nothing to
-//!   the cache.
+//!   pipelines are the same; `dry` has them make their maps and tables small.
+//!   A test holds that the renderer then has none compiled.
 //! - Traced Light and Traced Reflections are the program's (`rt::gi`,
 //!   `rt::reflect`), and this thread can be ahead of the frame that sets
 //!   them: on it they answer as `Want` has them (`asked`).
@@ -44,6 +42,8 @@ pub struct Want {
     pub reflect: bool,
     /// Improved Water.
     pub water: bool,
+    /// Advanced Weather, through whichever sun there is.
+    pub storm: bool,
 }
 
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))] // a page makes none ahead
@@ -53,7 +53,7 @@ impl Want {
     fn drawn(self) -> Want {
         let sun = self.lit && self.sun;
         let traced = sun && self.traced;
-        Want { lit: self.lit, sun, points: self.lit && self.points, traced, gi: self.gi.filter(|_| traced), reflect: traced && self.water && self.reflect, water: self.water }
+        Want { lit: self.lit, sun, points: self.lit && self.points, traced, gi: self.gi.filter(|_| traced), reflect: traced && self.water && self.reflect, water: self.water, storm: self.storm }
     }
 
     /// Whether what was made for it holds every program `o` takes (`drawn`,
@@ -67,9 +67,17 @@ impl Want {
         };
         (!o.lit || self.lit)
             && (!o.water || self.water)
+            // (its light is the sun's: none, the maps' or the rays')
+            && (!o.storm || self.storm && (!o.sun || self.sun && self.traced == o.traced))
             && (!o.sun || self.sun && self.traced == o.traced && gi && self.reflect == o.reflect)
             && (!o.points || o.traced || self.points && !self.traced)
     }
+}
+
+/// How many of these pipelines (`kept`) the calling thread has had the driver
+/// compile: none for one that was handed over.
+pub fn compiled() -> u32 {
+    crate::kept::compiled()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -86,6 +94,9 @@ pub(crate) use page::{asked, dry, Ahead};
 mod page {
     #[derive(Default)]
     pub(crate) struct Ahead;
+    impl Ahead {
+        pub(crate) fn lend(&self) {}
+    }
     pub(crate) fn dry() -> bool {
         false
     }
@@ -106,7 +117,8 @@ impl crate::Renderer {
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::Want;
-    use crate::{lightshadow, lit, pipecache, sunshadow, water};
+    use crate::kept::{Hand, Keep, Lent};
+    use crate::{lightshadow, lit, sunshadow, tempest, water};
     use std::cell::Cell;
     use std::future::Future;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -141,6 +153,8 @@ mod native {
     pub(crate) struct Ahead {
         made: Vec<Want>,
         job: Option<Job>,
+        /// the pipelines themselves
+        keep: Keep,
     }
 
     struct Job {
@@ -149,6 +163,13 @@ mod native {
         /// renderer is gone)
         stop: Arc<AtomicBool>,
         over: Arc<AtomicBool>,
+    }
+
+    impl Ahead {
+        /// What it holds is found by what this thread makes meanwhile.
+        pub(crate) fn lend(&self) -> Lent {
+            self.keep.lend()
+        }
     }
 
     impl Drop for Ahead {
@@ -178,17 +199,23 @@ mod native {
         format: wgpu::TextureFormat,
     }
 
+    /// Whether the device's pipelines are compiled off the frame's thread: not
+    /// GL's (the module's doc).
+    fn off_the_frame(device: &wgpu::Device) -> bool {
+        use wgpu::Backend::{Dx12, Metal, Vulkan};
+        matches!(crate::device_info(device).backend, Vulkan | Dx12 | Metal)
+    }
+
     impl crate::Renderer {
         /// Whether `want`'s programs are compiled (`ahead`), so that
         /// `set_dynamic_lighting`, `set_water` and the rest take a moment. The
         /// first time it is asked for something new it has them compiled on a
         /// thread, and is `false` until they are; asked for something else
         /// meanwhile, that thread stops at its next step and the new is begun.
-        /// Always `true` where the driver's work cannot be kept
-        /// (`pipecache::keeps`): the frame makes them then.
+        /// Always `true` where none are made off the frame (`off_the_frame`).
         pub fn programs_ready(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, want: Want) -> bool {
             let want = want.drawn();
-            if !want.lit && !want.water || !pipecache::keeps(device) {
+            if !want.lit && !want.water && !want.storm || !off_the_frame(device) {
                 return true;
             }
             if let Some(j) = self.ahead.job.take_if(|j| j.over.load(Ordering::Acquire)) {
@@ -215,10 +242,11 @@ mod native {
             let (stop, over) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
             AT_WORK.fetch_add(1, Ordering::AcqRel);
             let (at_work, stopped) = (AtWork(over.clone()), stop.clone());
+            let hand = self.ahead.keep.hand();
             let spawned = std::thread::Builder::new().name("drawing programs".into()).stack_size(16 << 20).spawn(move || {
                 let at_work = at_work;
                 MAKING.set(Some(want));
-                make(&parts, want, &stopped);
+                make(&parts, want, &stopped, hand);
                 drop(at_work);
             });
             if spawned.is_err() {
@@ -231,11 +259,13 @@ mod native {
         }
     }
 
-    /// `want`'s pipelines made and thrown away, in the order the renderer
-    /// makes its own. What the device refuses here is only said: the
-    /// renderer's own are what counts.
-    fn make(p: &Parts, want: Want, stop: &AtomicBool) {
+    /// `want`'s pipelines made and kept for the renderer, in the order it makes
+    /// its own (what holds them is thrown away: its maps have no size). What
+    /// the device refuses here is only said, and nothing kept: the renderer
+    /// makes its own, whose refusal is what counts.
+    fn make(p: &Parts, want: Want, stop: &AtomicBool, hand: Hand) {
         let began = Instant::now();
+        hand.begin();
         let device = &p.device;
         let scopes = [wgpu::ErrorFilter::OutOfMemory, wgpu::ErrorFilter::Internal, wgpu::ErrorFilter::Validation].map(|f| device.push_error_scope(f));
         let on = || !stop.load(Ordering::Relaxed) && !ENDING.load(Ordering::Relaxed) && !crate::device_lost(device);
@@ -253,6 +283,9 @@ mod native {
                 }
             }
         }
+        if want.storm && on() {
+            tempest::Tempest::new(p.format).make(device, &p.queue, layouts, sun.as_ref());
+        }
         let whole = on();
         let mut refused = None;
         for s in scopes.into_iter().rev() {
@@ -262,8 +295,9 @@ mod native {
                 refused.get_or_insert_with(|| e.to_string().split_whitespace().collect::<Vec<_>>().join(" ").chars().take(400).collect::<String>());
             }
         }
+        hand.over(refused.is_none());
         eprintln!(
-            "graphics: the lighting's and the water's drawing programs {} ahead of their use ({:.0?}){}",
+            "graphics: the lighting's, the water's and the storms' drawing programs {} ahead of their use ({:.0?}){}",
             if whole { "compiled" } else { "left" },
             began.elapsed(),
             refused.as_ref().map(|e| format!(", refused: {e}")).unwrap_or_default()

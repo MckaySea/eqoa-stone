@@ -128,6 +128,11 @@ pub fn groups() -> Vec<(&'static str, Group)> {
     out
 }
 
+/// What stands in red over a page's rows: the official texture packs' warning.
+pub fn warning_over(lines: &[Line]) -> Option<&'static str> {
+    lines.iter().any(|l| TEXTURES.contains(&l.item)).then_some(PACK_WARNING)
+}
+
 impl WndOptions {
     /// The pointer over the window (the PC interface's hover, `Play::window_hover`):
     /// what is under it lit and selected, so one click uses it; nothing pressed.
@@ -272,6 +277,8 @@ impl WndOptions {
         }
         let text = value_text(vui, item).map_or_else(String::new, |t| String::from_utf16_lossy(&t).trim_end_matches('\0').to_string());
         match item {
+            // Off, On or Ultra: an On that is not the last of them
+            ADVANCED_WEATHER => return Control::Step(text, None),
             HUD_PROFILE => return Control::Pick(text, "Load"),
             HUD_SAVE => return Control::Pick(text, "Save"),
             PACK_REBUILD | 72 | 77 | RESET_TOUCH | 55 | pc_cursor::SYSTEM..=pc_cursor::ARROW => return armed(&text),
@@ -759,6 +766,30 @@ mod pop_tests {
         assert!(STONE_ITEMS.iter().all(|r| official_row_shown(r.0)), "its own are all there");
         let page = shown_page("Status Windows").expect("a page less a row");
         assert!(page.contains(&STAT_WINDOW) && !page.contains(&STAT_MAXES));
+    }
+
+    /// Advanced Weather is one of three, its On no tick; the Group Finder's button is one.
+    /// The texture packs' page alone has a warning over it.
+    #[test]
+    fn the_newer_official_rows_read_right() {
+        crate::settings::testing::reset(false);
+        crate::settings::set_ui_mode(true).unwrap();
+        let (vui, mut o, mut w) = (vui(), GameOptions::default(), WndOptions::default());
+        w.begin_pop(&o);
+        let (mut cues, mut ups) = (Vec::new(), Vec::new());
+        let mut read = Vec::new();
+        for _ in 0..3 {
+            read.push(w.line_of(&vui, &o, ADVANCED_WEATHER).control);
+            w.step_pop(&mut o, ADVANCED_WEATHER, 1, &mut cues, &mut ups);
+        }
+        assert_eq!(read, ["Off", "On", "Ultra"].map(|s| Control::Step(s.into(), None)));
+        assert!(crate::settings::client().finder_button && matches!(w.line_of(&vui, &o, FINDER_BUTTON).control, Control::Tick(_)));
+        w.step_pop(&mut o, FINDER_BUTTON, 1, &mut cues, &mut ups);
+        assert!(!crate::settings::client().finder_button);
+        w.undo_pop(&mut o, &mut ups);
+        let warned: Vec<String> = groups().iter().flat_map(|g| w.sections(&vui, &o, g.1)).filter(|s| warning_over(&s.1).is_some()).map(|s| s.0).collect();
+        assert!(warned.len() == 1 && warned[0].contains("Texture Packs"), "{warned:?}");
+        crate::settings::testing::reset(false);
     }
 
     /// Hover Card Size slides from 50 to 200 by fives, stops at its ends, and is put back

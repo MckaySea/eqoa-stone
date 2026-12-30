@@ -5,6 +5,198 @@ in the same push as the changes it describes. The dev release's page shows them
 (`release/notes.sh`, from `.github/workflows/dev.yml`); an edit to this file alone
 is put on the page by `.github/workflows/notes.yml`.
 
+## 2026-12-30 · No more purple storms
+
+- **Fixed: a sandstorm at night turned everything purple.** The game's clear night sky is violet, and the storm's haze
+  took that color up close. A storm's air now has the storm's own color, as dark or as bright as before.
+- **Fixed: violet patches on the ground between the drifts of snow.** Snow now covers those spots first.
+- **Fixed: dark patches flickering on distant hills in snow, sand and rain** as you moved.
+
+## 2026-12-29 · Two ranger buffs on Auto Cast, and the mouse wheel in menus
+
+- **Fixed: a click can now put Tracker's Instinct and Tracker's Wisdom on Auto Cast.** The game took these two ranger
+  buffs for tracking and refused them.
+- **Fixed: turning the mouse wheel over an open menu could also change the chat tab lying under it.**
+
+## 2026-12-29 · HD texture packs: far less graphics memory, fewer freezes
+
+- **HD texture packs take much less graphics memory, and look exactly the same.** The game no longer keeps the sharpest
+  version of textures too far away for you to see it. In Freeport, a pack eight times the game's size went from 715 MB to
+  about 130 MB compressed, and from 900 MB to about 500 MB uncompressed.
+- **Fixed: a freeze of up to two seconds as you entered the world with a pack on.** The HUD's HD pictures now come in over
+  the next moments, so you may see the game's own icons first.
+- **Fixed: players in dyed or tinted armor coming into view could freeze the game** for up to half a second for each piece.
+- **On a card with little memory, a pack stays sharp where it used to be made blurrier to fit.**
+- On Windows, reading a pack no longer competes with the game for the processor.
+
+## 2026-12-29 · Thick, far foliage without the slowdown
+
+- **Foliage Density and Foliage Distance cost far less now, and look the same.** Where plants stand thick, as round
+  Neriak's gate, they took up to a third of each frame's work on High and Ultra: now next to nothing. If you had turned
+  them down for speed, try them again. On Retail nothing changes.
+
+## 2026-12-29 · No more freeze as you come into the world
+
+- **Fixed: the game could freeze for several seconds as you came into the world**, or when you turned on a picture
+  option, the first time after an update or a new graphics driver. What Dynamic Lighting, water and weather need is now
+  made ready in the background, and they come on a moment later.
+- **The browser version says why a browser cannot run the game.** In Edge the setting "Enhance your security on the web"
+  stops it, even in a current version: the page now names it and says what to do.
+
+## 2026-12-29 · A sharper Edge Smoothing, PlayStation controllers on a Mac, and more fixes
+
+- **Edge Smoothing no longer blurs the picture.** It smooths the sides of things better than before and leaves what is
+  painted on them sharp.
+- **Fixed: on a Mac, a PlayStation controller could stop answering in the game over Bluetooth.** The game now reads it
+  itself, vibration included.
+- **Fixed: with the 2002 art on (F9), a skin color you chose showed only on the face, or not at all.** It is now on the
+  whole body there too.
+- **Fixed: a spell cast over snow could turn the whole screen white** with Dynamic Lighting on and Glow on Full. Snow no
+  longer lies on armor, either.
+- **Fixed: dwarves, gnomes, halflings, trolls and ogres leave their footprints when they run.**
+- **Fixed: a creature far away in a crowd could walk past a ledge and stand in the air.**
+- **On the map, 56 camps now name the right zone.** Sunnyvale is in Jared's Blight, around Darvar Manor.
+- **The time on a buff's icon rounds up**: a three-minute buff now starts at 3m instead of 2m.
+
+## 2026-12-29 · More of the game in Spanish and Chinese
+
+- **What the server says is translated too, in Spanish and Simplified Chinese**: fights, merchants, bankers, raids,
+  errors and command help. What players type stays as they typed it.
+- **So are the screens before the game**: the launcher and its tips, the login and character screens, the browser
+  version's page and the Android app's messages.
+- **Group Finder, One-Handed Mode and this month's other new options** are in both languages.
+- **Fixed in both: wrong words, and labels that were cut off.**
+- These are still first translations: if a line reads wrong, tell us which. The other eight languages keep the server's
+  messages in English for now.
+
+## 2026-12-29 · Group Finder: Auto join on, lowest levels first
+
+- **Find a Group now starts with the lowest level groups at the top.** The button over the list, or left and right on a
+  controller, still turns it to highest first.
+- **Auto join now starts on**, both when you look for a group and when you list your own. Turn it off to choose for
+  yourself; it stays off until you close the game.
+
+## 2026-12-29 · Texture packs keep their textures
+
+- **Fixed: with a texture pack on, armor, faces, hair and other textures could go back to the game's own**, after logging
+  out and in for one, and stay that way until you restarted the game.
+- **Fixed: with more HD textures in view than your Pack Memory holds, the game kept throwing them out and loading them
+  again.** What doesn't fit is now shown less sharp instead, and stays put.
+
+## 2026-12-29 · Skin colors that match, and spells in a snowstorm
+
+- **Fixed: a skin color you choose is now the same on the face, the neck and the body.** Before, each took it its own way,
+  so an elf's neck stood out against the chest. The dark colors keep more of the light and shadow on a face, too.
+- **Fixed: in a snowstorm and other thick weather, a spell keeps its own look** instead of turning into a big white ball
+  that hid whoever cast it. A shine on armor no longer turns white there either.
+
+## 2026-12-29 · Auto Cast, and the item text in the bank and the pack
+
+- **Fixed: Auto Cast now takes the buffs that grow with your level**: Divine Wisdom, Minor Blessing, Shadow Tunic, the
+  Endures and Growl of Battle.
+- **Fixed: Auto Cast also takes the potions that come three at a time**: Infusion, Distillation and Purification.
+- **Fixed: with the keys or a controller, the item text in the bank and the pack follows your selection** even when the
+  mouse rests over the list. Move the mouse a little and it takes over again.
+
+## 2026-12-29 · Smooth looking with R1 held, and a smooth character select
+
+- **Fixed: with R1 (or L1) held, the right stick turns your view at your display's full frame rate** instead of 30 times a
+  second. It turns just as fast as before.
+- **Fixed: character select and creation move at your display's frame rate too**: the camera going round your character, its
+  movements and the fires.
+
+## 2026-12-28 · Running straight on a controller
+
+- **Fixed: a controller no longer pulls your run to one side** when your thumb leans a little off straight up. The stick now
+  has the same room for that as a PS2 controller. Turning, diagonals and full sidesteps work as before; a light sidestep takes a slightly firmer push.
+
+## 2026-12-28 · A warning on Texture Packs
+
+- **Graphics > Texture Packs now warns you at the top, in red**, that HD texture packs cause lag. An 8 GB graphics card is
+  the recommended minimum and 12 GB is recommended; with less than 8 GB, use them at your own risk. With 12 GB or more, set
+  Pack Memory to 8 GB. The settings themselves work as before.
+
+## 2026-12-28 · Group Finder: every group in one list
+
+- **Find a Group shows every group looking for players**, each with the levels it takes. You no longer step through the
+  levels one at a time.
+- **Sort by level**, highest first or lowest first, with the button over the list, or left and right on a controller.
+- **Type `/lfg` to open the Group Finder** right on Look for group. `/lfg on` puts you on its looking for
+  group list, and `/lfg off` takes you off.
+- **Community > Group > Register still works.** Players who use it show in the Group Finder too, so groups can invite
+  them. Players in the Group Finder show in the old search.
+
+## 2026-12-28 · The Group Finder button
+
+- **The Group Finder button now looks like part of the minimap**: it is the frame's corner, with the same border, instead
+  of a grey square stuck over it. It still turns gold while you are listed.
+- **New: hide it** with **Extended > Map & Quests > Map > Group Finder Button** (on by default). Community > Group Finder
+  still opens the finder, and chat still tells you when someone asks to join.
+
+## 2026-12-28 · Loot Rules in the Group menu
+
+- **New: a group's leader sets the loot rule right from Community > Group > Loot Rules**: Free for All or Need Before Greed,
+  and Master Looter too in a raid. The rule in force has a star. It is still under Community > Group > Raid as well.
+
+## 2026-12-28 · Ready for New Year's Eve
+
+- **New: this build can draw a New Year's party at Muniel's Tea Garden in Freeport.** Nothing shows until a server turns
+  the event on. When it does: a ball comes down its rod at each US time zone's midnight, with signs that count down, big
+  fireworks, dragon breath rockets, and confetti from the Party Poppers you use on each other.
+- **Champagne makes the screen sway** for ten seconds a glass. With Screen Shake off, the picture stays still.
+
+## 2026-12-28 · Linked items, Glamours and camp levels
+
+- **Fixed: □ turns the page of a linked item** whenever its window says Page 1/2. It worked only while R2 was held.
+- **Fixed: auto-cast knows the enchanter's Glamours as buffs.** Right-click one and it is kept up; no **/autocast** needed.
+- **Camp levels on the map no longer count one stray creature:** the Pirates of Klick read 31-34 instead of 14-34. The Undead
+  Village near Darvar Manor carries its own name now, Sunnyvale, at 24-34.
+
+## 2026-12-28 · Move the spell tooltip
+
+- **New: `/hud` moves the spell tooltip**, in the PC and the Controller interface. Type **/hud**, drag the **Spell Tooltip**
+  sample where you want it, or drag a corner to resize it (50% to 200%), then press **Lock**. Every spell's description
+  then shows there. Until you move it, it stays by the spell bar. Each interface keeps its own place.
+- **The Controller interface shows spell descriptions too**: rest the mouse on a spell in the quick menu or on the
+  stacked spell bars. Pressing a button puts it away.
+
+## 2026-12-28 · Advanced Weather runs faster, and storms clear slowly
+
+- **Storms take less of your graphics card's time** at On and Ultra, and look the same, but for one thing: in heavy rain
+  you see a little less far.
+- **When a storm ends, the sky clears over about 8 seconds** instead of 2. Puddles, snow and sand still take their own time
+  to go.
+- On most computers, turning it on for the first time no longer holds the game up: the storm appears once it is ready.
+
+## 2026-12-28 · The web page brings itself up to date
+
+- **Fixed: a tab brought back from days ago could say "The client did not load"** and leave the reload to you. Such a page
+  now loads the newest version by itself.
+
+## 2026-12-28 · Advanced Weather: storms you can stand in
+
+- **New: Options > Extended > Graphics > Effects > Advanced Weather** (Off, On or Ultra; off until you turn it on).
+  Rain soaks the ground and fills puddles that ripple and mirror what stands over them. Snow and sand settle on the
+  ground and go again after. The fog drifts in banks and catches the sun, the lamps and the lightning, which now
+  strikes in forked bolts. Nothing falls under a roof, and a rainbow may follow the rain.
+- It uses the lighting you have on: Sun Shadows cut the light through the storm, and with Ray Tracing the puddles'
+  reflections are traced. It costs some frame rate while there is weather, and nothing when it is clear.
+- In a VR headset the storms are the game's own for now.
+- **To look at one now, type /weatherpreview rain** (or snow, sand, whiteout; light, moderate or heavy): a storm on your
+  own screen only, until **/weatherpreview off**. The command had answered "Unrecognized command" ever since it came; it
+  works now.
+
+## 2026-12-28 · The game wakes up with the PC
+
+- **Fixed: a PC that had slept with the game open could wake to a frozen game,** for minutes after a night, if its sound
+  had no speakers or headphones to play on when it went to sleep. The game now carries on at once.
+
+## 2026-12-28 · Shadows on snow are grey
+
+- **Fixed: Sun Shadows on snow were bright blue.** A shadow now keeps the colour of the ground round it, only darker, so
+  on snow it is grey. The same goes for every other ground that lay in a coloured shadow; where shadows looked right,
+  they look the same.
+
 ## 2026-12-28 · D turns right
 
 - **Fixed: with A/D Keys on Turn, D turned the view to the left and A to the right** in the Tether camera, unless you set
@@ -1060,11 +1252,6 @@ is put on the page by `.github/workflows/notes.yml`.
   local textures to bring out surface detail and highlights.
 - In Foliage, Procedural Grass adds swaying blades on grassy ground.
   Keep Foliage Shown above zero to see them.
-
-
-
-
-
 
 ## 2026-12-14 · Walk Through Players
 
@@ -2692,12 +2879,6 @@ All four are off unless you turn them on, and with them off the game looks exact
 - Standing still the left button looks around as before, and the right button still turns your character with the
   camera.
 
-
-
-
-
-
-
 ## 2026-11-17 · An item's stats before you auction it
 - **See an item's stats before you put it up for auction**: in the bank's auction page, press □ (Q on the
   keyboard), or click or tap the item's text, to see everything about the selected item, its stat bonuses and
@@ -2774,7 +2955,6 @@ All four are off unless you turn them on, and with them off the game looks exact
 - **Zone ambience now follows the Music volume**: the background sounds of each place (and the wind in snow and
   sandstorms) are turned down by Music Volume, not Fx Volume, so Music at 0 makes the world quiet of everything but
   its effects; Fx at 0 silences only the effects (swings, spells, the interface).
-
 
 ## 2026-11-17 · Santa's reindeer in Santa Hats
 - **Santa's reindeer can wear Santa Hats**, sitting between their ears and moving with their heads as they rear and
@@ -3253,7 +3433,6 @@ All four are off unless you turn them on, and with them off the game looks exact
 - Zoomed out, only the popular camps and the coaches are shown, as before; zoom in a few steps and the others
   appear.
 
-
 ## 2026-11-13 · Auto Save Options
 - **Auto Save Options** (Options > Extended > Other > General, off by default): turn it on and every change you
   make in the Options window is kept as soon as you back out of the page you made it on, so you no longer have to
@@ -3665,7 +3844,6 @@ Every loading tip is now a plain sentence ("You can type /stuck to return to you
 - **Class Mastery**: buying or switching a mastery no longer sends the cursor back to the top of the list. It
   stays where it was, with the list scrolled as it was, and when the mastery you bought has a next rank, that
   rank takes its place in the list and is highlighted.
-
 
 ## 2026-11-11 · Profanity Filter: Off, Medium or High
 - **Options > Interface > Profanity Filter** now has three settings instead of On and Off: **Off** shows chat as it
