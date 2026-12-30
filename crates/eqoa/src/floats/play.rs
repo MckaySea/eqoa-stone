@@ -31,7 +31,7 @@ impl Play {
     /// The pop-ups are on the screen: not over the map, a page that covers the
     /// world or the menus, nor while the player lies dead.
     fn floats_shown(&self) -> bool {
-        (!self.floats.open.is_empty() || self.floats.ask.is_some())
+        (!self.floats.open.is_empty() || self.floats.asking())
             && crate::settings::pc_mode()
             && !self.map.open
             && !self.search.open
@@ -43,7 +43,7 @@ impl Play {
     }
 
     /// They are the mouse's: nothing of the game's own over them.
-    fn floats_live(&self) -> bool {
+    pub(super) fn floats_live(&self) -> bool {
         self.floats_shown() && self.pc_window().is_none() && !self.hud_moving()
     }
 
@@ -253,6 +253,7 @@ impl Play {
         self.step_quick();
         self.step_house();
         self.step_shops();
+        self.step_prepare();
         self.step_training();
         self.step_loot();
         self.step_drops();
@@ -644,6 +645,7 @@ impl Play {
             Act::Swap(d) => self.swap_act(d),
             Act::Escape(d) => self.escape_act(d),
             Act::Count(d) => self.count_act(d, f[0]),
+            Act::Prepare(d) => self.prepare_act(d),
             Act::Scroll(..) => self.scroll_to(f),
             Act::Head(n) if hit.win == Some(Win::Factions) => {
                 self.floats.standings.sort_by(n);
@@ -952,6 +954,9 @@ impl Play {
             q.set(i64::from(q.n) + lines.signum() as i64);
             return true;
         }
+        if self.prepare_wheel(lines) {
+            return true;
+        }
         let Some(w) = self.floats.at(f) else { return true };
         let by = if lines > 0.0 { lines.ceil() } else { lines.floor() } as i32;
         if by == 0 {
@@ -1054,7 +1059,7 @@ impl Play {
             return true;
         }
         let f = &mut self.floats;
-        if f.count.take().is_some() || f.menu.take().is_some() || f.picker.take().is_some() || f.carry.take().is_some() {
+        if f.count.take().is_some() || f.prepare.take().is_some() || f.menu.take().is_some() || f.picker.take().is_some() || f.carry.take().is_some() {
             f.hold = f.hold.map(|h| Hold { act: Act::Ground, ..h });
             self.cues.push(Cue::Ui(8));
             return true;
@@ -1223,7 +1228,7 @@ impl Play {
         self.dump.inventory.items.iter().position(|it| it.inv_index == id)
     }
 
-    fn may_use(&self, i: usize) -> bool {
+    pub(super) fn may_use(&self, i: usize) -> bool {
         let pl = &self.dump.player;
         self.dump.inventory.items.get(i).is_some_and(|it| crate::inventory::can_use(it, pl.class, pl.race, pl.level))
     }
@@ -1270,6 +1275,9 @@ impl Play {
         } else if crate::infotext::is_usable(it) {
             rows.push(("Use", Do::Use));
         }
+        if self.may_prepare(i) {
+            rows.push(("Prepare", Do::Prepare));
+        }
         const QUICK: [&str; 4] = ["Quick Slot 1", "Quick Slot 2", "Quick Slot 3", "Quick Slot 4"];
         for (n, word) in QUICK.into_iter().enumerate() {
             if crate::inventory::fits_quick_slot(it, n, self.gear.on) {
@@ -1303,6 +1311,7 @@ impl Play {
         match d {
             Do::Hand(some) => self.hand_over(i, some),
             Do::Use => self.use_carried(i),
+            Do::Prepare => self.ask_prepare(i, None),
             Do::Quick(s) => self.item_outs(vec![ItemOut::QuickSlot(n, s)]),
             Do::Link => {
                 self.link_item(0, n);
@@ -1677,6 +1686,10 @@ impl Play {
             }
             return;
         }
+        if self.dropped_on_sets(i, f, size) {
+            return;
+        }
+        let it = &self.dump.inventory.items[i];
         // an item quick slot
         let local = crate::hudlayout::local_point(crate::hudlayout::Piece::UtilityBars, f, crate::hudlayout::Beyond::of(size));
         if let Some(slot) = self.hud_menus.item_slot_at(local) {
@@ -1935,7 +1948,7 @@ impl Play {
         }
         let live = self.floats_live();
         let ctx = self.expand_context();
-        let shield = self.floats.menu.is_some() || self.floats.picker.is_some() || self.floats.ask.is_some() || self.floats.count.is_some() || self.floats.hold.is_some_and(|h| !matches!(h.act, Act::Turn));
+        let shield = self.floats.menu.is_some() || self.floats.picker.is_some() || self.floats.asking() || self.floats.hold.is_some_and(|h| !matches!(h.act, Act::Turn));
         let tex = self.floats.portrait.texture();
         let mods = if self.floats.is_open(Win::Character) { self.combat_mods() } else { Default::default() };
         let mods = [mods.of(0), mods.of(1)];
@@ -2255,7 +2268,7 @@ impl Play {
                 None => self.floats.picker = None,
             }
         }
-        let Play { floats, dump, .. } = self;
+        let Play { floats, dump, gear, .. } = self;
         if let Some(m) = &floats.menu {
             // the item gone (used up, sold): its menu with it
             match dump.inventory.items.iter().find(|i| i.inv_index == m.item) {
@@ -2265,6 +2278,9 @@ impl Play {
         }
         if let Some(q) = &floats.count {
             crate::floats::count::draw(&mut c, &mut floats.hits, q, p, screen, now);
+        }
+        if let Some(q) = &floats.prepare {
+            crate::floats::prepare::draw(&mut c, &mut floats.hits, q, gear, &dump.inventory, p, screen, now);
         }
         if let Some(a) = &floats.ask {
             draw_ask(&mut c, &mut floats.hits, a, p, screen);

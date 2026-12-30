@@ -89,6 +89,8 @@ mod lootplay;
 mod settingsplay;
 #[path = "floats/shopplay.rs"]
 mod shopplay;
+#[path = "floats/prepareplay.rs"]
+mod prepareplay;
 #[path = "castbar.rs"]
 mod castbar;
 #[path = "spellgems.rs"]

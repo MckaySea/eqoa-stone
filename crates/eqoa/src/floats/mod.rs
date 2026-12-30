@@ -28,6 +28,7 @@ pub mod loot;
 pub mod mastery;
 pub mod pane;
 pub mod portrait;
+pub mod prepare;
 pub mod quick;
 pub mod quests;
 pub mod roster;
@@ -404,6 +405,8 @@ pub enum Act {
     Swap(swap::Do),
     Escape(escape::Do),
     Count(count::Do),
+    /// a weapon for the Equipment Switch
+    Prepare(prepare::Do),
     Set(settings::Do),
     Train(training::Do),
     /// a corpse's
@@ -485,6 +488,8 @@ pub enum Do {
     /// to the merchant, the bank or the trade that is up: all of it, or how many asked
     Hand(bool),
     Use,
+    /// a weapon on the Equipment Switch
+    Prepare,
     Quick(i32),
     Link,
     Look(bool),
@@ -589,6 +594,9 @@ pub struct Floats {
     pub looked: i64,
     /// how many, asked over them
     pub count: Option<count::Count>,
+    /// a weapon for the Equipment Switch, asked over them, and the one being put there
+    pub prepare: Option<prepare::Prepare>,
+    pub making: Option<prepare::Making>,
     /// the window the bags came up with
     pub bags_for: Option<Win>,
     /// where the bags lie, for what stands beside them
@@ -742,7 +750,7 @@ impl Floats {
         for w in std::mem::take(&mut self.open) {
             self.close(w);
         }
-        (self.menu, self.picker, self.ask, self.carry, self.hold, self.count) = (None, None, None, None, None, None);
+        (self.menu, self.picker, self.ask, self.carry, self.hold, self.count, self.prepare) = (None, None, None, None, None, None, None);
     }
 
     /// `w`'s frame in a `screen` (x0 y0 x1 y1), its insides `inside` points until
@@ -781,9 +789,14 @@ impl Floats {
         self.shown.iter().rev().find(|s| has(s.rect, p)).map(|s| s.win)
     }
 
+    /// Something is asked over all of them.
+    pub fn asking(&self) -> bool {
+        self.ask.is_some() || self.count.is_some() || self.prepare.is_some()
+    }
+
     /// Whether a window, a menu or a question of these is under frame point `p`.
     pub fn covers(&self, p: [f32; 2]) -> bool {
-        self.ask.is_some() || self.count.is_some() || self.at(p).is_some() || self.hits.iter().any(|h| h.win.is_none() && has(h.rect, p))
+        self.asking() || self.at(p).is_some() || self.hits.iter().any(|h| h.win.is_none() && has(h.rect, p))
     }
 
     /// What is under frame point `p`: a question's or a menu's own first, then the
@@ -792,7 +805,7 @@ impl Floats {
         if let Some(h) = self.hits.iter().rev().find(|h| h.win.is_none() && has(h.rect, p)) {
             return Some(*h);
         }
-        if self.ask.is_some() || self.count.is_some() {
+        if self.asking() {
             return Some(Hit { win: None, rect: [0.0; 4], act: Act::Ground });
         }
         let w = self.at(p)?;

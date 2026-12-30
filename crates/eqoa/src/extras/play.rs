@@ -100,7 +100,7 @@ impl Play {
     /// The keyboard is in a search field or Quick Search: its letters are no
     /// binding's.
     pub fn extras_typing(&mut self) -> bool {
-        self.extras.welcome.is_some() || self.extras.palette.open || finder::up().is_some() || self.floats.count.is_some() || self.field().is_some_and(|f| f.active)
+        self.extras.welcome.is_some() || self.extras.palette.open || finder::up().is_some() || self.floats.count.is_some() || self.floats.prepare.is_some() || self.field().is_some_and(|f| f.active)
     }
 
     /// A key pressed: true when one of the extras took it. `held`: Ctrl.
@@ -160,6 +160,9 @@ impl Play {
         // how many, asked over the pop-ups, has the keyboard
         if self.floats.count.is_some() {
             self.count_key(k);
+            return true;
+        }
+        if self.prepare_key(k) {
             return true;
         }
         if *k == Typed::Escape && !self.floats.typing() && self.floats_escape() {

@@ -279,6 +279,15 @@ fn offline_modern_ui_png() {
             }
             "float-merchant" => marks::testing(&[("bone chips", marks::Mark::Junk), ("rusty dagger", marks::Mark::Junk)]),
             "float-trade" => p.npcw.trade.they_accepted = true,
+            "float-prepare" | "float-slate-prepare" => {
+                let id = |n: &str| p.dump.inventory.items.iter().find(|i| i.item.name == n).unwrap().item.id as u32;
+                let (dagger, bow) = (id("Rusty Dagger"), id("Oak Short Bow"));
+                p.gear.set(0, "Dagger".into(), dagger, u32::MAX);
+                p.gear.set(2, "Bow".into(), bow, u32::MAX);
+                p.gear.set(1, String::new(), u32::MAX, u32::MAX);
+                let i = p.dump.inventory.items.iter().position(|i| i.item.name == "Runed Bastard Sword").unwrap();
+                p.ask_prepare(i, None);
+            }
             "float-ask" => {
                 let answers = [("Destroy One", 1), ("Destroy All 20", 20), ("Keep It", 0)];
                 p.floats.ask = Some(crate::floats::Ask { words: "Destroy Bone Chips? This cannot be undone.".into(), answers: answers.into_iter().map(|(w, n)| (w.to_string(), crate::floats::Answer::Destroy(5, n))).collect() });
@@ -302,7 +311,7 @@ fn offline_modern_ui_png() {
 use crate::floats::Win;
 
 /// The pop-up windows' shots: which are up, and where the pointer is.
-const FLOATS: [(&str, &[Win], Option<[f32; 2]>); 58] = [
+const FLOATS: [(&str, &[Win], Option<[f32; 2]>); 60] = [
     ("float-bags", &[Win::Character, Win::Bags], Some([610.0, 205.0])),
     ("float-char", &[Win::Character], Some([85.9, 181.4])),
     ("float-char-full", &[Win::Character, Win::Bags], Some([610.0, 205.0])),
@@ -317,6 +326,8 @@ const FLOATS: [(&str, &[Win], Option<[f32; 2]>); 58] = [
     ("float-guild", &[Win::Quests, Win::Guild], Some([300.0, 240.0])),
     ("float-menu", &[Win::Guild, Win::Bags], Some([500.0, 215.0])),
     ("float-ask", &[Win::Character, Win::Bags], None),
+    ("float-prepare", &[Win::Character, Win::Bags], Some([362.0, 172.0])),
+    ("float-slate-prepare", &[Win::Character, Win::Bags], Some([362.0, 172.0])),
     ("float-pick", &[Win::Abilities], Some([426.0, 233.0])),
     ("float-mastery", &[Win::Mastery], Some([150.0, 212.0])),
     ("float-auction", &[Win::Auction], Some([420.0, 190.0])),
@@ -1407,6 +1418,94 @@ fn a_teammate_clicked_in_a_fight_is_healed_not_targeted() {
     d.p.clear_target();
     d.click(first, false);
     assert_eq!((d.p.target, d.p.ally_id()), (0x300, None), "nobody targeted: as ever");
+    crate::settings::testing::reset(false);
+}
+
+/// Prepare by hand: from a weapon's menu and by letting go of it on the Equipment
+/// Switch; the server asked for the set once the weapon is in hand, and not before.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn a_weapon_is_prepared_by_hand() {
+    use crate::extras::field::Typed;
+    use crate::floats::{Act, Do, Win, prepare};
+    use crate::hudlayout::{self as hud, Piece};
+    let mut d = Desk::new();
+    let icons: Vec<i64> = FIXTURE_SPELLS.iter().map(|s| s.2).collect();
+    dress(&mut d.p, &icons);
+    // the login's own connection, for what is sent to be seen
+    d.p.session.conn = fixture_play().session.conn;
+    (d.p.keyboard, d.p.touched) = (true, false);
+    let slot = |d: &Desk, name: &str| d.p.dump.inventory.items.iter().position(|i| i.item.name == name).unwrap();
+    let asked = |d: &mut Desk| std::mem::take(d.p.session.record.get_or_insert_with(Vec::new)).into_iter().map(|m| m.1).filter(|m| m.len() > 1 && matches!(u16::from_le_bytes([m[0], m[1]]), 62 | 0x21 | 10)).collect::<Vec<_>>();
+    let find = |d: &Desk, act: Act| mid(d.p.floats.hits.iter().rev().find(|h| h.act == act).unwrap_or_else(|| panic!("{act:?}")).rect);
+    let menu = |d: &mut Desk, name: &str| {
+        let at = find(d, Act::Item(slot(d, name)));
+        d.click(at, false);
+        d.p.floats.menu.as_ref().expect("its menu").rows.iter().position(|r| r.1 == Do::Prepare)
+    };
+    let put_on = |id: u32| { let mut w = net::stream::Writer::op(62); w.u32(id); w.data };
+    let made = |k: u8, name: &str| { let mut w = net::stream::Writer::op(0x21); w.u8(k).wide(name); w.data };
+    for i in &mut d.p.dump.inventory.items {
+        (i.item.level_req, i.item.wear_slot) = (0, if i.item.name == "Oak Short Bow" { 16 } else { i.item.wear_slot });
+    }
+    up(&mut d.p, &Win::Bags);
+    d.frames(3);
+    // a server without the sets has no such bar
+    d.p.gear = Default::default();
+    d.frames(2);
+    assert_eq!(menu(&mut d, "Rusty Dagger"), None);
+    d.key(Typed::Escape);
+    d.p.gear.set(0, String::new(), u32::MAX, u32::MAX);
+    d.frames(2);
+    // not a cloak's
+    assert_eq!(menu(&mut d, "Traveler's Cloak"), None);
+    d.key(Typed::Escape);
+    asked(&mut d);
+    let n = menu(&mut d, "Rusty Dagger").expect("Prepare on a weapon's menu");
+    let at = find(&d, Act::Row(n));
+    d.click(at, false);
+    assert!(d.p.floats.prepare.is_some() && d.p.extras_typing() && d.p.look_free());
+    // the keys are the name's; the second slot clicked; Never Mind lets it be
+    d.typed("Stab");
+    let at = find(&d, Act::Prepare(prepare::Do::Slot(1)));
+    d.click(at, false);
+    let q = d.p.floats.prepare.clone().unwrap();
+    assert_eq!((q.slot, q.called().as_deref()), (1, Some("Stab")));
+    let i = slot(&d, "Rusty Dagger");
+    let (key, of) = (d.p.dump.inventory.items[i].inv_index, d.p.dump.inventory.items[i].item.id as u32);
+    let at = find(&d, Act::Prepare(prepare::Do::Yes));
+    d.click(at, false);
+    let sent = asked(&mut d);
+    assert!(d.p.floats.prepare.is_none() && sent.len() == 1 && sent[0].starts_with(&put_on(key)), "put on, and nothing else yet: {sent:?}");
+    crate::inventory::equip(&mut d.p.dump.inventory, i, 14);
+    d.frames(2);
+    assert_eq!(asked(&mut d), vec![made(1, "Stab")]);
+    d.p.gear.set(1, "Stab".into(), of, u32::MAX);
+    d.frames(2);
+    assert!(d.p.floats.making.is_none() && d.p.gear.icon(1, &d.p.dump.inventory) != -1);
+    // let go of on the bar's third: that one asked about, Enter takes it
+    let bar = hud::drawn(Piece::EquipmentBar).expect("the Equipment Switch");
+    let cell = |k: f32| [bar[0] + (bar[2] - bar[0]) * (k + 0.5) / 5.0, (bar[1] + bar[3]) / 2.0];
+    let from = find(&d, Act::Item(slot(&d, "Oak Short Bow")));
+    d.drag(from, cell(2.0));
+    let q = d.p.floats.prepare.clone().expect("asked about");
+    assert_eq!((q.slot, q.called().as_deref()), (2, Some("Oak Short Bow")));
+    d.key(Typed::Enter);
+    asked(&mut d);
+    // never put on: said, and no set made of what is in hand instead
+    d.wait(3600);
+    assert!(d.p.floats.making.is_none() && asked(&mut d).is_empty());
+    // a cloak there, or a weapon on bare hands: neither, and not dropped in the world
+    let from = find(&d, Act::Item(slot(&d, "Traveler's Cloak")));
+    d.drag(from, cell(0.0));
+    assert!(d.p.floats.prepare.is_none() && d.p.floats.ask.is_none());
+    let from = find(&d, Act::Item(slot(&d, "Oak Short Bow")));
+    d.drag(from, cell(4.0));
+    assert!(d.p.floats.prepare.is_none() && d.p.floats.ask.is_none());
+    // Escape lets it be, the bags still up
+    d.drag(from, cell(3.0));
+    assert!(d.p.floats.prepare.is_some() && d.key(Typed::Escape));
+    assert!(d.p.floats.prepare.is_none() && d.p.floats.is_open(Win::Bags) && asked(&mut d).is_empty());
     crate::settings::testing::reset(false);
 }
 

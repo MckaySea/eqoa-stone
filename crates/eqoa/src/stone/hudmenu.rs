@@ -46,4 +46,12 @@ impl HudMenus {
             _ => None,
         }
     }
+
+    /// The weapon set at frame point `p` (the Equipment Switch's own place); the one
+    /// after them is bare hands.
+    pub fn set_at(&self, p: [f32; 2]) -> Option<usize> {
+        let (x, y) = (p[0] as i32, p[1] as i32);
+        let (_, n, _) = self.equipment_hits.iter().find(|(_, _, c)| (c[0]..c[2]).contains(&x) && (c[1]..c[3]).contains(&y))?;
+        usize::try_from(*n).ok()
+    }
 }
