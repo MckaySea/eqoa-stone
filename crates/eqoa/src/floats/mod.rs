@@ -23,6 +23,7 @@ pub mod drops;
 pub mod find;
 pub mod group;
 pub mod grouper;
+pub mod kinds;
 pub mod guilds;
 pub mod loot;
 pub mod mastery;
@@ -211,7 +212,7 @@ impl Win {
     /// rows) or all of it.
     fn natural(self) -> ([f32; 2], bool) {
         match self {
-            Win::Bags => ([306.0, 218.0], true),
+            Win::Bags => ([306.0, 245.0], true),
             Win::Character => ([336.0, 306.0], false),
             Win::Abilities => ([262.0, 264.0], true),
             Win::Quests => ([236.0, 220.0], true),
@@ -350,7 +351,11 @@ pub enum Act {
     Item(usize),
     /// an empty cell of the bags
     Cell,
+    /// the bags' and the bank's: their orders down to choose from, or up again; one of
+    /// them; a kind of thing alone
     Sort,
+    Order(usize),
+    Kind(kinds::Kind),
     /// an equip slot, the item in it if any
     Slot(i64, Option<usize>),
     /// the character's own picture: turned
@@ -743,6 +748,10 @@ impl Floats {
         if w == Win::Bags {
             self.bags_at = None;
         }
+        // whole again as it next comes up
+        if let Some(s) = self.sorting(w) {
+            *s = kinds::Sorting::default();
+        }
         if let Some(f) = self.field_of(w).filter(|_| w != Win::Finder) {
             *f = Default::default();
         }
@@ -872,6 +881,20 @@ impl Floats {
             self.keep();
         }
         Some(h)
+    }
+
+    /// What the bags or the bank is narrowed to.
+    pub fn sorting(&mut self, w: Win) -> Option<&mut kinds::Sorting> {
+        match w {
+            Win::Bags => Some(&mut self.bags.sorting),
+            Win::Bank => Some(&mut self.vault.sorting),
+            _ => None,
+        }
+    }
+
+    /// Their orders up again; true where they were down.
+    pub fn orders_up(&mut self) -> bool {
+        std::mem::take(&mut self.bags.sorting.open) | std::mem::take(&mut self.vault.sorting.open)
     }
 
     /// The line to type in of `w`, where it has one.

@@ -1,8 +1,10 @@
 //! The bags: a cell for each thing carried, as many as the pack holds, with what
-//! is worn left to the character window. The search narrows it as it is typed, the
-//! button at its foot goes through the orders (`crate::bags::Sort`).
+//! is worn left to the character window. The search narrows it as it is typed, the row
+//! of stones under it to one kind of thing (`kinds`), and its orders are beside it
+//! (`crate::bags::Sort`).
 
-use super::pane::{LINE, MUTED, Pane};
+use super::kinds::{self, Kind, Sorting};
+use super::pane::{LINE, Pane};
 use super::Act;
 use crate::bags::Sort;
 use crate::extras::field::Field;
@@ -14,7 +16,8 @@ use net::dump::{ItemList, NetItem};
 #[derive(Default)]
 pub struct Bags {
     pub field: Field,
-    /// the first row shown, and how far it goes
+    pub sorting: Sorting,
+    /// the first line shown, and how far it goes
     pub top: i32,
     pub most: i32,
 }
@@ -39,22 +42,31 @@ const GAP: f32 = 2.5;
 /// 114 by 44.
 const CELL: f32 = 44.0;
 const TALL: f32 = 0.50;
-const HEAD: f32 = 21.0;
 const FOOT: f32 = 20.0;
+
+/// What is over the cells in a window `w` wide: the search's line, the kinds.
+pub fn head(w: f32) -> f32 {
+    LINE + 4.0 + kinds::tall(w) + kinds::UNDER
+}
 
 /// The columns, the rows shown and a cell's size in a room of `w` by `h`.
 pub fn grid(w: f32, h: f32) -> (i32, i32, [f32; 2]) {
+    let head = head(w);
     let w = w - 7.0;
     let cols = (((w + GAP) / (CELL + GAP)).floor() as i32).max(2);
     let cw = (w - GAP * (cols - 1) as f32) / cols as f32;
     let ch = cw * TALL;
-    let rows = (((h - HEAD - FOOT + GAP) / (ch + GAP)).floor() as i32).max(1);
+    let rows = (((h - head - FOOT + GAP) / (ch + GAP)).floor() as i32).max(1);
     (cols, rows, [cw, ch])
 }
 
 /// The pack's things that are not worn, in the order the bags lay them.
 pub fn carried(inv: &ItemList, sort: Sort, field: &Field) -> Vec<usize> {
-    crate::bags::order(inv, sort).into_iter().filter(|&i| inv.items[i].equip_slot == -1 && field.keeps(&inv.items[i].item.name)).collect()
+    let mut list: Vec<usize> = crate::bags::order(inv, sort).into_iter().filter(|&i| inv.items[i].equip_slot == -1 && field.keeps(&inv.items[i].item.name)).collect();
+    if sort == Sort::Type {
+        kinds::by_kind(inv, &mut list);
+    }
+    list
 }
 
 /// Something worn or carried in its hollow: its picture, how many, its mark; red
@@ -98,7 +110,7 @@ pub fn room(inv: &ItemList) -> [f32; 2] {
     let worn = inv.items.iter().filter(|i| i.equip_slot != -1).count() as i32;
     let cells = (crate::inventory::pack_cap() as i32).max(inv.items.len() as i32) - worn;
     let rows = ((cells + cols - 1) / cols).clamp(3, 9);
-    [w, HEAD + rows as f32 * (ch + GAP) - GAP + FOOT + 1.0]
+    [w, head(w) + rows as f32 * (ch + GAP) - GAP + FOOT + 1.0]
 }
 
 /// The line at the foot of what holds things, `h` down: how full it is, `n` of `cap`,
@@ -138,42 +150,31 @@ pub fn foot(p: &mut Pane, h: f32, n: usize, cap: usize, tunar: i64) {
 impl Bags {
     pub fn draw(&mut self, p: &mut Pane, t: &Things, tunar: i64) {
         let sort = crate::settings::bag_sort();
-        let (cols, rows, [cw, ch]) = grid(p.w, p.h);
-        let list = carried(t.inv, sort, &self.field);
-        let room = (crate::inventory::pack_cap() as i32 - t.inv.items.len() as i32).max(0);
-        // empty ones only where the whole of it is shown
-        let cells = list.len() as i32 + if self.field.on() { 0 } else { room };
-        let all = (cells + cols - 1) / cols;
-        self.most = (all - rows).max(0);
-        self.top = self.top.clamp(0, self.most);
-        let word = sort.name();
-        let sw = p.width(0.55, word) + 16.0;
-        p.field(&mut self.field, [0.0, 0.0, p.w - sw - 5.0, LINE], "Search your bags", t.now);
-        p.button([p.w - sw, 0.0, sw, LINE], word, false, Act::Sort);
-        for r in 0..rows {
-            for c in 0..cols {
-                let n = (self.top + r) * cols + c;
-                if n >= cells {
-                    continue;
-                }
-                let at = [c as f32 * (cw + GAP), HEAD + r as f32 * (ch + GAP), cw, ch];
-                let on = p.on(at);
-                p.slot(at, on);
-                match list.get(n as usize) {
-                    Some(&i) => {
-                        thing(p, at, &t.inv.items[i], t);
-                        p.hit(at, Act::Item(i));
-                    }
-                    None => p.hit(at, Act::Cell),
-                }
-            }
+        let words = kinds::BAGS.map(|b| b.1);
+        let up = kinds::BAGS.iter().position(|b| b.0 == sort).unwrap_or(0);
+        let kind = self.sorting.kind;
+        let (cols, _, cell) = grid(p.w, p.h);
+        let mut list = carried(t.inv, sort, &self.field);
+        let n = kinds::count(t.inv, &list);
+        list.retain(|&i| kind == Kind::All || Kind::of(&t.inv.items[i]) == kind);
+        // free places only where the whole of it is shown in one piece
+        let whole = kind == Kind::All && !self.field.on();
+        let room = p.h - head(p.w) - FOOT;
+        let parts = sort == Sort::Type && kind == Kind::All && kinds::parted(cell[1], room);
+        let free = if whole && !parts { crate::inventory::pack_cap().saturating_sub(t.inv.items.len()) } else { 0 };
+        let lines = kinds::lines(t.inv, &list, parts, free, cols as usize);
+        let sw = kinds::order_box(p, &words, up, self.sorting.open);
+        p.field(&mut self.field, [0.0, 0.0, p.w - sw - 5.0, LINE], &kinds::hint(kind, "Search your bags"), t.now);
+        kinds::row(p, LINE + 4.0, &n, kind);
+        let head = head(p.w);
+        if lines.is_empty() {
+            kinds::nothing(p, head, self.field.on(), kind, "Nothing carried");
         }
-        if cells == 0 {
-            let s = if self.field.on() { "Nothing by that name" } else { "Nothing carried" };
-            p.center(p.w / 2.0, HEAD + 14.0, 0.60, MUTED, s);
-        }
-        p.scroll(p.w - 4.0, HEAD, rows as f32 * (ch + GAP) - GAP, rows, all, self.top);
+        self.most = kinds::shelves(p, t, &lines, &mut self.top, [head, room], cell, Act::Item);
         foot(p, p.h, t.inv.items.len(), crate::inventory::pack_cap(), tunar);
+        if self.sorting.open {
+            kinds::order_list(p, &words, up, sw);
+        }
     }
 
     pub fn scroll(&mut self, d: i32) {
@@ -192,7 +193,7 @@ mod tests {
             let (cols, rows, [cw, ch]) = grid(w, h);
             assert!(cols >= 2 && rows >= 1);
             assert!((cols as f32 * (cw + GAP) - GAP - (w - 7.0)).abs() < 0.01, "{w}");
-            assert!(HEAD + rows as f32 * (ch + GAP) - GAP + FOOT <= h + 0.01, "{h}: {rows} of {ch}");
+            assert!(head(w) + rows as f32 * (ch + GAP) - GAP + FOOT <= h + 0.01, "{h}: {rows} of {ch}");
         }
         assert_eq!(grid(306.0, 218.0).0, 6);
     }

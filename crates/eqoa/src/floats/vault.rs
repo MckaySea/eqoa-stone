@@ -1,8 +1,10 @@
 //! What is kept in the bank, a socket each as the bags beside it: put in and taken
-//! out with a right click or by hand, its tunar, its pages.
+//! out with a right click or by hand, its tunar, its pages, and one kind of thing alone
+//! where that is asked for (`kinds`).
 
-use super::pane::{FOOT_BUTTON, LINE, MUTED, Pane};
-use super::bags::{Things, foot, grid, thing};
+use super::kinds::{self, Kind, Sorting};
+use super::pane::{FOOT_BUTTON, LINE, Pane};
+use super::bags::{Things, foot, grid, head};
 use super::shop::Do;
 use super::Act;
 use crate::extras::field::Field;
@@ -10,6 +12,7 @@ use crate::extras::field::Field;
 #[derive(Default)]
 pub struct Vault {
     pub field: Field,
+    pub sorting: Sorting,
     pub top: i32,
     pub most: i32,
     pub name: String,
@@ -20,7 +23,6 @@ pub struct Vault {
 }
 
 const GAP: f32 = 2.5;
-const HEAD: f32 = 21.0;
 /// The buttons under the bags' own foot.
 const UNDER: f32 = 24.0;
 
@@ -28,8 +30,8 @@ const UNDER: f32 = 24.0;
 pub fn room() -> [f32; 2] {
     let w = 306.0;
     let (cols, _, [_, ch]) = grid(w, 200.0);
-    let rows = (crate::inventory::bank_cap() as i32 + cols - 1).div_euclid(cols).clamp(3, 7);
-    [w, HEAD + rows as f32 * (ch + GAP) - GAP + 21.0 + UNDER]
+    let rows = (crate::inventory::bank_cap() as i32 + cols - 1).div_euclid(cols).clamp(3, 6);
+    [w, head(w) + rows as f32 * (ch + GAP) - GAP + 21.0 + UNDER]
 }
 
 impl Vault {
@@ -38,37 +40,31 @@ impl Vault {
     }
 
     pub fn draw(&mut self, p: &mut Pane, t: &Things, tunar: i64, busy: bool, auctions: bool) {
-        let (cols, rows, [cw, ch]) = grid(p.w, p.h - UNDER);
-        let list: Vec<usize> = (0..t.inv.items.len()).filter(|&i| self.field.keeps(&t.inv.items[i].item.name)).collect();
+        let sort = crate::settings::bank_sort();
+        let words = kinds::BANK.map(|b| b.1);
+        let up = kinds::BANK.iter().position(|b| b.0 == sort).unwrap_or(0);
+        let kind = self.sorting.kind;
+        let (cols, _, cell) = grid(p.w, p.h - UNDER);
+        let mut list: Vec<usize> = crate::bank::order(t.inv, sort).into_iter().filter(|&i| self.field.keeps(&t.inv.items[i].item.name)).collect();
+        let room = p.h - UNDER - 20.0 - head(p.w);
+        let parts = sort == crate::bank::Sort::Type && kind == Kind::All && kinds::parted(cell[1], room);
+        if sort == crate::bank::Sort::Type {
+            kinds::by_kind(t.inv, &mut list);
+        }
+        let n = kinds::count(t.inv, &list);
+        list.retain(|&i| kind == Kind::All || Kind::of(&t.inv.items[i]) == kind);
         let cap = crate::inventory::bank_cap();
-        let free = (cap as i32 - t.inv.items.len() as i32).max(0);
-        let cells = list.len() as i32 + if self.field.on() { 0 } else { free };
-        let all = (cells + cols - 1) / cols;
-        self.most = (all - rows).max(0);
-        self.top = self.top.clamp(0, self.most);
-        p.field(&mut self.field, [0.0, 0.0, p.w, LINE], "Search your bank", t.now);
-        for r in 0..rows {
-            for c in 0..cols {
-                let n = (self.top + r) * cols + c;
-                if n >= cells {
-                    continue;
-                }
-                let at = [c as f32 * (cw + GAP), HEAD + r as f32 * (ch + GAP), cw, ch];
-                let on = p.on(at);
-                p.slot(at, on);
-                match list.get(n as usize) {
-                    Some(&i) => {
-                        thing(p, at, &t.inv.items[i], t);
-                        p.hit(at, Act::Vault(i));
-                    }
-                    None => p.hit(at, Act::Cell),
-                }
-            }
+        let whole = kind == Kind::All && !self.field.on();
+        let free = if whole && !parts { cap.saturating_sub(t.inv.items.len()) } else { 0 };
+        let lines = kinds::lines(t.inv, &list, parts, free, cols as usize);
+        let sw = kinds::order_box(p, &words, up, self.sorting.open);
+        p.field(&mut self.field, [0.0, 0.0, p.w - sw - 5.0, LINE], &kinds::hint(kind, "Search your bank"), t.now);
+        kinds::row(p, LINE + 4.0, &n, kind);
+        let head = head(p.w);
+        if lines.is_empty() {
+            kinds::nothing(p, head, self.field.on(), kind, "Nothing kept here");
         }
-        if cells == 0 {
-            p.center(p.w / 2.0, HEAD + 14.0, 0.60, MUTED, "Nothing by that name");
-        }
-        p.scroll(p.w - 4.0, HEAD, rows as f32 * (ch + GAP) - GAP, rows, all, self.top);
+        self.most = kinds::shelves(p, t, &lines, &mut self.top, [head, room], cell, Act::Vault);
         foot(p, p.h - UNDER, t.inv.items.len(), cap, tunar);
         let b = |w: &str, first: bool, d: Do| (w.to_string(), first, (!busy).then_some(Act::Shop(d)));
         let mut right = vec![b("Last Page", false, Do::Page(-1)), b("Next Page", false, Do::Page(1))];
@@ -76,5 +72,8 @@ impl Vault {
             right.push(b("Auction", false, Do::Auction));
         }
         p.buttons(p.h - FOOT_BUTTON, &[b("Deposit", true, Do::Deposit), b("Withdraw", true, Do::Withdraw)], &right);
+        if self.sorting.open {
+            kinds::order_list(p, &words, up, sw);
+        }
     }
 }

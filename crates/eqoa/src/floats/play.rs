@@ -468,6 +468,7 @@ impl Play {
             // off them all: no line of theirs has the keyboard now, nor is a list down
             self.floats.type_in(None);
             (self.floats.house.open, self.floats.drops.sift.open) = (None, None);
+            self.floats.orders_up();
             return took;
         };
         if let Some(w) = hit.win {
@@ -483,6 +484,10 @@ impl Play {
             _ => 0.0,
         };
         // what is down to choose from goes with a press off it, and nothing else does
+        if !matches!(hit.act, Act::Sort | Act::Order(_)) && self.floats.orders_up() {
+            self.floats.hold = Some(Hold { win: hit.win, act: Act::Ground, from: f, shown, place, start, moved: false });
+            return true;
+        }
         if self.floats.house.open.is_some() && !matches!(hit.act, Act::House(house::Do::Choose(..) | house::Do::Open(_))) {
             self.floats.house.open = None;
             self.floats.hold = Some(Hold { win: hit.win, act: Act::Ground, from: f, shown, place, start, moved: false });
@@ -526,9 +531,34 @@ impl Play {
                 tick(self);
             }
             Act::Sort => {
-                if let Err(e) = crate::settings::set_bag_sort(crate::settings::bag_sort().step(1)) {
-                    crate::say(&format!("bag sort: {e}"));
+                let now = hit.win.and_then(|w| self.floats.sorting(w)).is_some_and(|s| s.open);
+                self.floats.orders_up();
+                if let Some(s) = hit.win.and_then(|w| self.floats.sorting(w)) {
+                    s.open = !now;
                 }
+                tick(self);
+            }
+            Act::Order(n) => {
+                use crate::floats::kinds::{BAGS, BANK};
+                self.floats.orders_up();
+                let kept = if hit.win == Some(Win::Bank) {
+                    self.floats.vault.top = 0;
+                    BANK.get(n).map(|b| crate::settings::set_bank_sort(b.0))
+                } else {
+                    self.floats.bags.top = 0;
+                    BAGS.get(n).map(|b| crate::settings::set_bag_sort(b.0))
+                };
+                if let Some(Err(e)) = kept {
+                    crate::say(&format!("the order was not kept: {e}"));
+                }
+                tick(self);
+            }
+            Act::Kind(k) => {
+                if let Some(s) = hit.win.and_then(|w| self.floats.sorting(w)) {
+                    // the one that is up, once more: all of it again
+                    s.kind = if s.kind == k { Default::default() } else { k };
+                }
+                if hit.win == Some(Win::Bank) { self.floats.vault.top = 0 } else { self.floats.bags.top = 0 }
                 tick(self);
             }
             Act::Tab(t) => {
@@ -1062,6 +1092,10 @@ impl Play {
         let f = &mut self.floats;
         if f.count.take().is_some() || f.prepare.take().is_some() || f.menu.take().is_some() || f.picker.take().is_some() || f.carry.take().is_some() {
             f.hold = f.hold.map(|h| Hold { act: Act::Ground, ..h });
+            self.cues.push(Cue::Ui(8));
+            return true;
+        }
+        if self.floats.orders_up() {
             self.cues.push(Cue::Ui(8));
             return true;
         }
@@ -1676,8 +1710,8 @@ impl Play {
                     if to == i {
                         return;
                     }
-                    if crate::settings::bag_sort() != crate::bags::Sort::Pack || self.floats.bags.field.on() {
-                        self.add_chat("Things are moved about in Pack Order, with no search.".to_string(), RED);
+                    if crate::settings::bag_sort() != crate::bags::Sort::Pack || self.floats.bags.field.on() || self.floats.bags.sorting.kind != Default::default() {
+                        self.add_chat("Things are moved about in Pack Order, with all of them shown.".to_string(), RED);
                         self.cues.push(Cue::Ui(9));
                         return;
                     }
@@ -1849,6 +1883,8 @@ impl Play {
                 };
                 Some(told(it, None, false, foot))
             }
+            // (their names are on them where there is room)
+            Act::Kind(k) => Some(Tip { title: k.name().to_string(), ink: GOLD, lines: vec![(k.about().to_string(), WHITE)], ..Default::default() }),
             Act::Vault(i) => {
                 let it = self.dump.bank.items.items.get(i)?;
                 Some(told(it, None, true, "Right-click to take out"))

@@ -1425,6 +1425,160 @@ fn a_teammate_clicked_in_a_fight_is_healed_not_targeted() {
     crate::settings::testing::reset(false);
 }
 
+/// Things of each kind in the bags and the bank: `icons` for their pictures.
+fn of_all_kinds(p: &mut Play, icons: &[i64]) {
+    let make = |from: u32, all: &[(&str, i64, i64, i64)]| -> Vec<net::dump::NetItem> {
+        all.iter().enumerate().map(|(k, &(name, wear, p4c, q))| {
+            let mut it = net::dump::NetItem { inv_index: from + k as u32, ..thing(name, 40 + k as i64, wear, q, 1, icons[(k * 29 + from as usize) % icons.len()]) };
+            (it.item.p4c, it.item.class_mask, it.item.max_hp) = (p4c, 0x7FFF, 0);
+            match name {
+                n if n.starts_with("Scroll") => (it.item.class_mask, it.item.icon, it.item.icon2) = (1 << 13, -607649328, -607649328),
+                "Bronze Bar" | "Spider Silk" | "Leather Gloves Pattern" => it.item.p54 = 1,
+                "Klick Key" | "Tattered Order" => it.item.no_trade = 1,
+                _ => {}
+            }
+            it
+        }).collect()
+    };
+    p.dump.inventory.items.retain(|i| i.equip_slot != -1);
+    p.dump.inventory.items.extend(make(1, &[("Bone Chips Nobody Wants", -1, 0, 20), ("Runed Bastard Sword", 12, 0, 1), ("Healing Potion", -1, 2, 6), ("Silver Ring", 8, 0, 1), ("Scroll: Frost Bolt", -1, 2, 1), ("Bronze Bar", -1, 0, 14), ("Iron Helm", 1, 0, 1), ("Klick Key", -1, 0, 1), ("Rusty Dagger", 12, 0, 1), ("Studded Boots", 11, 0, 1), ("Raisin Bread", -1, 2, 12), ("Oak Short Bow", 16, 0, 1), ("Round Shield", 13, 0, 1), ("Spider Silk", -1, 0, 18), ("Scroll: Ember", -1, 2, 1)]));
+    p.dump.bank.items.items = make(900, &[("Fire Emerald", -1, 0, 3), ("Plate Greaves", 10, 0, 1), ("Yew Staff", 15, 0, 1), ("Leather Gloves Pattern", -1, 0, 2), ("Jade Earring", 3, 0, 1), ("Tattered Order", -1, 0, 1), ("Cracked Fang Nobody Wants", -1, 0, 9), ("Scroll: Sleet", -1, 2, 1), ("Chain Coif", 1, 0, 1), ("Elven Wine", -1, 2, 5), ("Amber Necklace", 4, 0, 1), ("Steel Mace", 12, 0, 1)]);
+    (p.dump.player.p34, p.dump.player.p38) = (4210, 88_120);
+}
+
+/// The bags and the bank narrowed to a kind and in their orders, by hand; nothing goes to
+/// the server for any of it, and nothing is moved.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_bags_and_the_bank_by_kind_by_hand() {
+    use crate::extras::field::Typed;
+    use crate::floats::{Act, kinds::Kind};
+    let mut d = Desk::new();
+    let icons: Vec<i64> = FIXTURE_SPELLS.iter().map(|s| s.2).collect();
+    dress(&mut d.p, &icons);
+    (d.p.keyboard, d.p.touched) = (true, false);
+    d.p.session.conn = fixture_play().session.conn;
+    for w in [Win::Bank, Win::Bags] {
+        up(&mut d.p, &w);
+    }
+    of_all_kinds(&mut d.p, &icons);
+    d.frames(3);
+    d.p.session.record = Some(Vec::new());
+    let kept: Vec<u32> = d.p.dump.inventory.items.iter().map(|i| i.inv_index).collect();
+    let find = |d: &Desk, w: Win, act: Act| mid(d.p.floats.hits.iter().rev().find(|h| h.win == Some(w) && h.act == act).unwrap_or_else(|| panic!("{act:?} in {w:?}")).rect);
+    let shown = |d: &Desk, w: Win| -> Vec<String> {
+        d.p.floats.hits.iter().filter(|h| h.win == Some(w)).filter_map(|h| match h.act {
+            Act::Item(i) => Some(d.p.dump.inventory.items[i].item.name.clone()),
+            Act::Vault(i) => Some(d.p.dump.bank.items.items[i].item.name.clone()),
+            _ => None,
+        }).collect()
+    };
+    assert_eq!(shown(&d, Win::Bags).len(), 15);
+    // one kind alone, in the bags; the bank is not narrowed with them
+    let at = find(&d, Win::Bags, Act::Kind(Kind::Weapons));
+    d.click(at, false);
+    assert_eq!(shown(&d, Win::Bags), ["Runed Bastard Sword", "Rusty Dagger", "Oak Short Bow"]);
+    assert_eq!(shown(&d, Win::Bank).len(), 12);
+    let at = find(&d, Win::Bank, Act::Kind(Kind::Jewelry));
+    d.click(at, false);
+    assert_eq!(shown(&d, Win::Bank), ["Jade Earring", "Amber Necklace"]);
+    // what is shown is what is clicked
+    let i = d.p.dump.inventory.items.iter().position(|i| i.item.name == "Oak Short Bow" && i.equip_slot == -1).unwrap();
+    let at = find(&d, Win::Bags, Act::Item(i));
+    d.click(at, false);
+    assert_eq!(d.p.floats.menu.as_ref().map(|m| m.item), Some(d.p.dump.inventory.items[i].inv_index));
+    d.key(Typed::Escape);
+    // the search within the kind; the same stone again, all of it
+    let at = find(&d, Win::Bags, Act::Field);
+    d.click(at, false);
+    d.typed("rust");
+    d.frames(2);
+    assert_eq!(shown(&d, Win::Bags), ["Rusty Dagger"]);
+    d.p.floats.bags.field.clear();
+    d.frames(2);
+    let at = find(&d, Win::Bags, Act::Kind(Kind::Weapons));
+    d.click(at, false);
+    assert_eq!(shown(&d, Win::Bags).len(), 15);
+    // an order from its list; a press off the list only puts it away
+    let at = find(&d, Win::Bags, Act::Sort);
+    d.click(at, false);
+    assert!(d.p.floats.bags.sorting.open);
+    let off = find(&d, Win::Bags, Act::Kind(Kind::Quest));
+    d.click(off, false);
+    assert!(!d.p.floats.bags.sorting.open && d.p.floats.bags.sorting.kind == Kind::All);
+    d.click(at, false);
+    assert!(d.key(Typed::Escape) && !d.p.floats.bags.sorting.open && d.p.floats.is_open(Win::Bags), "Escape the list alone");
+    d.click(at, false);
+    let by = find(&d, Win::Bags, Act::Order(1));
+    d.click(by, false);
+    assert_eq!(crate::settings::bag_sort(), crate::bags::Sort::Type);
+    assert_eq!(shown(&d, Win::Bags)[..6], ["Runed Bastard Sword", "Rusty Dagger", "Oak Short Bow", "Iron Helm", "Studded Boots", "Round Shield"].map(String::from));
+    // down to the last of it
+    for _ in 0..30 {
+        d.p.floats.bags.scroll(1);
+        d.frames(1);
+    }
+    assert_eq!(shown(&d, Win::Bags).last().map(String::as_str), Some("Bone Chips Nobody Wants"));
+    let at = find(&d, Win::Bank, Act::Sort);
+    d.click(at, false);
+    let by = find(&d, Win::Bank, Act::Order(4));
+    d.click(by, false);
+    assert_eq!((crate::settings::bank_sort(), shown(&d, Win::Bank)), (crate::bank::Sort::ZA, vec!["Jade Earring".to_string(), "Amber Necklace".into()]));
+    // nothing sent, nothing moved; closed and opened, whole again
+    assert!(d.p.session.record.as_ref().unwrap().iter().all(|m| ![61u16, 0x1254, 0x3E].contains(&u16::from_le_bytes([m.1[0], m.1[1]]))));
+    assert_eq!(d.p.dump.inventory.items.iter().map(|i| i.inv_index).collect::<Vec<_>>(), kept);
+    d.p.floats.close(Win::Bank);
+    assert_eq!(d.p.floats.vault.sorting, Default::default());
+    crate::settings::testing::reset(false);
+}
+
+/// The kinds and the orders for the eye.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_kinds_png() {
+    use crate::floats::kinds::Kind;
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    let icons = item_icons(&lib);
+    for (name, theme) in [("", kept.theme), ("-slate", crate::skin::stone::Theme::Slate)] {
+        let set = |bags: crate::bags::Sort, bank: crate::bank::Sort| {
+            let mut c = kept.stone_with(|s| s.theme = theme);
+            (c.bag_sort, c.bank_sort) = (bags, bank);
+            crate::settings::set_client(c);
+        };
+        let both = || {
+            let mut p = build();
+            dress(&mut p, &icons);
+            for w in [Win::Bank, Win::Bags] {
+                up(&mut p, &w);
+            }
+            of_all_kinds(&mut p, &icons);
+            p
+        };
+        let mut shot = |n: &str, p: Play| take(&mut lib, &src, &out, &format!("kinds-{n}{name}"), 1500, p);
+        use crate::{bags, bank};
+        set(bags::Sort::Pack, bank::Sort::Bank);
+        shot("all", both());
+        let mut p = both();
+        p.floats.bags.sorting.kind = Kind::Weapons;
+        p.floats.vault.sorting = crate::floats::kinds::Sorting { kind: Kind::All, open: true };
+        shot("weapons", p);
+        set(bags::Sort::Type, bank::Sort::Type);
+        shot("parts", both());
+        let mut p = both();
+        for w in [Win::Bags, Win::Bank] {
+            p.floats.place(w);
+            let at = if w == Win::Bags { [0.9, 0.7] } else { [0.2, 0.4] };
+            p.floats.places.insert(w, crate::floats::Place { at, percent: 100, size: Some(w.least()) });
+        }
+        p.floats.bags.sorting.kind = Kind::Quest;
+        shot("least", p);
+    }
+    crate::settings::testing::reset(false);
+}
+
 /// The pet's buttons by hand: beside its card wherever that is, on its other side at the
 /// screen's edge; dragged off by their own handle the card stays, and the card moved they
 /// do; hidden from their own menu.
@@ -1705,6 +1859,53 @@ fn offline_what_attacks_png() {
         p.pointer = hover;
         take(&mut lib, &src, &out, &format!("temper-{name}"), 1500, p);
     }
+}
+
+/// The target's brackets and health bar under what is up over them: the menus a page
+/// each, a pop-up window, and as they are in play; in both themes.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_marks_under_menus_png() {
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    if lib.file_named("CHAR.ESF").is_none() {
+        lib.add("CHAR.ESF", esf::Container::open(crate::disc(None).unwrap().read("CHAR.ESF").unwrap()).unwrap());
+    }
+    let scene = src.scene(&lib);
+    let (w, _, _) = src.walker(&mut lib, &scene).expect("offline world walker");
+    let (at, eye) = (glam::Vec3::from(w.cam.walk.phys.position.to_array()), glam::Vec3::from(w.eye_position()));
+    let pos = (at + glam::Vec3::new(at.x - eye.x, 0.0, at.z - eye.z).normalize() * 4.0).to_array();
+    let stone = crate::settings::client();
+    for theme in [crate::skin::stone::Theme::Stone, crate::skin::stone::Theme::Slate] {
+        crate::settings::set_client(stone.clone().stone_with(|s| s.theme = theme));
+        for name in ["play", "recipes", "experiment", "record", "bestiary", "bags"] {
+            let mut p = build();
+            p.session.conn = fixture_play().session.conn;
+            p.entities.slots[1] = Some(net::entity::Entity { id: 0x200, kind: net::entity::TYPE_CREATURE, p18: 1, p19: 255, model: 0x30F8_E15A, drawn_model: 0x30F8_E15A, scale: 1.0, pos, actor_pos: pos, creature: Some(net::entity::Creature { name: "goblin novice".into(), level: 34, ..Default::default() }), ..Default::default() });
+            p.target = 0x200;
+            (p.session.combat_record, p.session.bestiary) = (true, true);
+            match name {
+                "recipes" => p.craft_outs.push(crate::craft::CraftOut::OpenRecipe(2)),
+                "experiment" => p.craft_outs.push(crate::craft::CraftOut::OpenExperiment),
+                "record" => {
+                    assert!(p.record_action(crate::record::MSG_RECORD));
+                    p.record_data(&crate::record::tests::body("Tarin", &[(0, "Duels", ""), (1, "Won", "5"), (1, "Lost", "2")]));
+                }
+                "bestiary" => {
+                    assert!(p.bestiary_action(crate::bestiary::MSG_BESTIARY));
+                    p.bestiary_data(&crate::bestiary::tests::body(0, 2, 3, &[(0, "Freeport", ""), (1, "rat", "met Nov 3")]));
+                }
+                "bags" => {
+                    up(&mut p, &Win::Bags);
+                    p.floats.places.insert(Win::Bags, crate::floats::Place { at: [0.5, 0.5], percent: 100, size: None });
+                }
+                _ => {}
+            }
+            take(&mut lib, &src, &out, &format!("marks-{theme:?}-{name}").to_lowercase(), 1500, p);
+        }
+    }
+    crate::settings::testing::reset(false);
 }
 
 /// The map in its window: as it opens, its list of places with the pointer on the world

@@ -2,6 +2,19 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-30 · Sort your bags and bank
+
+- A row of buttons under the search shows one kind of thing at a time: weapons, armor, jewelry,
+  scrolls, things to use, crafting, quest and the rest. Click it again, or All, for everything.
+  Your bags and your bank each have their own.
+- The box beside the search is the order they lie in. By Kind puts each kind under its own heading.
+- Nothing in your bags or your bank is really moved. Pack Order and Bank Order are as they were.
+
+## 2026-12-30 · Target markers under the menus
+
+- The gold brackets and health bar around your target no longer show on top of the Recipe Book,
+  Experiment, Combat Record, Bestiary or any other window.
+
 ## 2026-12-29 · Party classes and pet buttons
 
 - Everyone in your party has their class's emblem on their frame. Point at a frame for their level

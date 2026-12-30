@@ -123,10 +123,11 @@ fn hover_card(out: &mut Vec<render::ui::Quad>, ui: &Ui, font: usize, white: usiz
     }
 }
 
-/// The world markers hook (called from `Play::hud` over the HUD's quads):
-/// the target's gold brackets and health bar, and the hovered creature's
-/// brackets and card. Nothing while the map covers the world or the UI is
-/// hidden.
+/// The world markers hook (called from `Play::hud` once the HUD is drawn):
+/// the target's gold brackets and health bar and the hovered creature's
+/// brackets, which are the world's and lie under every window and piece of the
+/// HUD, and the hovered creature's card over them. Nothing while the map covers
+/// the world or the UI is hidden.
 pub fn world(play: &mut Play, walker: &Walker, ui: &mut Ui, view_proj: Mat4, size: (u32, u32)) {
     if !crate::settings::pc_mode() || play.map.open || crate::hideui::hidden() {
         return;
@@ -168,15 +169,16 @@ pub fn world(play: &mut Play, walker: &Walker, ui: &mut Ui, view_proj: Mat4, siz
                 raw::brackets(&mut out, white, r, 5.0, 1.4, paint::HOVER);
             }
         }
-        let from = out.len();
-        hover_card(&mut out, ui, font, white, e, self_pos, Some(e.id) == target_id, play.temper(e), play.class_shown(e));
+        let mut card = Vec::new();
+        hover_card(&mut card, ui, font, white, e, self_pos, Some(e.id) == target_id, play.temper(e), play.class_shown(e));
         let k = card_scale(size, crate::settings::client().hover_card);
         let at = card_at(size, p, k);
-        for q in &mut out[from..] {
+        for q in &mut card {
             q.pos = q.pos.map(|c| [at[0] + c[0] * k, at[1] + c[1] * k]);
         }
+        ui.quads.extend(card);
     }
-    ui.quads.extend(out);
+    ui.under(out);
 }
 
 #[cfg(test)]
