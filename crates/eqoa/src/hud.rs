@@ -65,6 +65,9 @@ pub struct HudState {
     pub group_count: i32,
     /// The members `DrawGroup` draws: not the player, active.
     pub group: Vec<MemberState>,
+    /// The targeted pet's name where it may be pinned (`petpins`): a button
+    /// under the cards.
+    pub pin_offer: Option<String>,
     /// Every member, for `DrawPatch`.
     pub patches: Vec<PatchMember>,
     /// A raid group's every member (`raidlist`), drawn in place of `group`'s
@@ -140,6 +143,8 @@ pub struct MemberState {
     /// The client's own: the raid's marks on its bar (`raidlist::draw_marks`),
     /// none outside a raid or on a server that sends no raid state.
     pub marks: u8,
+    /// A pinned pet's card (`petpins`), not a member's.
+    pub pin: bool,
     /// The client's own (Extended's Power Bars): its power of 255 as the
     /// server last sent it (`Session::power_of`), none when there is none to
     /// show.
@@ -194,6 +199,9 @@ const POWER_UNDER: [i32; 2] = [10, 35];
 fn power_at(at: [i32; 2]) -> [i32; 2] {
     [at[0] + POWER_UNDER[0], at[1] + POWER_UNDER[1]]
 }
+
+/// The height of the button that pins a pet: a bar without its gauge.
+const PIN_H: i32 = 25;
 
 /// Where a bar's health gauge sits in it (`DrawGroup`'s, `DrawPet`'s and
 /// `DrawTarget`'s 10 in, 25 down), and the gauge's frame (136): 60 by 10.
@@ -714,6 +722,8 @@ pub struct Hud {
 pub enum Pick {
     Me,
     Member(u32),
+    /// the button that pins the targeted pet (`petpins`)
+    PinPet,
     Pet,
     Raid(u32),
     /// a raid list's group (its number): its line or the room under its rows
@@ -910,7 +920,8 @@ impl Hud {
             if !crate::skin::group(self, ui, s, GROUP_AT) {
                 self.draw_group(vui, ui, GROUP_AT, s);
             }
-            GROUP_AT[1] + ((s.group_count - 1) * 48).max(0)
+            let button = if s.pin_offer.is_some() && !pc { PIN_H + 4 } else { 0 };
+            GROUP_AT[1] + ((s.group_count - 1).max(0) + s.group.iter().filter(|m| m.pin).count() as i32) * 48 + button
         } else {
             self.glow1_on = -1;
             // Only the Controller layout reserves room under the raid for the pet;
@@ -1270,6 +1281,15 @@ impl Hud {
                 }
             }
             p = [start[0], start[1] + 48];
+        }
+        // the button that pins the targeted pet (`petpins`), under the last
+        if let Some(pet) = &s.pin_offer {
+            self.note(ui, [p[0], p[1], p[0] + 174, p[1] + PIN_H], Pick::PinPet);
+            vui.blit_bar(ui, &[], [0.0; 4], p, 25, 26, 174, 3, 0.7, 0, true);
+            let mut w = vi::ui::Window::default();
+            w.init(vui, ui, [p[0] + 87, p[1] + 12], 160, 1, 0);
+            w.open(true);
+            lang::plain(|| w.text_box(vui, ui, &wide(&format!("Pin {pet}")), 0, 0, 160, 1, [0.0, 0.0, 0.0, 0.9], 10));
         }
         for n in group_numbers(at, &s.group) {
             draw_health_number(ui, &n);

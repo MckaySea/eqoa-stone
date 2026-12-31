@@ -434,6 +434,9 @@ pub fn target(hud: &mut Hud, r: &mut UiRaster, s: &HudState) -> bool {
 /// and its height with the buff strip under the bars, with `PARTY_GAP`
 /// between cards. Five buffed members at the stock group origin (93) end by
 /// 93 + 4 * 46 + 43 = 320, clear of the chat box's top (331).
+/// A pinned pet's name (`petpins`), and the height of the button that pins one.
+const PIN_NAME: [f32; 4] = [0.62, 0.84, 1.0, 1.0];
+const PIN_H: f32 = 16.0;
 const PARTY_W: f32 = 188.0;
 const PARTY_HEAD: f32 = 26.0;
 const PARTY_BUFFED: f32 = 43.0;
@@ -682,7 +685,7 @@ pub fn group(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> boo
             hud.fx_named = Some((crate::hudlayout::Piece::Group, [x, y, PARTY_W, PARTY_HEAD], format!("{}: {}", m.name, k.said()), net::buffs::NO_END));
         }
         // clear of the bar with the foot of a g or a y
-        super::paint::name(r, x + from, y - 0.5, 0.70, if m.is_target { GOLD } else if ally { super::paint::FRIEND } else if dead { DIM } else { WHITE }, &name);
+        super::paint::name(r, x + from, y - 0.5, 0.70, if m.is_target { GOLD } else if ally { super::paint::FRIEND } else if dead { DIM } else if m.pin { PIN_NAME } else { WHITE }, &name);
         match &pct {
             Some(t) => text_right(r, font, x + PARTY_W - 6.0, y + 1.4, 0.64, DIM, t),
             None => text_right(r, font, x + PARTY_W - 6.0, y + 1.4, 0.64, DIM, "-"),
@@ -725,6 +728,15 @@ pub fn group(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> boo
         }
     }
     party_ui().toggles = toggles;
+    if let Some(pet) = &s.pin_offer {
+        // under the last card
+        let y = tops.last().zip(plans.last()).map_or(at[1] as f32, |(y, &(n, e))| y + party_card_h_rows(party_buff_rows(n, e)) + PARTY_GAP);
+        let words = fit(&r.ui, font, 0.62, &format!("Pin {pet}"), PARTY_W - 12.0);
+        let w = width(&r.ui, font, 0.62, &words) + 12.0;
+        hud.note(r, [x.floor() as i32, y.floor() as i32, (x + w) as i32, (y + PIN_H) as i32], Pick::PinPet);
+        panel(r, white, x, y, w, PIN_H);
+        text(r, font, x + 6.0, y + 2.0, 0.62, PIN_NAME, &words);
+    }
     true
 }
 

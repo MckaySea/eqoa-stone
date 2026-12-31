@@ -65,7 +65,8 @@ impl Play {
     /// A teammate picked now is the ally, not the target: the option on, a living
     /// enemy the target.
     fn ally_up(&self) -> bool {
-        crate::settings::ally_target() && self.hostile(self.target)
+        // (another player's pet is a friend: from one to the next the target goes)
+        crate::settings::ally_target() && self.hostile(self.target) && !self.helps_target()
     }
 
     /// `id` picked: made the ally in place of the target, or let go of when it is
