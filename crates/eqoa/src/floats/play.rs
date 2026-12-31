@@ -390,6 +390,10 @@ impl Play {
                 self.toggle_float(Win::Menu);
             }
             Icon::Menu => self.open_start_menu(true),
+            Icon::Quick => {
+                self.quick_who();
+                self.toggle_float(Win::Quick);
+            }
             i => {
                 if let Some(n) = i.window() {
                     self.open_window(n);

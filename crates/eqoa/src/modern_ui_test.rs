@@ -937,7 +937,7 @@ fn icons_menu_shops_and_settings_by_hand() {
     }
     let icon = |d: &Desk, i: Icon| mid(d.p.hud.as_ref().unwrap().2.icon_at(i).unwrap());
     // ---- the icons: each its window up, and away again; what each is, over it
-    for (i, w) in [(Icon::Bags, Win::Bags), (Icon::Character, Win::Character), (Icon::Abilities, Win::Abilities), (Icon::Quests, Win::Quests), (Icon::Friends, Win::Friends), (Icon::Guild, Win::Guild), (Icon::Auction, Win::Auction), (Icon::Settings, Win::Options), (Icon::Menu, Win::Menu)] {
+    for (i, w) in [(Icon::Bags, Win::Bags), (Icon::Character, Win::Character), (Icon::Abilities, Win::Abilities), (Icon::Quick, Win::Quick), (Icon::Quests, Win::Quests), (Icon::Friends, Win::Friends), (Icon::Guild, Win::Guild), (Icon::Auction, Win::Auction), (Icon::Settings, Win::Options), (Icon::Menu, Win::Menu)] {
         for up in [true, false] {
             let at = icon(&d, i);
             d.click(at, false);
