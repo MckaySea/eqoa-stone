@@ -171,6 +171,10 @@ impl Play {
         if *k == Typed::Enter && self.mode == 0 && self.floats.typing_in() == Some(crate::floats::Win::Auction) {
             self.floats.house.entered = true;
         }
+        // (its words stay as they are)
+        if self.mode == 0 && *k == Typed::Escape && self.floats.typing_in() == Some(crate::floats::Win::Chat) {
+            return !self.floats.type_in(None);
+        }
         if self.mode == 0 && *k == Typed::Tab && self.floats.typing_in() == Some(crate::floats::Win::Drops) {
             self.floats.drops.sift.tab();
             self.cues.push(Cue::Ui(11));

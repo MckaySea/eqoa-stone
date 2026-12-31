@@ -61,12 +61,13 @@ pub fn player(hud: &mut Hud, r: &mut UiRaster, s: &HudState) -> bool {
     }
     let Some((font, white, _)) = fonts(r) else { return false };
     hud.note(r, [10, 13, 202, 83], Pick::Me);
-    // the compass is on the minimap's corner in the Stone theme, and the
-    // class's emblem in its place (`emblem`)
-    if super::stone::on() && s.minimap && s.self_class.is_some() {
-        emblem(r, white, s.self_class);
+    // the class's emblem is in the compass's place while that is elsewhere
+    // (`skin::compass`)
+    if compass_in_frame(s) {
+        crate::hudlayout::compass_rides(None);
+        compass(hud, r, s, white, false);
     } else {
-        compass(hud, r, s, white, None);
+        emblem(r, white, s.self_class);
     }
     let (x, y, w, h) = (62.0, 14.0, 138.0, PLAYER_H);
     panel(r, white, x, y, w, h);
@@ -151,15 +152,75 @@ pub(crate) fn crest(r: &mut UiRaster, t: [f32; 4], c: [f32; 2], most: [f32; 2]) 
     r.ui.push(Quad { tex, blend: 3, pos: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], uv: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], color: [1.0; 4], clip: None });
 }
 
-/// The compass plate and the group's patches, waypoints and duel mark round
-/// its rim, in the style of the stock wheel frame's compass.
-pub(crate) fn compass(hud: &mut Hud, r: &mut UiRaster, s: &HudState, white: usize, corner: Option<[f32; 2]>) {
-    let (x, y, w, h) = corner.map_or((12.0, 16.0, 46.0, 46.0), |c| (c[0] - 23.0, c[1] - 23.0, 46.0, 46.0));
-    if corner.is_none() {
-        panel(r, white, x, y, w, h);
+/// Whether the compass rides on the minimap's corner while it has no place of its own: in
+/// either theme, with a minimap to ride on.
+pub(super) fn compass_on_map(s: &HudState) -> bool {
+    s.minimap && s.self_class.is_some()
+}
+
+/// Whether it is in the player's frame.
+pub(super) fn compass_in_frame(s: &HudState) -> bool {
+    !compass_on_map(s) && (s.self_class.is_none() || !crate::hudlayout::placed(crate::hudlayout::Piece::Compass))
+}
+
+/// The compass, the piece of the HUD it is: as large as its plate whichever way the rose is
+/// turned. `alone` it is a dial in a rim of its own, else on a plate beside the player's bars.
+pub(super) fn compass(hud: &mut Hud, r: &mut UiRaster, s: &HudState, white: usize, alone: bool) {
+    use crate::hudlayout::{self as layout, Piece};
+    let m = layout::begin(r.ui, Piece::Compass);
+    // (its quads are not what it covers: the rose's corners go round)
+    let m = layout::seal(r.ui, m);
+    let (a, z) = (r.ui.placed([PLATE[0], PLATE[1]]), r.ui.placed([PLATE[0] + PLATE[2], PLATE[1] + PLATE[3]]));
+    layout::note(Piece::Compass, [a[0], a[1], z[0], z[1]], r.ui.shift);
+    dial(hud, r, s, white, alone);
+    layout::end(r.ui, m);
+}
+
+/// The compass's plate (x, y, w, h), its middle `hudlayout::COMPASS`.
+const PLATE: [f32; 4] = [12.0, 16.0, 46.0, 46.0];
+/// How far out the rose is drawn in its rim: the game's picture of it, a little smaller, so
+/// that its ragged edge is under the rim and its letters are not.
+const ROSE: f32 = 21.5;
+
+/// The rim round the dial by itself, of the minimap's stone, or slate: under the rose what
+/// is outside it (`over` false), then over the rose's edge the lip it lies in.
+fn dial_rim(r: &mut UiRaster, white: usize, over: bool) {
+    let [x, y, w, h] = PLATE;
+    let c = [x + w / 2.0, y + h / 2.0];
+    let (edge, rim, lit) = if super::stone::on() {
+        ([0.03, 0.028, 0.024, 1.0], [0.40, 0.395, 0.38, 1.0], [0.60, 0.59, 0.56, 1.0])
     } else {
+        ([0.02, 0.025, 0.04, 1.0], [0.20, 0.235, 0.33, 1.0], [0.36, 0.41, 0.52, 1.0])
+    };
+    if !over {
+        // (the last the rose's own ground, where its edge is ragged)
+        for (out, color) in [(23.4, edge), (23.0, lit), (22.6, rim), (21.3, [0.70, 0.67, 0.60, 1.0])] {
+            shape(r, white, super::shape::Shape::Round, [c[0] - out, c[1] - out, 2.0 * out, 2.0 * out], out, color);
+        }
+        return;
+    }
+    const PARTS: usize = 64;
+    for (from, to, color) in [(20.65, 21.15, edge), (21.1, 22.2, rim)] {
+        for k in 0..PARTS {
+            let lies = |k: usize, out: f32| {
+                let (sn, cs) = (k as f32 * std::f32::consts::TAU / PARTS as f32).sin_cos();
+                [c[0] + out * cs, c[1] + out * sn]
+            };
+            let pos = [lies(k, from), lies(k + 1, from), lies(k + 1, to), lies(k, to)];
+            r.ui.push(Quad { tex: white, blend: 3, pos, uv: [[0.5, 0.5]; 4], color, clip: None });
+        }
+    }
+}
+
+/// The compass's rose and the group's patches, waypoints and duel mark round its rim, in
+/// the style of the stock wheel frame's compass.
+fn dial(hud: &mut Hud, r: &mut UiRaster, s: &HudState, white: usize, alone: bool) {
+    let [x, y, w, h] = PLATE;
+    if alone {
         shape(r, white, super::shape::Shape::Soft, [x - 3.0, y - 1.0, w + 6.0, h + 8.0], 24.0, [0.0, 0.0, SHADE, 0.75]);
-        shape(r, white, super::shape::Shape::Round, [x + 0.2, y + 0.2, w - 0.4, h - 0.4], 22.8, [0.02, 0.018, 0.014, 0.9]);
+        dial_rim(r, white, false);
+    } else {
+        panel(r, white, x, y, w, h);
     }
     if !s.has_self {
         return;
@@ -169,13 +230,17 @@ pub(crate) fn compass(hud: &mut Hud, r: &mut UiRaster, s: &HudState, white: usiz
         let a = s.heading + std::f32::consts::PI;
         let (sn, cs) = (a.sin(), a.cos());
         let at = |dx: f32, dy: f32| [dx * cs - dy * sn + cx, dx * sn + dy * cs + cy];
-        let out = [at(-22.0, 22.0), at(-22.0, -22.0), at(22.0, 22.0), at(22.0, -22.0)];
         let (u0, v0, u1, v1) = match hud.region {
             2 => (0.775_390_6, 0.861_328_1, 0.859_375, 0.945_312_5),
             3 => (0.863_281_25, 0.861_328_1, 0.947_265_6, 0.945_312_5),
             _ => (0.046_875, 0.474_609_4, 0.130_859_4, 0.558_593_75),
         };
-        r.ui.push(Quad { tex, blend: 0, pos: [out[0], out[1], out[3], out[2]], uv: [[u0, v1], [u0, v0], [u1, v0], [u1, v1]], color: [1.0; 4], clip: None });
+        let k = if alone { ROSE } else { 22.0 };
+        let out = [at(-k, k), at(-k, -k), at(k, -k), at(k, k)];
+        r.ui.push(Quad { tex, blend: 0, pos: out, uv: [[u0, v1], [u0, v0], [u1, v0], [u1, v1]], color: [1.0; 4], clip: None });
+        if alone {
+            dial_rim(r, white, true);
+        }
     }
     let point = |d: [f32; 3]| -> [f32; 2] {
         use std::f32::consts::PI;

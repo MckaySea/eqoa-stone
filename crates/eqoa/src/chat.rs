@@ -57,6 +57,8 @@ use vi::ui::{Raster, Vui, Window};
 #[path = "chatlook.rs"]
 mod look;
 pub use look::{CHANNEL_TABS, TellAlert, channel_tab, old_channel, tab_channel};
+#[path = "stone/chatstyle.rs"]
+pub mod style;
 
 /// The ring's size. The game's is 32 (`VIChatText::m_lines`, 5,136 bytes of
 /// the PS2's memory), holding the last 31 lines; the client's holds the last
@@ -112,6 +114,8 @@ struct Message {
     /// the speaker's name in it (`speaker`), where a click opens a tell
     name: Option<(u16, u16)>,
     end_seq: u64,
+    /// Stone UI (hook): the minute of the day it came in
+    clock: u16,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -131,6 +135,8 @@ pub struct ChatLine {
     /// The speaker's name on this row, a message's first (`speaker`): where it
     /// lies in the row's text (UTF-16 units), start and length.
     pub name: Option<(u16, u16)>,
+    /// Stone UI (hook): what `style` keeps of its message
+    mark: style::Mark,
 }
 
 /// An item link's part of a row: where it lies in the row's text (UTF-16 units),
@@ -193,19 +199,21 @@ pub struct ChatText {
     link_inst: u64,
     /// While a line is added: its speaker's name (`speaker`), for its first row.
     name: Option<(u16, u16)>,
+    /// Stone UI (hook)
+    kept: style::Kept,
 }
 
 impl ChatText {
     /// `Init(app, width)`: lines wrap at `width - 30`.
     pub fn new(width: i32) -> Self {
-        let mut t = ChatText { width: width - 30, messages: VecDeque::new(), lines: Vec::new(), head: 0, tail: 0, seq: 0, src: Vec::new(), spans: Vec::new(), link_inst: 0, name: None };
+        let mut t = ChatText { width: width - 30, messages: VecDeque::new(), lines: Vec::new(), head: 0, tail: 0, seq: 0, src: Vec::new(), spans: Vec::new(), link_inst: 0, name: None, kept: Default::default() };
         t.reset();
         t
     }
 
     pub fn reset(&mut self) {
         self.messages.clear();
-        self.lines = (0..LINES).map(|_| ChatLine { text: Vec::new(), color: [1.0; 4], kind: 0, time: 0, seq: 0, links: Vec::new(), name: None, channel: None }).collect();
+        self.lines = (0..LINES).map(|_| ChatLine { text: Vec::new(), color: [1.0; 4], kind: 0, time: 0, seq: 0, links: Vec::new(), name: None, channel: None, mark: Default::default() }).collect();
         self.head = 0;
         self.tail = 0;
     }
@@ -270,8 +278,10 @@ impl ChatText {
     }
 
     fn add_channel(&mut self, s: &[u16], c: [f32; 4], now: u32, width: impl Fn(&[u16]) -> i32, links: &[net::itemlink::ChatLink], name: Option<(u16, u16)>, channel: Kind) {
+        let clock = style::clock(); // Stone UI (hook)
+        self.kept.mark.clock = clock;
         self.wrap(s, c, now, width, links, name, channel);
-        self.remember(Message { text: s.to_vec(), color: c, time: now, links: links.to_vec(), name, channel, end_seq: self.seq });
+        self.remember(Message { text: s.to_vec(), color: c, time: now, links: links.to_vec(), name, channel, end_seq: self.seq, clock });
     }
 
     fn remember(&mut self, message: Message) {
@@ -287,6 +297,7 @@ impl ChatText {
         self.reset();
         self.width = width - 30;
         for mut m in messages {
+            self.kept.mark.clock = m.clock; // Stone UI (hook)
             self.wrap(&m.text, m.color, m.time, measure, &m.links, m.name, m.channel);
             m.end_seq = self.seq;
             self.remember(m);
@@ -299,13 +310,18 @@ impl ChatText {
         self.messages.retain(|m| m.channel != Kind::Lfg || !look::is_hint(&m.text));
         if on {
             let time = self.messages.front().map_or(now, |m| m.time);
-            self.messages.push_front(Message { text: hint, color: LFG_COLOR, time, links: Vec::new(), name: None, channel: Kind::Lfg, end_seq: 0 });
+            self.messages.push_front(Message { text: hint, color: LFG_COLOR, time, links: Vec::new(), name: None, channel: Kind::Lfg, end_seq: 0, clock: style::NEVER });
         }
         self.rewrap(self.width + 30, measure);
     }
 
     fn wrap(&mut self, s: &[u16], c: [f32; 4], now: u32, width: impl Fn(&[u16]) -> i32, links: &[net::itemlink::ChatLink], name: Option<(u16, u16)>, channel: Kind) {
         let _keep = lang::keep();
+        // Stone UI (hook)
+        let k = self.kept.k;
+        let width = |s: &[u16]| crate::ui::TextScale::width_at(width(s), k);
+        self.kept.mark.msg = self.kept.mark.msg.wrapping_add(1);
+        self.kept.mark.lit = style::lit(s, name);
         self.src.clear();
         self.name = name;
         self.spans = links
@@ -380,6 +396,7 @@ impl ChatText {
         let name = self.name.take().filter(|&(a, n)| n > 0 && a as usize + n as usize <= self.lines[self.tail].text.len());
         let l = &mut self.lines[self.tail];
         l.channel = Some(channel);
+        l.mark = self.kept.mark; // Stone UI (hook)
         l.name = name;
         l.color = c;
         l.kind = 1;
@@ -1015,6 +1032,8 @@ pub struct ChatSize {
     rows: i32,
     /// the PC skin's: the rows run to the card's edge
     tight: bool,
+    /// Stone UI (hook): what the rows' words are moved in by (`style`)
+    lead: i32,
 }
 
 pub enum HistoryKey {
@@ -1036,16 +1055,16 @@ pub fn fade_quads(quads: &mut [render::ui::Quad], alpha: f32) {
 
 impl ChatSize {
     pub const BASE_WIDTH: i32 = 462;
-    pub const ORIGINAL: Self = Self { width: Self::BASE_WIDTH, rows: 5, tight: false };
+    pub const ORIGINAL: Self = Self { width: Self::BASE_WIDTH, rows: 5, tight: false, lead: 0 };
 
     pub fn from_dimensions(opts: &crate::settings::ClientOptions, screen_width: f32, (width, rows): (u8, u8)) -> Self {
         let available = (screen_width * 100.0 / opts.hud_scale as f32).floor() as i32;
-        Self { width: (Self::BASE_WIDTH * width as i32 / 100).min(available), rows: rows as i32, tight: false }
+        Self { width: (Self::BASE_WIDTH * width as i32 / 100).min(available), rows: rows as i32, tight: false, lead: 0 }
     }
 
     fn wrap_width(self) -> i32 {
         // (a ring is 30 narrower than this)
-        self.width - if self.tight { 20 } else { 45 }
+        self.width - if self.tight { 20 } else { 45 } - self.lead
     }
 
     fn init_window(self, w: &mut Window, vui: &Vui, ui: &dyn Raster, typing: bool, height: i32) {
@@ -1152,6 +1171,8 @@ pub struct WndChat {
     /// The PC interface's skin (`chatlook`), and the card it last drew.
     pub modern: bool,
     card: Option<[f32; 4]>,
+    /// Stone UI (hook)
+    pub dress: style::Dress,
 }
 
 impl WndChat {
@@ -1180,7 +1201,7 @@ impl WndChat {
     /// `Init`: the window is 462 wide and lines wrap at its width less 45.
     pub fn new() -> Self {
         let size = ChatSize::ORIGINAL;
-        WndChat { mode: 0, height: 0, target: 0, lines: 0, text: ChatText::new(size.wrap_width()), window: Window::default(), scroll: 0, top: 0, bottom: 0, history_held: false, held: 0, repeat: 0.0, cues: Vec::new(), shown: Vec::new(), sel: None, drag: None, bar: None, bar_grip: None, told: None, wheel: 0.0, following: false, arrived: 0, down_gap: f32::INFINITY, link_hits: Vec::new(), show_links: true, walk: None, name_hits: Vec::new(), click_names: false, pointer: None, always: false, size, opacity: 75, typing: false, row_height: 17, text_size: crate::settings::CHAT_TEXT_GAME, tabs: Tabs::default(), panes: std::array::from_fn(|_| None), pane_title: None, control_hit: None, close_hit: None, lfg_pane: false, hinted: 0, last_activity: None, hovered: false, wake_on_message: false, wake_any_tab: false, pc_tabs: false, modern: false, card: None }
+        WndChat { mode: 0, height: 0, target: 0, lines: 0, text: ChatText::new(size.wrap_width()), window: Window::default(), scroll: 0, top: 0, bottom: 0, history_held: false, held: 0, repeat: 0.0, cues: Vec::new(), shown: Vec::new(), sel: None, drag: None, bar: None, bar_grip: None, told: None, wheel: 0.0, following: false, arrived: 0, down_gap: f32::INFINITY, link_hits: Vec::new(), show_links: true, walk: None, name_hits: Vec::new(), click_names: false, pointer: None, always: false, size, opacity: 75, typing: false, row_height: 17, text_size: crate::settings::CHAT_TEXT_GAME, tabs: Tabs::default(), panes: std::array::from_fn(|_| None), pane_title: None, control_hit: None, close_hit: None, lfg_pane: false, hinted: 0, last_activity: None, hovered: false, wake_on_message: false, wake_any_tab: false, pc_tabs: false, modern: false, card: None, dress: Default::default() }
     }
 
     /// A pointer action or active interaction restores this pane without
@@ -1322,6 +1343,7 @@ impl WndChat {
             twice = self.panes[t - 1].is_none() && look::on_main(kind);
         }
         let told = tell_to_player(english);
+        self.tabs.alert.named |= name.is_some() && style::lit(&crate::ui::wide(text), name); // Stone UI (hook)
         self.add_to_tab(t, text, told, c, now, &width, links, name, kind, twice && self.tabs.active == 0);
         if twice {
             self.add_to_tab(0, text, told, c, now, &width, links, name, kind, self.tabs.active == t);
@@ -1670,6 +1692,7 @@ impl WndChat {
         if self.fixed() {
             return self.size.rows;
         }
+        if self.modern { return self.fresh_rows(); } // Stone UI (hook)
         let mut n = 0;
         let mut i = self.text.first();
         while i != self.text.end() {
@@ -1700,7 +1723,7 @@ impl WndChat {
     /// The controller's scroll view keeps its original indicator. In PC mode
     /// there is nothing to scroll until wrapped history exceeds the rows.
     fn scroll_indicator(&self, pc: bool) -> bool {
-        self.scroll == 1 && (!pc || self.text.count() > self.size.rows as usize)
+        self.scroll == 1 && (!pc || self.overflows())
     }
 
     /// `SetScroll`: 1 opens the view on the last five lines, 0 ends it. (A
@@ -1715,14 +1738,8 @@ impl WndChat {
         if on == 1 {
             self.target = self.full_height();
             self.height = self.target;
-            self.top = self.text.end();
-            self.bottom = self.top;
-            for _ in 0..self.size.rows {
-                if self.top == self.text.first() {
-                    break;
-                }
-                self.top = ChatText::prev(self.top);
-            }
+            self.bottom = self.text.end();
+            self.top = self.top_of(self.bottom); // Stone UI (hook)
         } else {
             self.bottom = 0;
             self.held = 0;
@@ -1736,7 +1753,7 @@ impl WndChat {
         if self.scroll == 1 && self.bottom != self.text.end() {
             self.cues.push(11);
             self.bottom = ChatText::next(self.bottom);
-            self.top = ChatText::next(self.top);
+            self.top = if self.modern { self.top_of(self.bottom) } else { ChatText::next(self.top) }; // Stone UI (hook)
             self.following = self.bottom == self.text.end();
         } else {
             self.cues.push(9);
@@ -1747,8 +1764,8 @@ impl WndChat {
     fn scroll_up(&mut self) {
         if self.top != self.text.first() {
             self.cues.push(11);
-            self.top = ChatText::prev(self.top);
             self.bottom = ChatText::prev(self.bottom);
+            self.top = if self.modern { self.top_of(self.bottom) } else { ChatText::prev(self.top) }; // Stone UI (hook)
             self.following = false;
         } else {
             self.cues.push(9);
@@ -1760,7 +1777,7 @@ impl WndChat {
         if older && self.scroll != 1 { self.set_scroll(1); }
         let before = self.bottom;
         let cues = self.cues.len();
-        for _ in 0..self.size.rows {
+        for _ in 0..self.page() {
             if older { self.scroll_up(); }
             else { self.scroll_down(); }
         }
@@ -1833,6 +1850,7 @@ impl WndChat {
         self.lines = if self.scroll == 1 { self.size.rows } else { self.count_lines() };
         let h = vui.font_height(ui);
         self.row_height = h - 4;
+        self.set_steps(vui, ui); // Stone UI (hook)
         if self.fixed() {
             self.target = self.full_height();
             self.height = self.target;
@@ -1862,7 +1880,7 @@ impl WndChat {
         // the lines are what was said: never translated, nor measured so
         let keep = lang::keep();
         let stop = ChatText::prev(self.text.first());
-        while i != stop && row >= 0 {
+        while i != stop && row >= 0 && !self.modern {
             if let Some(l) = self.text.line(i)
                 && !l.text.is_empty()
                 && l.text[0] != 0
@@ -1887,9 +1905,7 @@ impl WndChat {
                 if tags {
                     self.window.text_box(vui, ui, &[channel.marker()], right, row, 17, 1, [1.0;4], 8 | 2);
                 }
-                if self.modern && !vision.contrast {
-                    self.draw_modern_row(vui, ui, &text, &links, name, color, [mid - step / 2, mid - step / 2 + step]);
-                } else if links.is_empty() {
+                if links.is_empty() {
                     self.window.text_box(vui, ui, &text, 25, row, self.window.size[0] - 45, 1, color, 0);
                 } else {
                     self.draw_linked_row(vui, ui, &text, &links, row, color, [mid - step / 2, mid - step / 2 + step]);
@@ -1904,15 +1920,15 @@ impl WndChat {
             }
             i = ChatText::prev(i);
         }
+        if self.modern { self.draw_rows(vui, ui, it); } // Stone UI (hook)
         drop(keep);
         self.draw_tabs(vui, ui);
         self.drag_on(dt);
         self.tell_copy();
         self.bar = None;
         if self.scroll_indicator(crate::settings::pc_mode()) {
-            let n = self.text.count();
-            let rows = self.size.rows as usize;
-            let t = if n > rows { self.text.index(self.top) as f32 / (n - rows) as f32 } else { 0.0 };
+            let span = self.span(); // Stone UI (hook)
+            let t = if span > 0 { (self.text.index(self.top) as f32 / span as f32).min(1.0) } else { 0.0 };
             let tl = self.window.top_left();
             let at = match self.card.filter(|_| self.modern) {
                 Some(c) => [c[2] as i32 - 13, self.window.row_center(vui, ui, 0)[1] - self.row_height / 2],
@@ -2045,22 +2061,18 @@ impl WndChat {
     /// the knob would be.
     pub fn bar_moved(&mut self, p: [f32; 2]) -> bool {
         let (Some(grip), Some(bar)) = (self.bar_grip, self.bar) else { return false };
-        let n = self.text.count();
-        let rows = self.size.rows as usize;
-        if n <= rows || self.scroll != 1 {
+        // Stone UI (hook): a step may pass more than a line, so one way and then the other
+        let span = self.span();
+        if span == 0 || self.scroll != 1 {
             return true;
         }
-        let want = (crate::scrollbar::t_at(&bar, grip, p[1]) * (n - rows) as f32).round() as usize;
+        let want = (crate::scrollbar::t_at(&bar, grip, p[1]) * span as f32).round() as usize;
         let cues = self.cues.len();
-        loop {
-            let at = self.text.index(self.top);
-            if at > want && self.top != self.text.first() {
-                self.scroll_up();
-            } else if at < want && self.bottom != self.text.end() {
-                self.scroll_down();
-            } else {
-                break;
-            }
+        while self.text.index(self.top) > want && self.top != self.text.first() {
+            self.scroll_up();
+        }
+        while self.text.index(self.top) < want && self.bottom != self.text.end() {
+            self.scroll_down();
         }
         self.cues.truncate(cues);
         true
@@ -2142,7 +2154,7 @@ impl WndChat {
         if !lines.is_finite() { return; }
         self.wheel += lines;
         if self.scroll != 1 {
-            if self.text.count() <= self.size.rows as usize {
+            if !self.overflows() {
                 self.wheel = 0.0;
                 return;
             }
@@ -2889,7 +2901,7 @@ mod tests {
         assert_eq!(c.pane(1).unwrap().bottom, before);
         assert_eq!(c.pane(1).unwrap().text.count(), 12);
         assert_eq!(c.pane(2).unwrap().text.count(), 0);
-        c.pane_mut(1).unwrap().resize(ChatSize { width: 300, rows: 6, tight: false }, width);
+        c.pane_mut(1).unwrap().resize(ChatSize { width: 300, rows: 6, tight: false, lead: 0 }, width);
         assert_eq!(c.pane(1).unwrap().size.width, 300);
         assert!(c.set_detached(1, false));
         assert!(c.show_tab(1));
@@ -3112,7 +3124,7 @@ mod tests {
         c.set_tabs(routes, [['\0'; TAB_NAME_MOST]; TABS]);
         let tell = "Ann tells you, 'meet me on the bridge with the Rusty Sword'";
         c.add_line(tell, [1.0; 4], 123, width, &[link(tell.find("Rusty").unwrap(), 11, 27)]);
-        c.resize(ChatSize { width: 231, rows: 8, tight: false }, width);
+        c.resize(ChatSize { width: 231, rows: 8, tight: false, lead: 0 }, width);
         c.set_scroll(1);
         frame(&mut c, 0.1);
         assert_eq!(c.shown.len(), 8);
@@ -3198,7 +3210,7 @@ mod tests {
         let mut routes = [0; KINDS];
         routes[..3].copy_from_slice(&[1, 2, 3]);
         c.set_tabs(routes, ["Whispers", "Guildies", "Treasure", ""].map(tab_name));
-        c.resize(ChatSize { width: 231, rows: 3, tight: false }, width);
+        c.resize(ChatSize { width: 231, rows: 3, tight: false, lead: 0 }, width);
         c.always = true;
         frame(&mut c, 0.1);
         let hits = c.tabs.hits.clone();
@@ -3218,7 +3230,7 @@ mod tests {
             let mut routes = [0; KINDS];
             routes[Kind::Tells.index()] = 1;
             c.set_tabs(routes, [['\0'; TAB_NAME_MOST]; TABS]);
-            c.resize(ChatSize { width: box_width, rows: 5, tight: false }, width);
+            c.resize(ChatSize { width: box_width, rows: 5, tight: false, lead: 0 }, width);
             c.always = true;
             assert!(c.show_tab(1));
             c.draw(&v, &mut r, 0, 0.1);

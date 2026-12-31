@@ -85,19 +85,23 @@ pub use unit::{click, group, pet, pet_orders, player, target};
 pub use unit::expand_party_buffs;
 pub use world::world;
 
-/// The compass on the minimap's corner, where the Stone theme has it (the
-/// player's frame has the class's emblem in its place).
-pub fn map_compass(hud: &mut crate::hud::Hud, r: &mut crate::ui::UiRaster, s: &crate::hud::HudState) {
-    if !stone::on() || s.self_class.is_none() {
+/// The compass, a piece of its own (`hudlayout::Piece::Compass`): where the player put it;
+/// till then on the minimap's corner, or with no minimap in the player's frame, which draws
+/// it (`unit::player`).
+pub fn compass(hud: &mut crate::hud::Hud, r: &mut crate::ui::UiRaster, s: &crate::hud::HudState) {
+    if !crate::settings::pc_mode() || unit::compass_in_frame(s) {
         return;
     }
-    if let Some((_, white, _)) = paint::fonts(r) {
-        let f = crate::map::mini::FRAME;
-        // the corner toward the middle; in a narrow window the target box is
-        // there, and it takes the other
-        let x = if r.ui.side() >= 60.0 { f[0] + 5 } else { f[2] - 5 };
-        unit::compass(hud, r, s, white, Some([x as f32, f[1] as f32 + 5.0]));
-    }
+    let Some((_, white, _)) = paint::fonts(r) else { return };
+    let f = crate::map::mini::FRAME;
+    // the corner toward the middle; in a narrow window the target box is
+    // there, and it takes the other
+    let x = if r.ui.side() >= 60.0 { f[0] + 5 } else { f[2] - 5 };
+    crate::hudlayout::compass_rides(unit::compass_on_map(s).then_some([x as f32, f[1] as f32 + 5.0]));
+    let was = (r.ui.anchor, r.ui.vertical);
+    (r.ui.anchor, r.ui.vertical) = (render::ui::Anchor::Left, render::ui::Vertical::Top);
+    unit::compass(hud, r, s, white, true);
+    (r.ui.anchor, r.ui.vertical) = was;
 }
 
 #[cfg(test)]

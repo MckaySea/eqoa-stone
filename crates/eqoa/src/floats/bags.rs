@@ -164,7 +164,8 @@ impl Bags {
         let free = if whole && !parts { crate::inventory::pack_cap().saturating_sub(t.inv.items.len()) } else { 0 };
         let lines = kinds::lines(t.inv, &list, parts, free, cols as usize);
         let sw = kinds::order_box(p, &words, up, self.sorting.open);
-        p.field(&mut self.field, [0.0, 0.0, p.w - sw - 5.0, LINE], &kinds::hint(kind, "Search your bags"), t.now);
+        p.field(&mut self.field, [0.0, 0.0, p.w - sw - LINE - 6.0, LINE], &kinds::hint(kind, "Search your bags"), t.now);
+        super::worth::button(p, p.w - sw - LINE - 3.0);
         kinds::row(p, LINE + 4.0, &n, kind);
         let head = head(p.w);
         if lines.is_empty() {

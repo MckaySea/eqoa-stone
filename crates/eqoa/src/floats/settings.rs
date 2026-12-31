@@ -82,9 +82,9 @@ fn arrow(p: &mut Pane, at: [f32; 4], d: f32, act: Act) {
     p.hit(at, act);
 }
 
-fn control(p: &mut Pane, at: [f32; 4], l: &Line) {
+/// What changes setting `l`, over `at`; `act` what each part of it is asked as.
+pub(super) fn control(p: &mut Pane, at: [f32; 4], l: &Line, act: &dyn Fn(Do) -> Act) {
     let [x, y, w, h] = at;
-    let act = |d: Do| Act::Set(d);
     let ink = if l.off { MUTED } else { WHITE };
     let stepper = |p: &mut Pane, at: [f32; 4], s: &str, paint: Option<[f32; 4]>| {
         let [x, y, w, h] = at;
@@ -266,7 +266,7 @@ impl Settings {
                     }
                     let label = p.fit(0.55, &l.label, w - cw - 12.0);
                     p.text(x + 6.0, y + ROW / 2.0 - 6.4, 0.55, if l.off { MUTED } else if on { GOLD } else { WHITE }, &label);
-                    control(p, [x + w - cw - 3.0, y + 1.3, cw, ROW - 2.6], l);
+                    control(p, [x + w - cw - 3.0, y + 1.3, cw, ROW - 2.6], l, &Act::Set);
                 }
                 y += ROW;
             }

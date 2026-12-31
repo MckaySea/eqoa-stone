@@ -69,6 +69,8 @@ mod floatsplay;
 mod houseplay;
 #[path = "floats/findplay.rs"]
 mod findplay;
+#[path = "floats/chatplay.rs"]
+mod chatplay;
 #[path = "floats/bartip.rs"]
 mod bartip;
 #[path = "floats/guildsplay.rs"]
@@ -8586,7 +8588,8 @@ impl Play {
             }
             // the compass opens the map, with the Map on (the touch screen's
             // way to it)
-            if crate::settings::map() && crate::map::on_compass(local(Piece::Player)) && self.hud.is_some() {
+            let on_compass = if crate::settings::pc_mode() { crate::hudlayout::on_compass(f, Beyond::of(size)) } else { crate::map::on_compass(local(Piece::Player)) }; // Stone UI (hook)
+            if crate::settings::map() && on_compass && self.hud.is_some() {
                 self.map.show();
                 return true;
             }
@@ -8774,6 +8777,12 @@ impl Play {
                     self.open_lfg(false);
                     return true;
                 }
+                // Stone UI (hook)
+                if pane.cog_at(p) {
+                    pane.activity(now);
+                    self.press_cog(t);
+                    return true;
+                }
                 if pane.control_at(p) {
                     c.set_detached(t, false);
                     c.activity(now);
@@ -8792,6 +8801,12 @@ impl Play {
             }
             if c.close_at(Self::chat_point(at, size)) {
                 self.open_lfg(false);
+                return true;
+            }
+            // Stone UI (hook)
+            if c.cog_at(Self::chat_point(at, size)) {
+                c.activity(now);
+                self.press_cog(0);
                 return true;
             }
             if c.control_at(Self::chat_point(at, size)) {
@@ -14770,8 +14785,7 @@ impl Play {
                 let modern = pc && crate::skin::menus::ready(&r);
                 let text_key = text_size + if pc { 100 } else { 0 };
                 c.modern = modern;
-                c.set_text_size(text_key, |s| measure(&r, s));
-                c.resize(pane_size(0), |s| measure(&r, s));
+                c.wear(crate::settings::chat_look(c.tab()), text_size, text_key, pane_size(0), &|s| measure(&r, s)); // Stone UI (hook)
                 c.opacity = opts.chat_opacity;
                 c.typing = self.mode == 2 && self.edit.inline_chat;
                 c.set_channels(pc && opts.chat_channels, crate::settings::lfg_open());
@@ -14814,8 +14828,7 @@ impl Play {
                         pane.click_names = crate::settings::pc_mode();
                         pane.opacity = opts.chat_opacity;
                         pane.modern = modern;
-                        pane.set_text_size(text_key, |s| measure(&r, s));
-                        pane.resize(pane_size(t), |s| measure(&r, s));
+                        pane.wear(crate::settings::chat_look(t), text_size, text_key, pane_size(t), &|s| measure(&r, s)); // Stone UI (hook)
                         let m = crate::hudlayout::begin(r.ui, Self::chat_piece(t));
                         let first = r.ui.quads.len();
                         {

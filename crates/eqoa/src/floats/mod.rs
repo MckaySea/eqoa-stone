@@ -16,6 +16,7 @@ pub mod auction;
 pub mod bags;
 pub mod book;
 pub mod chart;
+pub mod chatopts;
 pub mod count;
 pub mod doll;
 pub mod escape;
@@ -40,6 +41,7 @@ pub mod standings;
 pub mod swap;
 pub mod training;
 pub mod vault;
+pub mod worth;
 pub mod xp;
 
 use std::collections::BTreeMap;
@@ -76,9 +78,11 @@ pub enum Win {
     Finder,
     /// the quick chat
     Quick,
+    /// the chat's options, its cog's
+    Chat,
 }
 
-pub const WINS: [Win; 26] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Menu, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops, Win::Map, Win::Xp, Win::Guilds, Win::Finder, Win::Quick];
+pub const WINS: [Win; 27] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Menu, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops, Win::Map, Win::Xp, Win::Guilds, Win::Finder, Win::Quick, Win::Chat];
 
 impl Win {
     fn key(self) -> &'static str {
@@ -109,6 +113,7 @@ impl Win {
             Win::Guilds => "guilds",
             Win::Finder => "finder",
             Win::Quick => "quick",
+            Win::Chat => "chat",
         }
     }
 
@@ -140,6 +145,7 @@ impl Win {
             Win::Guilds => crate::guildfinder::TITLE,
             Win::Finder => crate::groupfinder::TITLE,
             Win::Quick => "Quick Actions",
+            Win::Chat => "Chat Options",
         }
     }
 
@@ -236,6 +242,7 @@ impl Win {
             Win::Guilds => ([490.0, 262.0], true),
             Win::Finder => ([478.0, 262.0], true),
             Win::Quick => ([426.0, 224.0], true),
+            Win::Chat => (chatopts::ROOM, false),
         }
     }
 
@@ -294,6 +301,8 @@ impl Win {
             Win::Finder => [0.48, 0.32],
             // clear of the pet's buttons and the target
             Win::Quick => [0.63, 0.37],
+            // over the chat it is seen in
+            Win::Chat => [0.02, 0.30],
         }
     }
 }
@@ -356,6 +365,8 @@ pub enum Act {
     Sort,
     Order(usize),
     Kind(kinds::Kind),
+    /// the coin over them: what shops pay said on each thing's card, or not
+    Worth,
     /// an equip slot, the item in it if any
     Slot(i64, Option<usize>),
     /// the character's own picture: turned
@@ -429,6 +440,8 @@ pub enum Act {
     Finder(grouper::Do),
     /// the quick chat's
     Quick(quick::Do),
+    /// the chat's options'
+    Chat(chatopts::Do),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -597,6 +610,7 @@ pub struct Floats {
     pub guilds: guilds::Guilds,
     pub grouper: grouper::Grouper,
     pub quick: quick::Quick,
+    pub chat: chatopts::ChatOpts,
     /// what the server has shown of items last looked over
     pub looked: i64,
     /// how many, asked over them
@@ -788,6 +802,22 @@ impl Floats {
             at[0] = if b[0] - 4.0 - wide >= screen[0] || b[2] + 4.0 + wide > screen[2] { (b[0] - 4.0 - wide).max(screen[0]) } else { b[2] + 4.0 };
             at[1] = b[1].min(screen[3] - full[1] * k).max(screen[1]);
         }
+        // over the chat it is seen in, or beside it, wherever that was as it came up
+        if w == Win::Chat && !self.places.contains_key(&w) {
+            let wide: [f32; 2] = std::array::from_fn(|i| full[i] * k);
+            if self.chat.at.is_none() {
+                self.chat.at = crate::hudlayout::drawn(crate::hudlayout::Piece::of_chat(self.chat.of)).map(|c| {
+                    if c[1] - 3.0 - wide[1] >= screen[1] {
+                        [c[0], c[1] - 3.0 - wide[1]]
+                    } else {
+                        [if c[2] + 4.0 + wide[0] <= screen[2] { c[2] + 4.0 } else { c[0] - 4.0 - wide[0] }, c[3] - wide[1]]
+                    }
+                });
+            }
+            if let Some(c) = self.chat.at {
+                at = std::array::from_fn(|i| c[i].min(screen[i + 2] - wide[i]).max(screen[i]));
+            }
+        }
         // the loot at the mouse
         if let (Win::Loot, Some(m)) = (w, self.loot.at) {
             at = std::array::from_fn(|i| m[i].min(screen[i + 2] - full[i] * k).max(screen[i]));
@@ -906,6 +936,7 @@ impl Floats {
             Win::Guilds => Some(self.guilds.line()),
             Win::Finder => Some(self.grouper.field_now()),
             Win::Quick => Some(self.quick.line()),
+            Win::Chat => Some(&mut self.chat.field),
             Win::Factions => Some(&mut self.standings.field),
             Win::Auction => Some(&mut self.house.field),
             Win::Merchant => Some(&mut self.shop.field),
@@ -931,6 +962,7 @@ impl Floats {
             Win::Guilds => self.guilds.typing(),
             Win::Finder => self.grouper.typing(),
             Win::Quick => self.quick.typing(),
+            Win::Chat => self.chat.field.active,
             Win::Factions => self.standings.field.active,
             Win::Auction => self.house.field.active,
             Win::Merchant => self.shop.field.active,

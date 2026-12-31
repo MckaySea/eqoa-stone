@@ -24,6 +24,35 @@ pub fn self_cast() -> bool {
 /// this much of the game's size there, and its box holds more.
 pub const PC_CHAT_TEXT: f32 = 0.86;
 
+/// How tab `t`'s messages look (0 Main): its own way, or all of the chat's; its text's
+/// size told.
+pub fn chat_look(t: usize) -> crate::chat::style::ChatStyle {
+    let c = client();
+    let mut s = c.chat_looks.get(t).copied().flatten().unwrap_or(c.chat_look);
+    if s.text == 0 {
+        s.text = chat_text_size();
+    }
+    s
+}
+
+/// Tab `t`'s name in the file: a channel's is its own, wherever its tab comes.
+fn look_key(t: usize) -> String {
+    match t {
+        0 => "main".to_string(),
+        t => crate::chat::CHANNEL_TABS.get(t.wrapping_sub(crate::chat::TABS + 1)).map_or_else(|| format!("tab{t}"), |c| c.0.to_lowercase()),
+    }
+}
+
+/// What Chat Options changes kept, and nothing that waits for Save Changes with it.
+pub(crate) fn save_chat() -> Result<(), String> {
+    let (live, mut c) = (kept_client(), read_client());
+    (c.chat_width, c.chat_rows, c.chat_pane_sizes) = (live.chat_width, live.chat_rows, live.chat_pane_sizes);
+    (c.chat_opacity, c.chat_fade_seconds, c.chat_text_size) = (live.chat_opacity, live.chat_fade_seconds, live.chat_text_size);
+    (c.chat_look, c.chat_looks, c.chat_inks) = (live.chat_look, live.chat_looks, live.chat_inks);
+    (c.chat_me, c.chat_ping, c.chat_words, c.tell_alert) = (live.chat_me, live.chat_ping, live.chat_words, live.tell_alert);
+    write_client(c)
+}
+
 /// The Stone UI's settings, in the same file as the client's own. `ClientOptions`
 /// stands for it (`Deref`), so `client().theme` reads one of these. A new one: a
 /// field here, its default, its line in `save` and `read`, and its row in
@@ -78,6 +107,20 @@ pub struct StoneOptions {
     pub self_cast: bool,
     /// Pet Buttons (`extras::petbar`): the pet's orders beside its card.
     pub pet_buttons: bool,
+    /// Shop Prices (`floats::worth`): what a merchant pays, on a thing's card wherever it
+    /// is pointed at; the coin over the bags and the bank turns it.
+    pub shop_prices: bool,
+    /// Chat Options (`chat::style`, the cog on the chat): how the messages look, and the
+    /// tabs that look their own way, Main first.
+    pub chat_look: crate::chat::style::ChatStyle,
+    pub chat_looks: [Option<crate::chat::style::ChatStyle>; crate::chat::PANES + 1],
+    /// ... each channel's colour, of `INKS`; 0 the game's own.
+    pub chat_inks: [u8; crate::chat::KINDS],
+    /// ... a message with the player's name in it lit, or with one of these words, and a
+    /// sound for it.
+    pub chat_me: bool,
+    pub chat_ping: bool,
+    pub chat_words: crate::chat::style::Words,
 }
 
 impl Default for StoneOptions {
@@ -102,6 +145,13 @@ impl Default for StoneOptions {
             ally_target: true,
             self_cast: true,
             pet_buttons: true,
+            shop_prices: false,
+            chat_look: Default::default(),
+            chat_looks: [None; crate::chat::PANES + 1],
+            chat_inks: [0; crate::chat::KINDS],
+            chat_me: false,
+            chat_ping: false,
+            chat_words: Default::default(),
         }
     }
 }
@@ -203,6 +253,9 @@ impl StoneOptions {
             ("self_cast", self.self_cast, d.self_cast),
             ("ally_target", self.ally_target, d.ally_target),
             ("pet_buttons", self.pet_buttons, d.pet_buttons),
+            ("shop_prices", self.shop_prices, d.shop_prices),
+            ("chat_light_name", self.chat_me, d.chat_me),
+            ("chat_light_sound", self.chat_ping, d.chat_ping),
         ] {
             if on != usual {
                 s.push_str(&format!("{name}={}\n", on_off(on)));
@@ -223,11 +276,40 @@ impl StoneOptions {
         if self.hover_card != d.hover_card {
             s.push_str(&format!("hover_card={}\n", self.hover_card));
         }
+        if self.chat_look != d.chat_look {
+            s.push_str(&format!("chat_look={}\n", self.chat_look.text()));
+        }
+        for (t, look) in self.chat_looks.iter().enumerate() {
+            if let Some(look) = look {
+                s.push_str(&format!("chat_look.{}={}\n", look_key(t), look.text()));
+            }
+        }
+        for (k, &n) in crate::chat::Kind::ALL.iter().zip(&self.chat_inks) {
+            if let Some(ink) = usize::from(n).checked_sub(1).and_then(|n| crate::chat::style::INKS.get(n)) {
+                s.push_str(&format!("chat_color.{}={}\n", k.key(), ink.0));
+            }
+        }
+        if self.chat_words != d.chat_words {
+            s.push_str(&format!("chat_light_words={}\n", self.chat_words.text()));
+        }
     }
 
     /// Takes the line `k=v` if it is one of its own; one that does not read
     /// leaves the setting as it was.
     pub(super) fn read(&mut self, k: &str, v: &str) -> bool {
+        use crate::chat::style::{ChatStyle, INKS, Words};
+        if let Some(name) = k.strip_prefix("chat_look.") {
+            if let (Some(t), Some(look)) = ((0..=crate::chat::PANES).find(|&t| look_key(t) == name), ChatStyle::from_text(v)) {
+                self.chat_looks[t] = Some(look);
+            }
+            return true;
+        }
+        if let Some(name) = k.strip_prefix("chat_color.") {
+            if let (Some(k), Some(n)) = (crate::chat::Kind::ALL.iter().position(|k| k.key() == name), INKS.iter().position(|i| i.0 == v)) {
+                self.chat_inks[k] = n as u8 + 1;
+            }
+            return true;
+        }
         let flag = match k {
             "channel_tabs" => &mut self.chat_channels,
             "hud_handles" => &mut self.hud_handles,
@@ -243,6 +325,17 @@ impl StoneOptions {
             "self_cast" => &mut self.self_cast,
             "ally_target" => &mut self.ally_target,
             "pet_buttons" => &mut self.pet_buttons,
+            "shop_prices" => &mut self.shop_prices,
+            "chat_light_name" => &mut self.chat_me,
+            "chat_light_sound" => &mut self.chat_ping,
+            "chat_light_words" => {
+                self.chat_words = Words::of(v);
+                return true;
+            }
+            "chat_look" => {
+                self.chat_look = ChatStyle::from_text(v).unwrap_or(self.chat_look);
+                return true;
+            }
             "theme" => {
                 self.theme = crate::skin::stone::Theme::from_key(v).unwrap_or(self.theme);
                 return true;
@@ -343,18 +436,22 @@ mod tests {
 
     #[test]
     fn each_is_kept_and_read_back() {
+        use crate::chat::style::{ChatStyle, Stamps, Words};
         let mut s = String::new();
         StoneOptions::default().save(&mut s);
         assert_eq!(s, "");
         let all = StoneOptions {
             chat_channels: false, hud_handles: false, popups: false, loot_at_mouse: false, accent: crate::extras::look::Accent::default().step(1),
             theme: crate::skin::stone::Theme::Slate, notices: false, loot_notices: false, low_health: crate::extras::vitals::step(30, 1), low_health_sound: true, spell_cues: false,
-            smooth_bars: false, hover_card: 145, xp_tracker: false, xp_small: true, tell_alert: crate::chat::TellAlert::Off, ally_target: false, self_cast: false, pet_buttons: false,
+            smooth_bars: false, hover_card: 145, xp_tracker: false, xp_small: true, tell_alert: crate::chat::TellAlert::Off, ally_target: false, self_cast: false, pet_buttons: false, shop_prices: true,
+            chat_look: ChatStyle { gap: 2, stamps: Stamps::Full, ..Default::default() },
+            chat_looks: std::array::from_fn(|t| (t % 2 == 0).then(|| ChatStyle { gap: (t % 4) as u8, strip: Some(false), text: 20 + t as u8, ..Default::default() })),
+            chat_inks: std::array::from_fn(|k| k as u8), chat_me: true, chat_ping: true, chat_words: Words::of("dragon, LFG cleric = 35")
         };
         let c = ClientOptions { stone: all, ..Default::default() };
         assert_eq!(ClientOptions::from_text(&c.to_text()).stone, all);
         let mut d = StoneOptions::default();
-        assert!(!d.read("lod", "off") && d.read("theme", "nothing") && d.read("notices", "maybe") && d.read("tell_alert", "loud") && d.read("hover_card", "9"));
+        assert!(!d.read("lod", "off") && d.read("theme", "nothing") && d.read("notices", "maybe") && d.read("tell_alert", "loud") && d.read("hover_card", "9") && d.read("chat_look", "9,9") && d.read("chat_look.raid", "0,1,0,0,1,0,0") && d.read("chat_color.say", "puce"));
         assert_eq!(d, StoneOptions::default(), "a line that does not read leaves it");
     }
 }

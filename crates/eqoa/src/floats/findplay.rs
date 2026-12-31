@@ -316,7 +316,16 @@ impl Play {
             Some(Mark::Locked) => lines.push(("Locked".to_string(), [0.55, 0.80, 1.0, 1.0])),
             None => {}
         }
-        lines.extend(self.price_lines(it));
+        // (a merchant's ware has its own price, and one that is open says what it pays)
+        let worth = Some(it).filter(|_| crate::floats::worth::on() && !ware && !(mine && it.equip_slot == -1 && self.taker() == Some(Win::Merchant))).and_then(crate::floats::worth::line);
+        let house = self.price_lines(it);
+        if let Some(w) = worth {
+            lines.push(w);
+            if house.is_empty() {
+                lines.push((String::new(), WHITE));
+            }
+        }
+        lines.extend(house);
         // the game's own lines: how it strikes and where it is worn, then what it gives, then
         // how worn it is and who may use it
         let body = if ware { info.merchant_item(it) } else { info.bank_item(it) };

@@ -65,6 +65,11 @@ pub trait Layout: Raster {
     fn draw_bold(&mut self, at: [f32; 2], color: [f32; 4], s: &[u16], scale: f32) {
         self.draw_string_scaled(at, color, s, scale);
     }
+    /// The words' own face struck heavier, as wide as it is: `at`, `scale` as
+    /// `draw_string_scaled` takes them.
+    fn draw_strong(&mut self, at: [f32; 2], color: [f32; 4], s: &[u16], scale: f32) {
+        self.draw_string_scaled(at, color, s, scale);
+    }
     /// A string's width in that weight.
     fn bold_width(&self, s: &[u16]) -> i32 {
         self.string_width(s)
@@ -238,6 +243,9 @@ impl Layout for TextScale<'_> {
     }
     fn draw_bold(&mut self, at: [f32; 2], color: [f32; 4], s: &[u16], scale: f32) {
         self.r.draw_bold(at, color, s, scale * self.scale);
+    }
+    fn draw_strong(&mut self, at: [f32; 2], color: [f32; 4], s: &[u16], scale: f32) {
+        self.r.draw_strong(at, color, s, scale * self.scale);
     }
     fn bold_width(&self, s: &[u16]) -> i32 {
         Self::width_at(self.r.bold_width(s), self.scale)
@@ -568,6 +576,15 @@ impl Layout for UiRaster<'_> {
         let (face, color) = self.assets.title(color);
         if let Some(f) = face {
             self.ui.text_scaled(f, at[0], at[1], scale, color, s);
+        }
+    }
+    fn draw_strong(&mut self, at: [f32; 2], color: [f32; 4], s: &[u16], scale: f32) {
+        let Some(f) = self.assets.font else { return };
+        // twice, a little apart, what is dark round both of them under both
+        let off = [0.0, 0.42, 0.84].map(|d| self.ui.text_quads(f, at[0] + d * scale, at[1], scale, color, s));
+        let (words, round): (Vec<_>, Vec<_>) = off.into_iter().flatten().partition(|q| q.color == color);
+        for q in round.into_iter().chain(words) {
+            self.ui.push(q);
         }
     }
     fn bold_width(&self, s: &[u16]) -> i32 {

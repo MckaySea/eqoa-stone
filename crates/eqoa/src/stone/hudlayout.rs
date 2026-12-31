@@ -8,8 +8,8 @@ pub(super) const SIZE_LEAST: u16 = 40;
 pub(super) const SIZE_MOST: u16 = 300;
 
 /// Each piece: the official ones, and after the chat's own windows a channel's.
-pub const PIECES: [Piece; THEIR_PIECES.len() + CHANNELS.len() + 2] = {
-    let mut out = [Piece::Player; THEIR_PIECES.len() + CHANNELS.len() + 2];
+pub const PIECES: [Piece; THEIR_PIECES.len() + CHANNELS.len() + 3] = {
+    let mut out = [Piece::Player; THEIR_PIECES.len() + CHANNELS.len() + 3];
     let (mut i, mut j) = (0, 0);
     while i < THEIR_PIECES.len() {
         out[j] = THEIR_PIECES[i];
@@ -26,6 +26,7 @@ pub const PIECES: [Piece; THEIR_PIECES.len() + CHANNELS.len() + 2] = {
     }
     out[j] = Piece::Xp;
     out[j + 1] = Piece::PetBar;
+    out[j + 2] = Piece::Compass;
     out
 };
 
@@ -65,6 +66,9 @@ impl Piece {
         if self == Piece::PetBar {
             return "petbuttons";
         }
+        if self == Piece::Compass {
+            return "compass";
+        }
         CHANNELS.iter().position(|&p| p == self).map_or("", |i| CHANNEL_NAMES[i].0)
     }
 
@@ -78,6 +82,9 @@ impl Piece {
         }
         if self == Piece::PetBar {
             return Some("Pet Buttons");
+        }
+        if self == Piece::Compass {
+            return Some("Compass");
         }
         CHANNELS.iter().position(|&p| p == self).map(|i| CHANNEL_NAMES[i].1)
     }
@@ -136,6 +143,9 @@ pub(super) struct StoneState {
     pub(super) handles: Option<Handles>,
     /// Where the tell alert's arrow is over the main chat (`chatlook::draw_alert`).
     pub(super) arrow: Option<[f32; 4]>,
+    /// Where on the minimap the compass rides while it has no place of its own, as the
+    /// minimap draws; none where it is in the player's frame (`compass_rides`).
+    pub(super) rides: Option<[f32; 2]>,
     /// A chat window being resized by its handle: the size it has meanwhile.
     pub(super) live_size: Option<(usize, [u8; 2])>,
 }
@@ -151,6 +161,73 @@ pub(super) const CARD_GAP: f32 = 4.0;
 /// Where the group's and the pet's cards are drawn (`hud::GROUP_AT`).
 pub(super) const CARDS_AT: [f32; 2] = [20.0, 93.0];
 
+/// The compass's middle and how far out its rose goes, as it draws (its place in the
+/// player's frame).
+pub const COMPASS: ([f32; 2], f32) = ([35.0, 39.0], 22.0);
+
+/// The compass rides at `on` the minimap while the player has not placed it, or (none) is
+/// in the player's frame.
+pub fn compass_rides(on: Option<[f32; 2]>) {
+    with(|s| s.stone.rides = on);
+}
+
+/// Whether the player has put `piece` somewhere.
+pub fn placed(piece: Piece) -> bool {
+    with(|s| s.layout.get(piece).is_some())
+}
+
+/// Whether frame point `p` is on the compass where it is drawn: a click there opens the map.
+pub fn on_compass(p: [f32; 2], b: Beyond) -> bool {
+    if drawn(Piece::Compass).is_none() {
+        return false;
+    }
+    let (c, r) = COMPASS;
+    let at = local_point(Piece::Compass, p, b);
+    (at[0] - c[0]).hypot(at[1] - c[1]) <= r
+}
+
+/// `piece`'s size, percent: the compass is as large as what it rides on makes it, until it
+/// has a place of its own.
+pub(super) fn percent_in(s: &State, piece: Piece) -> u16 {
+    let own = s.layout.percent[piece.index()];
+    if piece != Piece::Compass || s.layout.get(piece).is_some() {
+        return own;
+    }
+    let host = s.layout.percent[host(s).index()];
+    size_step((f32::from(own) * f32::from(host) / 100.0).round() as u16)
+}
+
+fn host(s: &State) -> Piece {
+    if s.stone.rides.is_some() { Piece::Minimap } else { Piece::Player }
+}
+
+/// The compass about to have a place of its own keeps the size it has.
+pub(super) fn settle(s: &mut State, piece: Piece) {
+    if piece == Piece::Compass {
+        s.layout.percent[piece.index()] = percent_in(s, piece);
+    }
+}
+
+/// The drag `d` as it goes on with the pointer at `p`: the compass's first move takes it
+/// off what it rides on, where it is and as large as it is. None before that: a press on
+/// its handle alone leaves it riding.
+pub(super) fn come_loose(s: &mut State, d: Drag, p: [f32; 2], b: Beyond) -> Option<Drag> {
+    if d.piece != Piece::Compass || s.layout.get(d.piece).is_some() {
+        return Some(d);
+    }
+    let rect = s.drawn[d.piece.index()].filter(|_| (p[0] - d.from[0]).hypot(p[1] - d.from[1]) >= 1.0)?;
+    settle(s, d.piece);
+    let at = Place::of(d.piece, drawn_shift(s, d.piece, b), rect, b);
+    s.layout.set(d.piece, Some(at));
+    let kind = match d.kind {
+        DragKind::Scale { rect, direction, .. } => DragKind::Scale { rect, direction, percent: s.layout.percent[d.piece.index()], place: Some(at) },
+        k => k,
+    };
+    let d = Drag { kind, ..d };
+    s.drag = Some(d);
+    Some(d)
+}
+
 /// The PC interface's column at the upper left, for what the player has not
 /// placed: the pet's bar under the player's own frame, the group's cards under
 /// that, each going with the frame where it is put and however large it is.
@@ -165,6 +242,17 @@ pub(super) fn column(s: &State, piece: Piece, b: Beyond) -> [f32; 2] {
         let after = card + (BESIDE - CARDS_AT[0]) * pet;
         let x = if after + WIDTH * own > SCREEN_W + 2.0 * b.side { card - 3.0 * pet - WIDTH * own } else { after };
         return [x - BESIDE * own, at[1] + CARDS_AT[1] * (pet - own)];
+    }
+    if piece == Piece::Compass {
+        // on the minimap's corner, or in the player's own frame, wherever that is
+        let lies = |p: Piece, at: [f32; 2], f: f32| -> [f32; 2] {
+            let (corner, off) = anchor(p, b);
+            std::array::from_fn(|i| corner[i] + off[i] + (at[i] - corner[i]) * f)
+        };
+        let on = host(s);
+        let (to, moved) = (lies(on, s.stone.rides.unwrap_or(COMPASS.0), factor(on)), shift_in(s, on, b));
+        let from = lies(piece, COMPASS.0, k * f32::from(percent_in(s, piece)) / 100.0);
+        return [to[0] + moved[0] - from[0], to[1] + moved[1] - from[1]];
     }
     let (me, own) = (factor(Piece::Player), factor(piece));
     let at = shift_in(s, Piece::Player, b);
@@ -402,6 +490,27 @@ mod tests {
         let w = [90.0, 40.0, 107.0, 60.0];
         assert_eq!([super::beside(95.0, 48.0, w), super::beside(103.0, 48.0, w)], [71.0, 126.0]);
         assert_eq!([super::beside(60.0, 48.0, w), super::beside(140.0, 48.0, w), super::beside(98.0, 62.0, w)], [60.0, 140.0, 98.0]);
+    }
+
+    /// The compass is as large as what it rides on makes it, and keeps that size as it is
+    /// given a place; its line reads back.
+    #[test]
+    fn the_compass_keeps_its_size_as_it_comes_loose() {
+        use super::*;
+        let mut s = State::default();
+        s.stone.rides = Some([479.0, 55.0]);
+        s.layout.percent[Piece::Minimap.index()] = 150;
+        s.layout.percent[Piece::Compass.index()] = 80;
+        assert_eq!((percent_in(&s, Piece::Compass), percent_in(&s, Piece::Minimap)), (120, 150));
+        s.stone.rides = None;
+        assert_eq!(percent_in(&s, Piece::Compass), 80, "the player's frame is at its own size");
+        s.stone.rides = Some([479.0, 55.0]);
+        settle(&mut s, Piece::Compass);
+        s.layout.set(Piece::Compass, Some(Place { h: Edge::End, dx: 4.0, v: Edge::Start, dy: 9.0 }));
+        assert_eq!(percent_in(&s, Piece::Compass), 120);
+        let t = s.layout.to_text();
+        assert!(t.contains("compass r 4 t 9") && t.contains("size compass 120"), "{t}");
+        assert_eq!(Layout::from_text(&t), s.layout);
     }
 
     /// A channel's window placed before LFG came is the same channel's now; the official

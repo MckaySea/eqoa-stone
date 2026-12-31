@@ -223,7 +223,8 @@ impl Play {
                 self.keep_settings(true);
                 self.settings_gone();
             }
-            for w in self.floats.open.clone() {
+            // (the chat's options have no other page)
+            for w in self.floats.open.clone().into_iter().filter(|&w| w != Win::Chat || !crate::settings::pc_mode()) {
                 self.close_float(w);
             }
         }
@@ -251,6 +252,7 @@ impl Play {
         }
         self.step_grouper();
         self.step_quick();
+        self.step_chat_options();
         self.step_party();
         self.step_house();
         self.step_shops();
@@ -561,6 +563,10 @@ impl Play {
                 if hit.win == Some(Win::Bank) { self.floats.vault.top = 0 } else { self.floats.bags.top = 0 }
                 tick(self);
             }
+            Act::Worth => {
+                crate::floats::worth::turn();
+                tick(self);
+            }
             Act::Tab(t) => {
                 match hit.win {
                     Some(Win::Mastery) => self.floats.mastery.go(t),
@@ -570,6 +576,7 @@ impl Play {
                     Some(Win::Guilds) => self.floats.guilds.go(t),
                     Some(Win::Finder) => self.floats.grouper.go(t),
                     Some(Win::Quick) => self.floats.quick.go(t),
+                    Some(Win::Chat) => self.floats.chat.tab = t,
                     _ => (self.floats.book.tab, self.floats.book.top) = (t, 0),
                 }
                 tick(self);
@@ -582,6 +589,7 @@ impl Play {
             }
             Act::House(d) => self.house_act(d),
             Act::Clear => {
+                self.floats.chat.typed |= hit.win == Some(Win::Chat);
                 if let Some(f) = hit.win.and_then(|w| self.floats.field_of(w)) {
                     f.text.clear();
                 }
@@ -661,6 +669,7 @@ impl Play {
                 self.cues.push(Cue::Ui(13));
             }
             Act::Set(d) => self.floats.settings.due.push((d, f[0])),
+            Act::Chat(d) => self.chat_opts_act(d, f[0]),
             Act::Train(d) => self.train_act(d),
             // (one thing, as the button is let go: it may be dragged)
             Act::Loot(d) if !matches!(d, crate::floats::loot::Do::Take(_)) || hit.rect[3] - hit.rect[1] < 20.0 => self.loot_act(d),
@@ -833,6 +842,7 @@ impl Play {
                 self.floats.settings.due.retain(|x| x.0 != d);
                 self.floats.settings.due.push((d, f[0]));
             }
+            Act::Chat(d @ crate::floats::chatopts::Do::Slide(..)) => self.chat_opts_act(d, f[0]),
             Act::Count(crate::floats::count::Do::Bar(ends)) => {
                 if let Some(q) = self.floats.count.as_mut() {
                     q.slide(f[0], ends);
@@ -940,6 +950,7 @@ impl Play {
             // back a step, a key taken off
             Act::Set(crate::floats::settings::Do::Step(i, 1)) => self.floats.settings.due.push((crate::floats::settings::Do::Step(i, -1), f[0])),
             Act::Set(crate::floats::settings::Do::Bind(row, 0)) => self.clear_bind(row),
+            Act::Chat(crate::floats::chatopts::Do::Step(row, 1)) => self.chat_opts_act(crate::floats::chatopts::Do::Step(row, -1), f[0]),
             Act::Train(crate::floats::training::Do::Add(i, by)) => self.train_act(crate::floats::training::Do::Add(i, by * 5)),
             Act::Swap(d @ crate::floats::swap::Do::Mine(_)) => self.swap_act(d),
             Act::Item(i) | Act::Slot(_, Some(i)) => self.use_carried(i),
@@ -1002,7 +1013,7 @@ impl Play {
             Win::Bags => self.floats.bags.scroll(-by),
             Win::Abilities => self.floats.book.scroll(-2 * by),
             Win::Quests => self.floats.quests.scroll(-2 * by),
-            Win::Character | Win::Trade | Win::Training => {}
+            Win::Character | Win::Trade | Win::Training | Win::Chat => {}
             Win::Options => self.floats.settings.scroll(-by),
             Win::Merchant => self.floats.shop.scroll(-by),
             Win::Bank => self.floats.vault.scroll(-by),
@@ -1835,7 +1846,7 @@ impl Play {
     }
 
     /// What is said of the thing under the pointer.
-    fn float_tip(&self, vui: &vi::ui::Vui, hit: Option<crate::floats::Hit>) -> Option<Tip> {
+    pub(super) fn float_tip(&self, vui: &vi::ui::Vui, hit: Option<crate::floats::Hit>) -> Option<Tip> {
         let pl = &self.dump.player;
         // an item with all its numbers, what is said first over them
         let told = |it: &net::dump::NetItem, said: Option<(String, [f32; 4])>, mine: bool, foot: &'static str| -> Tip {
@@ -1885,6 +1896,9 @@ impl Play {
             }
             // (their names are on them where there is room)
             Act::Kind(k) => Some(Tip { title: k.name().to_string(), ink: GOLD, lines: vec![(k.about().to_string(), WHITE)], ..Default::default() }),
+            Act::Worth => {
+                Some(Tip { title: "Shop Prices".to_string(), ink: GOLD, lines: vec![(crate::floats::worth::about().to_string(), WHITE)], ..Default::default() })
+            }
             Act::Vault(i) => {
                 let it = self.dump.bank.items.items.get(i)?;
                 Some(told(it, None, true, "Right-click to take out"))
@@ -2013,6 +2027,7 @@ impl Play {
         } else {
             Vec::new()
         };
+        let chat = if self.floats.is_open(Win::Chat) { (self.chat_opts_name(), crate::floats::chatopts::Row::ALL.map(|r| self.chat_opts_line(r)).to_vec(), self.chat_opts_changed()) } else { Default::default() };
         let mut sheet = None;
         let mut fl = std::mem::take(&mut self.floats);
         let Some(mut c) = Canvas::new(r) else {
@@ -2052,6 +2067,7 @@ impl Play {
                 Win::Group if lists[&w].is_empty() => String::new(),
                 Win::Group => format!("{} found", lists[&w].len()),
                 Win::Bank => fl.vault.name.clone(),
+                Win::Chat => chat.0.clone(),
                 Win::Guilds if fl.guilds.tab == 0 && !self.guild_list.data.guilds.is_empty() => format!("{} looking", self.guild_list.data.guilds.len()),
                 w if w.people() => {
                     let v = &lists[&w];
@@ -2234,6 +2250,10 @@ impl Play {
                         let me = ctx.player_name.split_whitespace().next().unwrap_or("");
                         let said = crate::floats::quick::Said { tabs: &lines, channel: self.quick_channel(), pet: self.pet_said(), stance: crate::extras::petbar::stance(), wheel: &self.extras.wheel, read: &|l| self.quick_read(l), me, now };
                         fl.quick.draw(&mut pane, &said);
+                    }
+                    Win::Chat => {
+                        let said = crate::floats::chatopts::Said { name: &chat.0, line: &|r| chat.1[r as usize].clone(), inks: crate::settings::client().chat_inks, may_reset: chat.2, now: clock };
+                        fl.chat.draw(&mut pane, &said);
                     }
                     Win::Xp => fl.xp.draw(&mut pane, &self.extras.xp, clock, crate::settings::client().xp_tracker),
                     Win::Factions => fl.standings.draw(&mut pane, self.faction_follow.name(), now),

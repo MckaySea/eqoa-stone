@@ -1532,6 +1532,106 @@ fn the_bags_and_the_bank_by_kind_by_hand() {
     crate::settings::testing::reset(false);
 }
 
+/// The coin over the bags and the bank by hand: what a shop pays on every card, or on none,
+/// kept as it is left; a merchant's own ware has its price already, and nothing is asked of
+/// the server for any of it.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_shop_prices_by_hand() {
+    use crate::extras::shelf::thousands;
+    use crate::floats::Act;
+    let mut d = Desk::new();
+    let icons: Vec<i64> = FIXTURE_SPELLS.iter().map(|s| s.2).collect();
+    dress(&mut d.p, &icons);
+    (d.p.keyboard, d.p.touched) = (true, false);
+    d.p.session.conn = fixture_play().session.conn;
+    for w in [Win::Bank, Win::Bags] {
+        up(&mut d.p, &w);
+    }
+    of_all_kinds(&mut d.p, &icons);
+    d.frames(3);
+    d.p.session.record = Some(Vec::new());
+    let find = |d: &Desk, w: Win, act: Act| mid(d.p.floats.hits.iter().rev().find(|h| h.win == Some(w) && h.act == act).unwrap_or_else(|| panic!("{act:?} in {w:?}")).rect);
+    let said = |d: &Desk, act: Act| -> Vec<String> {
+        let h = *d.p.floats.hits.iter().rev().find(|h| h.act == act).unwrap();
+        let vui = &d.p.hud.as_ref().unwrap().0;
+        d.p.float_tip(vui, Some(h)).unwrap().lines.into_iter().map(|l| l.0).collect()
+    };
+    let price = |l: &[String]| l.iter().filter(|s| s.starts_with("Shop price")).cloned().collect::<Vec<_>>();
+    let i = d.p.dump.inventory.items.iter().position(|i| i.item.name == "Healing Potion" && i.equip_slot == -1).unwrap();
+    let (n, v) = (d.p.dump.inventory.items[i].quantity, d.p.dump.inventory.items[i].item.value);
+    assert!(n > 1 && price(&said(&d, Act::Item(i))).is_empty() && said(&d, Act::Worth) == ["Show shop prices on tooltips"]);
+    let at = find(&d, Win::Bags, Act::Worth);
+    d.click(at, false);
+    assert!(crate::settings::client().shop_prices && said(&d, Act::Worth) == ["Hide shop prices on tooltips"]);
+    assert_eq!(price(&said(&d, Act::Item(i))), [format!("Shop price: {}, {} each", thousands(n * v), thousands(v))]);
+    assert_eq!(price(&said(&d, Act::Vault(1))).len(), 1);
+    // what is only read of, by the list; and a merchant's own ware
+    let read = net::dump::NetItem { quantity: 1, item: net::dump::Item { name: "Sublime Belt".into(), rent: 1, ..Default::default() }, ..Default::default() };
+    let card = |ware: bool| d.p.lines_told(&d.p.hud.as_ref().unwrap().0, &read, false, ware).into_iter().map(|l| l.0).collect::<Vec<_>>();
+    assert_eq!((price(&card(false)), price(&card(true))), (vec!["Shop price: 8,647".to_string()], vec![]));
+    // the bank's coin is the same one
+    let at = find(&d, Win::Bank, Act::Worth);
+    d.click(at, false);
+    assert!(!crate::settings::client().shop_prices && price(&said(&d, Act::Item(i))).is_empty());
+    assert!(d.p.session.record.as_ref().unwrap().iter().all(|m| ![0x4A_u16, 0x4B, 0x4C, 0x1205].contains(&u16::from_le_bytes([m.1[0], m.1[1]]))));
+    crate::settings::testing::reset(false);
+}
+
+/// The coin, and the shop's price on a card, for the eye.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_shop_prices_png() {
+    use crate::floats::Act;
+    // where the coin and the first of the things lie
+    let (coin, first) = {
+        let mut d = Desk::new();
+        let icons: Vec<i64> = FIXTURE_SPELLS.iter().map(|s| s.2).collect();
+        dress(&mut d.p, &icons);
+        for w in [Win::Bank, Win::Bags] {
+            up(&mut d.p, &w);
+        }
+        of_all_kinds(&mut d.p, &icons);
+        d.frames(3);
+        let at = |f: &dyn Fn(Act) -> bool| mid(d.p.floats.hits.iter().find(|h| h.win == Some(Win::Bags) && f(h.act)).unwrap().rect);
+        (at(&|a| a == Act::Worth), at(&|a| matches!(a, Act::Item(_))))
+    };
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    let icons = item_icons(&lib);
+    for (name, theme) in [("", kept.theme), ("-slate", crate::skin::stone::Theme::Slate)] {
+        for (n, on, at) in [("off", false, Some(coin)), ("on", true, Some(coin)), ("card", true, Some(first)), ("least", true, None)] {
+            crate::settings::set_client(kept.stone_with(|s| (s.theme, s.shop_prices) = (theme, on)));
+            let mut p = build();
+            dress(&mut p, &icons);
+            for w in [Win::Bank, Win::Bags] {
+                up(&mut p, &w);
+            }
+            of_all_kinds(&mut p, &icons);
+            p.dump.inventory.items.iter_mut().for_each(|i| i.item.rent = 1);
+            if n == "card" {
+                let mut lots = crate::extras::prices::Sheaf::default();
+                for (k, i) in p.dump.inventory.items.iter().enumerate() {
+                    lots.add(&[net::dump::AuctionItem { lot_id: k as i64 + 1, quantity: 1, p2f8: i.item.value * 7 + 5, item: i.item.clone(), ..Default::default() }], true, &|_| false);
+                }
+                p.extras.prices.at(&crate::settings::server().unwrap_or_default());
+                p.extras.prices.take(&lots, crate::extras::prices::Whole::All, crate::extras::prices::clock() - 7300);
+            }
+            p.extras.float_at = at;
+            if at.is_none() {
+                for (w, at) in [(Win::Bags, [0.9, 0.7]), (Win::Bank, [0.2, 0.4])] {
+                    p.floats.place(w);
+                    p.floats.places.insert(w, crate::floats::Place { at, percent: 100, size: Some(w.least()) });
+                }
+            }
+            take(&mut lib, &src, &out, &format!("shop-{n}{name}"), 1500, p);
+        }
+    }
+    crate::settings::testing::reset(false);
+}
+
 /// The kinds and the orders for the eye.
 #[test]
 #[ignore = "manual offline GPU fixture: requires local disc and output directory"]
@@ -1626,6 +1726,115 @@ fn the_pets_buttons_move_alone_by_hand() {
     let yes = mid(d.p.floats.hits.iter().rev().find(|h| h.act == Act::Answer(0)).expect("asked").rect);
     d.click(yes, false);
     assert!(!crate::settings::client().pet_buttons && hud::drawn(Piece::PetBar).is_none() && hud::drawn(Piece::Pet).is_some());
+    crate::settings::testing::reset(false);
+}
+
+/// The compass by hand: on the minimap's corner and as large as the map makes it, until it
+/// is dragged off by its own handle; then where it was put, whatever becomes of the map;
+/// a click on it opens the map, and one on the class's emblem does not; put back, it rides
+/// again; the same in either theme.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_compass_moves_alone_by_hand() {
+    use crate::hudlayout::{self as hud, Piece};
+    use crate::mouse::Click;
+    let mut d = Desk::new();
+    (d.p.keyboard, d.p.touched) = (true, false);
+    let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1.6);
+    let by = |r: [f32; 4], x: f32, y: f32| [r[0] + x, r[1] + y, r[2] + x, r[3] + y];
+    let at = |p: Piece| hud::drawn(p).unwrap_or_else(|| panic!("{p:?} is not there"));
+    let wide = |r: [f32; 4]| r[2] - r[0];
+    let rides = |d: &Desk| {
+        let (c, m) = (mid(hud::drawn(Piece::Compass).unwrap()), hud::drawn(Piece::Minimap).unwrap());
+        let k = wide(m) / 118.0;
+        assert!((c[0] - m[0] - 8.0 * k).abs() < 2.5 && (c[1] - m[1] - 10.0 * k).abs() < 3.5, "{c:?} {m:?} {}", d.now);
+    };
+    rides(&d);
+    let small = wide(at(Piece::Compass));
+    hud::set_piece_scale_percent(Piece::Minimap, 150);
+    d.frames(4);
+    rides(&d);
+    let (dial, map) = (at(Piece::Compass), at(Piece::Minimap));
+    assert!((wide(dial) / small - 1.5).abs() < 0.03, "{} {small}", wide(dial));
+    // a press on its handle alone does not take it off
+    let grab = |d: &mut Desk, r: [f32; 4]| {
+        d.point(mid(r));
+        d.wait(420);
+        let (piece, mover, corner, way) = hud::testing_handles().expect("handles");
+        assert_eq!(piece, Piece::Compass);
+        (mover, corner, way)
+    };
+    let (mover, ..) = grab(&mut d, dial);
+    d.drag(mover, mover);
+    assert!(!hud::placed(Piece::Compass));
+    // off it, as large as it was, and the map where it was
+    d.drag(mover, [mover[0] - 150.0, mover[1] + 120.0]);
+    let gone = by(dial, -150.0, 120.0);
+    assert!(hud::placed(Piece::Compass) && near(at(Piece::Compass), gone) && near(at(Piece::Minimap), map), "{:?} {gone:?}", at(Piece::Compass));
+    hud::set_piece_scale_percent(Piece::Minimap, 100);
+    hud::testing_put(Piece::Minimap, [-40.0, 60.0]);
+    d.frames(3);
+    assert!(near(at(Piece::Compass), gone));
+    let kept = crate::settings::client();
+    crate::settings::set_client(crate::settings::ClientOptions { minimap: false, ..kept });
+    d.frames(3);
+    assert!(near(at(Piece::Compass), gone) && hud::drawn(Piece::Minimap).is_none());
+    // it opens the map; the emblem, where the compass is in the game's own frame, does not
+    let press = |d: &mut Desk, f: [f32; 2]| {
+        let w = render::ui::window_from_frame(SIZE, f);
+        d.p.point(Click::Target(f64::from(w[0]), f64::from(w[1])), SIZE, false);
+        std::mem::replace(&mut d.p.map.open, false)
+    };
+    assert!(press(&mut d, mid(gone)));
+    let me = at(Piece::Player);
+    let k = crate::settings::client().hud_scale as f32 / 100.0;
+    assert!(!press(&mut d, [me[0] + 24.0 * k, me[1] + 38.0 * k]));
+    // sized by its corner, where it is
+    let (_, corner, way) = grab(&mut d, gone);
+    d.drag(corner, [corner[0] + way[0] * 20.0, corner[1] + way[1] * 20.0]);
+    assert!(wide(at(Piece::Compass)) > wide(gone) + 12.0);
+    // put back: with no map to ride on it is in the player's frame, and with one on that
+    hud::reset();
+    d.frames(3);
+    let (c, me) = (at(Piece::Compass), at(Piece::Player));
+    assert!((wide(c) - small).abs() < 0.5 && c[0] >= me[0] - 0.5 && c[3] <= me[3] + 0.5 && c[0] < me[0] + 6.0, "{c:?} {me:?}");
+    crate::settings::set_client(kept);
+    d.frames(3);
+    rides(&d);
+    // and the Slate theme has it where Stone does
+    crate::skin::stone::as_if(false, || {
+        d.frames(4);
+        rides(&d);
+        let (c, map) = (at(Piece::Compass), at(Piece::Minimap));
+        let (mover, ..) = grab(&mut d, c);
+        d.drag(mover, [mover[0] - 200.0, mover[1] + 150.0]);
+        assert!(near(at(Piece::Compass), by(c, -200.0, 150.0)) && near(at(Piece::Minimap), map), "{:?} {c:?}", at(Piece::Compass));
+    });
+    hud::reset();
+    crate::settings::testing::reset(false);
+}
+
+/// The compass on the minimap, alone, larger, and with no minimap, for the eye.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_compass_png() {
+    use crate::hudlayout::{self as hud, Piece};
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    for (name, theme) in [("", kept.theme), ("-slate", crate::skin::stone::Theme::Slate)] {
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        let mut shot = |n: &str| take(&mut lib, &src, &out, &format!("compass-{n}{name}"), 1500, build());
+        shot("rides");
+        hud::testing_put(Piece::Compass, [330.0, 40.0]);
+        shot("alone");
+        hud::set_piece_scale_percent(Piece::Compass, 170);
+        crate::settings::set_client(crate::settings::ClientOptions { minimap: false, ..crate::settings::client() });
+        shot("large");
+        hud::reset();
+        shot("frame");
+    }
     crate::settings::testing::reset(false);
 }
 
@@ -5179,5 +5388,273 @@ fn offline_quick_png() {
         shot("pet", p);
     }
     crate::extras::petbar::testing_reset();
+    crate::settings::testing::reset(false);
+}
+
+/// The middle of the cog of the main box (0) or of tab `t`'s own window, on the screen.
+fn cog_of(d: &Desk, t: usize) -> [f32; 2] {
+    use crate::hudlayout::{self as hud, Beyond, Piece};
+    let c = d.p.wnd_chat.as_ref().unwrap();
+    let c = if t == 0 { c } else { c.pane(t).expect("its own window") };
+    hud::frame_point(Piece::of_chat(t), c.testing_cog().expect("the cog"), Beyond::of(SIZE))
+}
+
+/// Chat Options by the mouse: the cog brings them up, each row changes the chat at once and
+/// is kept, a tab has a look of its own while it is asked to, and nothing else of the chat
+/// is any different for it.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_chat_cog_by_hand() {
+    use crate::chat::style::{ChatStyle, Names, Stamps};
+    use crate::chat::{Kind, channel_tab};
+    use crate::extras::field::Typed;
+    use crate::floats::Act;
+    use crate::floats::chatopts::{Do, Row};
+    use crate::hudlayout::{self as hud, Beyond, Piece};
+    let mut d = Desk::new();
+    (d.p.keyboard, d.p.touched) = (true, false);
+    crate::chat::style::CLOCK.set(Some(15 * 60 + 35));
+    for n in 0..30 {
+        d.p.add_chat(format!("Edrulian tells the guild: line {n} of the guild's, and it is one that goes on over the end of its row"), [0.25, 1.0, 0.8, 1.0]);
+    }
+    d.frames(3);
+    let rows = |d: &Desk| d.p.wnd_chat.as_ref().unwrap().testing_drawn();
+    let find = |d: &Desk, f: &dyn Fn(Act) -> bool| mid(d.p.floats.hits.iter().rev().find(|h| h.win == Some(Win::Chat) && f(h.act)).expect("it is there").rect);
+    let step = |d: &mut Desk, row: Row| {
+        let at = find(d, &|a| a == Act::Chat(Do::Step(row, 1)));
+        d.click(at, false);
+    };
+    let to = |d: &mut Desk, row: Row, t: f32| {
+        let Some(Act::Chat(Do::Slide(_, [a, b]))) = d.p.floats.hits.iter().map(|h| h.act).find(|a| matches!(a, Act::Chat(Do::Slide(r, _)) if *r == row)) else { panic!("{row:?}") };
+        let y = find(d, &|x| matches!(x, Act::Chat(Do::Slide(r, _)) if r == row))[1];
+        d.drag([(a + b) / 2.0, y], [a + (b - a) * t, y]);
+    };
+    let look = || crate::settings::client().chat_look;
+    let kept = || crate::settings::ClientOptions::from_text(&crate::settings::client().to_text());
+    let box_at = hud::drawn(Piece::Chat).unwrap();
+    let before = rows(&d);
+
+    // its room is not taken from the tabs' one row
+    let high = |n: &str| d.p.wnd_chat.as_ref().unwrap().testing_tab(n).unwrap()[1];
+    assert_eq!(high("Main"), high("System"));
+
+    // the cog, and off again by it
+    let cog = cog_of(&d, 0);
+    d.click(cog, false);
+    assert!(d.p.floats.is_open(Win::Chat));
+    let w = d.p.floats.shown.iter().find(|s| s.win == Win::Chat).unwrap().rect;
+    assert!(w[3] < cog[1] + 1.0 || w[0] > cog[0] || w[2] < cog[0], "clear of its own cog: {w:?} {cog:?}");
+    d.click(cog, false);
+    assert!(!d.p.floats.is_open(Win::Chat));
+    d.click(cog, false);
+
+    // room between messages, a message's own rows still together, the box as large as it was
+    for _ in 0..3 {
+        step(&mut d, Row::Gap);
+    }
+    assert_eq!(look().gap, 3);
+    let now = rows(&d);
+    assert!(now.len() < before.len() && now.last().unwrap().0 == before.last().unwrap().0);
+    assert_eq!(hud::drawn(Piece::Chat).unwrap(), box_at);
+    let tall: Vec<i32> = now.iter().map(|r| r.1[1] - r.1[0]).collect();
+    assert!(tall.iter().max() > tall.iter().min() && now.windows(2).all(|w| w[0].1[1] == w[1].1[0]), "no row is over another, none has a hole between: {now:?}");
+    // a line on the screen is the one clicked, dragged over and copied
+    let at = |d: &Desk, r: &(String, [i32; 2], bool)| hud::frame_point(Piece::Chat, [d.p.wnd_chat.as_ref().unwrap().testing_cog().unwrap()[0] - 60.0, (r.1[0] + r.1[1]) as f32 / 2.0], Beyond::of(SIZE));
+    let px = |p: [f32; 2]| { let w = render::ui::window_from_frame(SIZE, p); (w[0] as f64, w[1] as f64) };
+    let (a, b) = (at(&d, &now[now.len() - 3]), at(&d, &now[now.len() - 1]));
+    assert!(d.p.chat_press(px(a), SIZE, true));
+    for k in 1..=5 {
+        let t = k as f32 / 5.0;
+        d.p.chat_moved(px([a[0], a[1] + (b[1] - a[1]) * t]), SIZE);
+        d.frames(1);
+    }
+    let _ = d.p.chat_release();
+    let copied = crate::chat::copy_text().unwrap();
+    assert_eq!(copied.lines().collect::<Vec<_>>(), now[now.len() - 3..].iter().map(|r| r.0.as_str()).collect::<Vec<_>>());
+    d.p.wnd_chat.as_mut().unwrap().clear_selection(false);
+    // the wheel to the first of them and back, by its own steps
+    let over = at(&d, &now[1]);
+    for _ in 0..160 {
+        d.p.wnd_chat.as_mut().unwrap().pc_wheel(Play::chat_point(px(over), SIZE), 1.0);
+        d.frames(1);
+    }
+    let old = rows(&d);
+    assert!(old[0].0.starts_with("Halvor shouts: Yes"), "the oldest is reached: {old:?}");
+    for _ in 0..200 {
+        d.p.wnd_chat.as_mut().unwrap().pc_wheel(Play::chat_point(px(over), SIZE), -1.0);
+        d.frames(1);
+    }
+    assert_eq!(rows(&d), now);
+
+    // the rest of the page, a step back with the right button, and all of it kept
+    step(&mut d, Row::Stamps);
+    step(&mut d, Row::Stamps);
+    step(&mut d, Row::Names);
+    step(&mut d, Row::Strip);
+    step(&mut d, Row::Stripes);
+    let back = find(&d, &|a| a == Act::Chat(Do::Step(Row::Names, 1)));
+    d.click(back, true);
+    d.click(back, true);
+    assert_eq!(look(), ChatStyle { gap: 3, line: 1, stamps: Stamps::Full, names: Names::Line, strip: Some(true), stripes: true, text: 0 });
+    assert_eq!(kept().chat_look, look());
+    to(&mut d, Row::Text, 0.9);
+    assert!(crate::settings::client().chat_text_size > 27 && hud::drawn(Piece::Chat).unwrap()[1] < box_at[1], "all of the chat is larger, its box with it");
+    let reset = find(&d, &|a| a == Act::Chat(Do::Reset));
+    d.click(reset, false);
+    assert_eq!((look(), crate::settings::client().chat_text_size, rows(&d)), (ChatStyle::default(), 21, before.clone()));
+    assert!(!d.p.floats.hits.iter().any(|h| h.act == Act::Chat(Do::Reset)), "nothing more to put back");
+
+    // Guild has a look of its own; Main has not, and says so as it is shown
+    let guild = channel_tab(Kind::Guild);
+    let tab = |d: &Desk, n: &str| hud::frame_point(Piece::Chat, d.p.wnd_chat.as_ref().unwrap().testing_tab(n).unwrap(), Beyond::of(SIZE));
+    let g = tab(&d, "Guild");
+    d.click(g, false);
+    step(&mut d, Row::Own);
+    step(&mut d, Row::Gap);
+    to(&mut d, Row::Text, 0.0);
+    let own = crate::settings::client().chat_looks[guild].unwrap();
+    assert!((own.gap, own.text, look()) == (1, crate::settings::CHAT_TEXT_MIN, ChatStyle::default()) && crate::settings::client().chat_text_size == 21);
+    assert_eq!(hud::drawn(Piece::Chat).unwrap(), box_at, "a tab's smaller words do not shrink the box");
+    let small = rows(&d);
+    assert!(small.len() > before.len());
+    let m = tab(&d, "Main");
+    d.click(m, false);
+    assert_eq!(rows(&d), before);
+    let g = tab(&d, "Guild");
+    d.click(g, false);
+    assert_eq!(rows(&d), small);
+
+    // its window alone: the cog is that window's, and the size it changes too
+    let out = hud::frame_point(Piece::Chat, d.p.wnd_chat.as_ref().unwrap().testing_control().unwrap(), Beyond::of(SIZE));
+    d.click(out, false);
+    let cog = cog_of(&d, guild);
+    d.click(cog, false);
+    assert!(d.p.floats.is_open(Win::Chat) && d.p.floats.chat.of == guild);
+    let page = find(&d, &|a| a == Act::Tab(2));
+    d.click(page, false);
+    let wide = crate::settings::client().chat_width;
+    to(&mut d, Row::Rows, 0.2);
+    let c = crate::settings::client();
+    assert!(c.chat_pane_sizes[guild - 1].unwrap()[1] == 8 && (c.chat_width, c.chat_rows) == (wide, 7));
+    to(&mut d, Row::Back, 0.2);
+    assert_eq!(crate::settings::client().chat_opacity, 20);
+    // put back among the tabs: the options stay up, and are the box's
+    // (moved out of the way of the window, which is taller now)
+    d.p.floats.places.insert(Win::Chat, crate::floats::Place { at: [0.05, 0.1], percent: 100, size: None });
+    d.frames(2);
+    let inner = d.p.wnd_chat.as_ref().unwrap().pane(guild).unwrap().testing_control().unwrap();
+    d.click(hud::frame_point(Piece::of_chat(guild), inner, Beyond::of(SIZE)), false);
+    assert!(d.p.floats.is_open(Win::Chat) && d.p.floats.chat.of == 0);
+
+    // a name lit, and words: typed, kept through Escape, and cleared by the x alone
+    let page = find(&d, &|a| a == Act::Tab(1));
+    d.click(page, false);
+    step(&mut d, Row::Me);
+    step(&mut d, Row::Ping);
+    let line = find(&d, &|a| a == Act::Field);
+    d.click(line, false);
+    d.typed("dragon, need cleric");
+    assert!(d.key(Typed::Escape) && !d.p.floats.typing() && d.p.floats.is_open(Win::Chat));
+    assert_eq!(kept().chat_words.text(), "dragon, need cleric");
+    // (clear of the ping for the fixture's tell)
+    d.wait(1100);
+    d.p.cues.clear();
+    for (s, is) in [("Halvor: good to see you, Tarin", true), ("Halvor: we NEED CLERIC now", true), ("Halvor: hello all", false), ("Tarin: I am a dragon", false)] {
+        d.p.add_chat(s.into(), [1.0; 4]);
+        d.frames(1);
+        let r = rows(&d);
+        assert!(r.iter().any(|r| s.starts_with(r.0.trim()) && r.2 == is), "{s}: {r:?}");
+    }
+    let pings = d.p.cues.iter().filter(|c| matches!(c, crate::sound::Cue::Named(crate::extras::ping::NAME, _))).count();
+    assert_eq!(pings, 1, "two at once ring once");
+    let clear = find(&d, &|a| a == Act::Clear);
+    d.click(clear, false);
+    assert_eq!(crate::settings::client().chat_words.text(), "");
+
+    // a channel's colour, and the game's own again
+    let page = find(&d, &|a| a == Act::Tab(3));
+    d.click(page, false);
+    let k = Kind::Guild.index();
+    let at = find(&d, &|a| a == Act::Chat(Do::Channel(k)));
+    d.click(at, false);
+    let at = find(&d, &|a| a == Act::Chat(Do::Ink(5)));
+    d.click(at, false);
+    assert_eq!((crate::settings::client().chat_inks[k], kept().chat_inks[k]), (5, 5));
+    let at = find(&d, &|a| a == Act::Chat(Do::Ink(0)));
+    d.click(at, false);
+    assert_eq!(crate::settings::client().chat_inks[k], 0);
+    let done = find(&d, &|a| a == Act::Chat(Do::Done));
+    d.click(done, false);
+    assert!(!d.p.floats.is_open(Win::Chat));
+
+    // with the pop-ups turned off it comes up all the same: there is no other page of it
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.popups = false));
+    let cog = cog_of(&d, 0);
+    d.click(cog, false);
+    d.frames(5);
+    assert!(d.p.floats.is_open(Win::Chat) && d.p.mode == 0);
+    assert!(d.key(Typed::Escape) && !d.p.floats.is_open(Win::Chat));
+    crate::chat::style::CLOCK.set(None);
+    crate::settings::testing::reset(false);
+}
+
+/// The cog, its window's pages and the looks, for the eye.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_chat_options_png() {
+    use crate::chat::style::{ChatStyle, Names, Stamps, Words};
+    let cog = {
+        let mut d = Desk::new();
+        d.frames(3);
+        d.p.wnd_chat.as_ref().unwrap().testing_cog().unwrap()
+    };
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    crate::chat::style::CLOCK.set(Some(15 * 60 + 35));
+    let kept = crate::settings::client();
+    let talk = || {
+        let mut p = build();
+        for (s, c) in [
+            ("Vaelstor tells the group: Tarin, can you pull the next one?", [0.502, 0.502, 1.0, 1.0]),
+            ("Halvor shouts: selling a Runed Bastard Sword, tell me what it is worth to you", [0.25, 1.0, 0.25, 1.0]),
+            ("Sorinthe: ready", [1.0; 4]),
+        ] {
+            p.add_chat(s.into(), c);
+        }
+        p
+    };
+    for (name, theme) in [("", kept.theme), ("-slate", crate::skin::stone::Theme::Slate)] {
+        let base = kept.stone_with(|s| s.theme = theme);
+        let mut shot = |n: &str, p: Play| take(&mut lib, &src, &out, &format!("cog-{n}{name}"), 1500, p);
+        crate::settings::set_client(base);
+        shot("plain", talk());
+        let mut p = talk();
+        let mut c = crate::chat::WndChat::new();
+        c.testing_point(cog);
+        p.wnd_chat = Some(c);
+        shot("lit", p);
+        let d = ChatStyle::default();
+        for (n, look, me) in [
+            ("roomy", ChatStyle { gap: 2, stamps: Stamps::Full, names: Names::Bold, ..d }, true),
+            ("stripes", ChatStyle { gap: 1, line: 2, stamps: Stamps::Short, stripes: true, strip: Some(false), ..d }, true),
+            ("line", ChatStyle { line: 0, names: Names::Line, strip: Some(true), ..d }, false),
+        ] {
+            crate::settings::set_client(base.stone_with(|s| (s.chat_look, s.chat_me) = (look, me)));
+            shot(n, talk());
+        }
+        for (n, tab) in ["messages", "highlights", "window", "colors"].into_iter().zip(0..) {
+            crate::settings::set_client(base.stone_with(|s| {
+                (s.chat_look, s.chat_me, s.chat_words) = (ChatStyle { gap: 1, stamps: Stamps::Full, ..d }, true, Words::of("dragon, LFG cleric"));
+                s.chat_inks[3] = 5;
+            }));
+            let mut p = talk();
+            p.floats.chat.rest();
+            (p.floats.chat.tab, p.floats.chat.channel) = (tab, 3);
+            p.floats.raise(Win::Chat);
+            shot(n, p);
+        }
+    }
+    crate::chat::style::CLOCK.set(None);
     crate::settings::testing::reset(false);
 }

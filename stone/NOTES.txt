@@ -2,6 +2,36 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-30 · Chat options
+
+- There is a gold cog at the end of the chat's tabs. Click it to change how your chat looks. You see
+  every change in the chat as you make it.
+- Messages: space between messages, line spacing, timestamps, bold names or the whole message in its
+  channel's color, a color bar at the left, a shade behind every other message, and the text size.
+- Any tab can have its own look. Show the tab, open the cog and turn on Different Look at the bottom.
+- Highlights: a message lights up gold when someone says your name, or words you choose, with a
+  sound if you want one. The tell alert is here too.
+- Window: width, height, background and fade. A tab in its own window has its own cog.
+- Colors: pick a color for each channel, or put the game's own back.
+
+## 2026-12-30 · Move the compass
+
+- The compass moves on its own: rest the mouse on it and drag the handle over it, or use /hud. The
+  handle at its corner makes it larger or smaller. It stays where you put it, with or without the
+  minimap.
+- It starts on the minimap's corner in both themes, and Reset in /hud puts it back there. Your
+  class emblem is beside your bars in both.
+- Clicking the compass opens the map. Clicking your class emblem no longer does.
+
+## 2026-12-30 · Shop prices anywhere
+
+- The coin beside the search in your bags and your bank shows what a shop pays for an item on its
+  tooltip, or hides it. You do not need to be near a shop. It stays as you leave it.
+- A stack says what all of it sells for and what each one does. Worn gear sells for less, and the
+  price counts that.
+- It is on every item you point at: your bags, bank and gear, loot, auctions, links in chat, what a
+  monster drops and what Find finds. The lowest auction price from your last scan is right under it.
+
 ## 2026-12-30 · Sort your bags and bank
 
 - A row of buttons under the search shows one kind of thing at a time: weapons, armor, jewelry,

@@ -995,11 +995,9 @@ impl Hud {
                 crate::groupfinder::draw_icon(vui, ui, icon);
                 self.note(ui, crate::groupfinder::icon_rect(crate::settings::minimap_scroll()), Pick::GroupFinder);
             }
-            // the Stone theme's compass on its corner (`skin`)
             // no part of what the piece covers: its rectangle is the map's, whose
             // clicks and wheel it has
             let m = crate::hudlayout::seal(ui.ui, m);
-            crate::skin::map_compass(self, ui, s);
             if let Some(icon) = s.finder.filter(|_| skinned) {
                 crate::skin::finder::draw(ui, icon, s.icons.finder[0], s.icons.finder[1]);
                 self.note(ui, crate::skin::finder::rect(), Pick::GroupFinder);
@@ -1011,6 +1009,7 @@ impl Hud {
                 crate::hudlayout::note(Piece::MapTooltip, r, [r[0] + ui.ui.side(), r[1] + ui.ui.top()]);
             }
         }
+        crate::skin::compass(self, ui, s); // Stone UI (hook): the compass, a piece of its own
         // the DPS meter (`dpsmeter`) on the column's bottom, above the chat
         // box, in what the quest tracker's quests leave it (`dpsmeter::room`);
         // the tracker over what is left, both placed the same way. Moved off

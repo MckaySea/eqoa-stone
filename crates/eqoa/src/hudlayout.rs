@@ -43,8 +43,8 @@ use std::cell::RefCell;
 pub enum Piece {
     /// a channel's tab in a window of its own (`chat::CHANNEL_TABS`; the Stone UI's, a hook)
     SayChat, PartyChat, GuildChat, TellsChat, LfgChat, ShoutChat, CombatChat, SystemChat,
-    /// the experience tracker, the pet's buttons (the Stone UI's, a hook)
-    Xp, PetBar,
+    /// the experience tracker, the pet's buttons, the compass (the Stone UI's, a hook)
+    Xp, PetBar, Compass,
     /// the portrait's frame, the compass, the health, power and experience gauges
     Player,
     /// the group's bars, or a raid's list
@@ -269,7 +269,7 @@ impl Piece {
     /// across a wider window and up or down a taller one.
     pub fn own(self) -> (Edge, Edge) {
         match self {
-            Piece::Player | Piece::Group | Piece::Pet | Piece::PetBar | Piece::Effects | Piece::MapTooltip | Piece::SpellTooltip => (Edge::Start, Edge::Start),
+            Piece::Player | Piece::Group | Piece::Pet | Piece::PetBar | Piece::Compass | Piece::Effects | Piece::MapTooltip | Piece::SpellTooltip => (Edge::Start, Edge::Start),
             Piece::Target | Piece::TargetOfTarget | Piece::Focus => (Edge::Start, Edge::End),
             Piece::Stats => (Edge::Start, Edge::Middle),
             Piece::TargetInfo => (Edge::End, Edge::Middle),
@@ -716,7 +716,7 @@ pub fn unlocked() -> bool {
 
 /// A piece's size in the current interface, relative to its usual scale.
 pub fn piece_scale_percent(piece: Piece) -> u16 {
-    with(|s| s.layout.percent[piece.index()])
+    with(|s| percent_in(s, piece)) // Stone UI (hook)
 }
 
 /// Used by the Spell Bar Size option. Its center stays put across edits even
@@ -874,7 +874,7 @@ fn shift_in(s: &State, piece: Piece, b: Beyond) -> [f32; 2] {
         None if piece == Piece::Mail => return s.mail_stack,
         None if s.read_for.is_some_and(|(_, pc)| pc) => match pc_offset(piece, b, &s.layout) {
             Some(offset) => offset,
-            None if matches!(piece, Piece::Pet | Piece::Group | Piece::PetBar) => column(s, piece, b),
+            None if matches!(piece, Piece::Pet | Piece::Group | Piece::PetBar | Piece::Compass) => column(s, piece, b),
             None if s.layout.percent[piece.index()] != 100 => [0.0; 2],
             None => return [0.0; 2],
         },
@@ -1254,6 +1254,7 @@ pub fn press(p: [f32; 2], b: Beyond) -> Press {
                 let pin = !s.layout.pinned[p.index()];
                 if pin && s.layout.get(p).is_none() && let Some(rect) = s.drawn[p.index()] {
                     let at = Place::of(p, drawn_shift(s, p, b), rect, b);
+                    settle(s, p); // Stone UI (hook)
                     s.layout.set(p, Some(at));
                 }
                 s.layout.pinned[p.index()] = pin;
@@ -1275,6 +1276,7 @@ pub fn dragging() -> bool {
 pub fn drag_to(p: [f32; 2], b: Beyond) {
     with(|s| {
         let Some(d) = s.drag else { return };
+        let Some(d) = come_loose(s, d, p, b) else { return }; // Stone UI (hook)
         let i = d.piece.index();
         match d.kind {
             DragKind::Chat(mut resize) => {

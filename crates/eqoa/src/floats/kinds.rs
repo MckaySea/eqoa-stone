@@ -167,6 +167,32 @@ const NAMED: f32 = 284.0;
 /// Between it and what is under it.
 pub const UNDER: f32 = 4.0;
 
+/// A stone to press at `at`: bronze while it `is` on, dark with `none` of what it is for.
+pub fn block(p: &mut Pane, at: [f32; 4], is: bool, on: bool, none: bool) {
+    let [x, y, w, h] = at;
+    if stone::on() {
+        let tint = match (is, on) {
+            (true, true) => [1.46, 1.08, 0.58, 1.0],
+            (true, false) => [1.16, 0.85, 0.45, 1.0],
+            (false, true) => [1.10, 0.98, 0.78, 1.0],
+            _ if none => [0.46, 0.45, 0.43, 1.0],
+            _ => [0.72, 0.70, 0.67, 1.0],
+        };
+        p.shape(Shape::Block(if is { Slab::Light } else { Slab::Mid }), at, 0.0, tint);
+        p.shape(Shape::Up, [x + 0.7, y + h * 0.42, w - 1.4, h * 0.58 - 0.7], 0.0, [0.0, 0.0, 0.0, 0.36]);
+    } else {
+        let ground = match (is, on) {
+            (true, true) => [0.40, 0.32, 0.16, 1.0],
+            (true, false) => [0.31, 0.25, 0.125, 1.0],
+            (false, true) => [0.17, 0.20, 0.29, 1.0],
+            _ if none => [0.060, 0.070, 0.100, 1.0],
+            _ => [0.10, 0.12, 0.17, 1.0],
+        };
+        p.shape(Shape::Round, at, 3.0, ground);
+        p.shape(Shape::Ring, at, 3.0, if is || on { [GOLD[0], GOLD[1], GOLD[2], 0.7] } else { [0.36, 0.41, 0.52, 0.5] });
+    }
+}
+
 /// The row at `y`: a stone for each kind, the one chosen in bronze, one with nothing of
 /// it dark. `n`: how many there are of each.
 pub fn row(p: &mut Pane, y: f32, n: &[usize; KINDS.len()], up: Kind) {
@@ -180,27 +206,7 @@ pub fn row(p: &mut Pane, y: f32, n: &[usize; KINDS.len()], up: Kind) {
         let at = [k as f32 * (w + GAP), y, w, h];
         let (is, on, none) = (kind == up, p.on(at), n[k] == 0 && kind != Kind::All);
         let [x, y, w, h] = at;
-        if stone::on() {
-            let tint = match (is, on) {
-                (true, true) => [1.46, 1.08, 0.58, 1.0],
-                (true, false) => [1.16, 0.85, 0.45, 1.0],
-                (false, true) => [1.10, 0.98, 0.78, 1.0],
-                _ if none => [0.46, 0.45, 0.43, 1.0],
-                _ => [0.72, 0.70, 0.67, 1.0],
-            };
-            p.shape(Shape::Block(if is { Slab::Light } else { Slab::Mid }), at, 0.0, tint);
-            p.shape(Shape::Up, [x + 0.7, y + h * 0.42, w - 1.4, h * 0.58 - 0.7], 0.0, [0.0, 0.0, 0.0, 0.36]);
-        } else {
-            let ground = match (is, on) {
-                (true, true) => [0.40, 0.32, 0.16, 1.0],
-                (true, false) => [0.31, 0.25, 0.125, 1.0],
-                (false, true) => [0.17, 0.20, 0.29, 1.0],
-                _ if none => [0.060, 0.070, 0.100, 1.0],
-                _ => [0.10, 0.12, 0.17, 1.0],
-            };
-            p.shape(Shape::Round, at, 3.0, ground);
-            p.shape(Shape::Ring, at, 3.0, if is || on { [GOLD[0], GOLD[1], GOLD[2], 0.7] } else { [0.36, 0.41, 0.52, 0.5] });
-        }
+        block(p, at, is, on, none);
         let ink = if is { WHITE } else if on { GOLD } else if none { [0.44, 0.43, 0.41, 1.0] } else { [0.93, 0.76, 0.42, 1.0] };
         let side = if named { 12.0 } else { 11.4 };
         let pic = [x + (w - side) / 2.0, if named { y + 2.4 } else { y + (h - side) / 2.0 }, side, side];
