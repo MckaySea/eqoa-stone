@@ -441,6 +441,7 @@ fn row_word(vui: &Vui, word: i32) -> String {
         // Hide Look and Show Look on a worn item (`hidelook`)
         w if crate::extras::marks::word(w).is_some() => crate::extras::marks::word(w).unwrap_or_default().to_string(),
         w if crate::hidelook::word(w).is_some() => crate::hidelook::word(w).unwrap_or_default().to_string(),
+        w if crate::spellbook::word(w).is_some() => crate::spellbook::word(w).unwrap_or_default(),
         _ => vui.words.get(word as u16 as i32, vui.language).to_string(),
     }
 }
@@ -483,8 +484,15 @@ impl MiniMenu {
         MiniMenu { fixed: Some(rows.to_vec()), ..MiniMenu::new(0) }
     }
 
+    /// Another fixed table shown in its place, from its first row.
+    pub fn show_fixed(&mut self, rows: &[(i32, u32, i32)], now: i64) {
+        self.fixed = Some(rows.to_vec());
+        self.reset_scroll();
+        self.focus(now);
+    }
+
     /// The rows: (word, message, id).
-    fn rows(&self, menus: &Menus) -> Vec<(i32, u32, i32)> {
+    pub(crate) fn rows(&self, menus: &Menus) -> Vec<(i32, u32, i32)> {
         match &self.fixed {
             Some(r) => r.clone(),
             None => menus.list[self.menu].entries.iter().map(|e| (e.word, e.msg, e.id)).collect(),

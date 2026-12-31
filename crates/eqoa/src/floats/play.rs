@@ -1626,15 +1626,53 @@ impl Play {
         i64::from(self.pc_slot_capacity().unwrap_or_else(|| self.ability_bars() * 5))
     }
 
+    /// Whether what is on the bars may be moved or taken off: said, when they are locked.
+    pub(crate) fn bars_open(&mut self) -> bool {
+        let locked = crate::settings::bars_locked();
+        if locked {
+            self.cues.push(Cue::Ui(8));
+            let line = if crate::settings::pc_mode() {
+                "Your hotbars are locked: you can add or replace gems, but not move or remove them."
+            } else {
+                "Your hotbars are locked: new gems can go on empty slots, but nothing can be moved or removed."
+            };
+            self.add_chat(line.into(), [1.0, 0.25, 0.25, 1.0]);
+        }
+        !locked
+    }
+
+    /// Whether slot `slot` takes ability `id`, or a macro: locked, the bars take what is
+    /// not on them yet, on an empty slot; in Stone in another's place too, which goes on the
+    /// pointer as it does unlocked. In Stone an ability on a row that is not shown
+    /// (`pc_action_rows`) is not on them: the player sees it nowhere.
+    pub(crate) fn bars_take(&mut self, id: Option<i64>, slot: i64) -> bool {
+        let shown = if crate::settings::pc_mode() { self.bar_slots() } else { i64::MAX };
+        let on = id.and_then(|id| self.abilities.get(&id)).filter(|a| a.valid != 0 && a.slot < shown).map(|a| (a.name.clone(), a.slot));
+        let empty = self.gem_in_slot(slot).is_none() && self.macro_gems.get(slot).is_none();
+        if on.is_none() && (empty || crate::settings::pc_mode()) {
+            return true;
+        }
+        if let Some((name, s)) = on && s != slot && crate::settings::pc_mode() && crate::settings::bars_locked() {
+            self.cues.push(Cue::Ui(8));
+            self.add_chat(format!("{name} is already on bar {}, slot {}. Unlock your hotbars to move it.", s / 10 + 1, s % 10 + 1), RED);
+            return false;
+        }
+        self.bars_open()
+    }
+
     /// An ability put on slot `slot`, where another is in its place: one on the
-    /// bars already changes places with it, else that one comes off.
+    /// bars already changes places with it, else that one goes on the pointer.
     fn bind_ability(&mut self, id: i64, slot: i64) {
+        if !self.bars_take(Some(id), slot) {
+            return;
+        }
         let Some(a) = self.abilities.get(&id) else { return };
         let (index, from) = (a.display_index, (a.valid != 0).then_some(a.slot));
         self.cues.push(Cue::Ui(13));
         match from {
             Some(s) if s == slot => {}
             Some(_) => self.move_gem_to(id, slot),
+            None if self.gem_from_book(id, slot) => {}
             None => self.book_actions(vec![crate::spellbook::Out::Send0033(index, slot)]),
         }
     }

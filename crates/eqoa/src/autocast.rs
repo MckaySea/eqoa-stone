@@ -1300,7 +1300,7 @@ pub enum Command {
     Help,
 }
 
-pub const HELP: &str = "/autocast: your auto slots; /autocast <slot number or spell name> [attack|buff|pet|heal|off]; /autocast on|off|clear. Right-click a quick-bar slot (long-press on touch, hold ○ or E a second) to turn it.";
+pub const HELP: &str = "/autocast: your auto slots; /autocast <slot number or spell name> [attack|buff|pet|heal|off]; /autocast on|off|clear. Right-click a quick-bar slot (long-press on touch, hold ○ or E a second) to turn it; in the Stone UI lock your hotbars first, unlocked it clears the slot.";
 
 pub fn command(arg: &str) -> Command {
     let arg = arg.trim();

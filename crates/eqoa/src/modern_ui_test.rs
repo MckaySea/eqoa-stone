@@ -3,6 +3,7 @@
 //! as `offline_hud_test`'s fixtures; `EQOA_ONLY=<name>` takes one.
 
 use super::*;
+
 use crate::extras::{marks, temper::Temper, toast::Kind};
 
 const SIZE: (u32, u32) = (2560, 1369);
@@ -2330,6 +2331,45 @@ fn the_targets_harms_by_hand() {
     assert!((over[3] - low[3]).abs() < 1.0 && over[1] < low[1] - 24.0, "over it, the frame still: {low:?} -> {over:?}");
     assert_eq!(on(&mut d, 0, 0), low);
     hud::reset();
+    crate::settings::testing::reset(false);
+    hud::testing_reset();
+}
+
+/// The hotbars' lock holds the bars where they are, as large as they are: no handles come,
+/// those up go, and a press where they were takes nothing. Other pieces keep theirs.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn locked_bars_have_no_handles_by_hand() {
+    use crate::hudlayout::{self as hud, Piece};
+    let mut d = Desk::new();
+    hud::testing_reset();
+    d.frames(3);
+    for piece in [Piece::SpellBars, Piece::UtilityBars, Piece::EquipmentBar] {
+        crate::settings::set_bars_locked(false).unwrap();
+        let r = hud::drawn(piece).unwrap();
+        let on = [r[0] + 6.0, r[3] - 6.0];
+        d.point([320.0, 200.0]);
+        d.point(on);
+        d.wait(420);
+        let (k, mover, corner, _) = hud::testing_handles().unwrap_or_else(|| panic!("{piece:?} unlocked has handles"));
+        assert_eq!(k, piece);
+        // locked with them up
+        crate::settings::set_bars_locked(true).unwrap();
+        d.frames(1);
+        assert!(hud::testing_handles().is_none(), "{piece:?}: they go");
+        for from in [mover, corner] {
+            d.point(from);
+            assert!(!hud::press_handle(from, hud::Beyond::of(SIZE)), "{piece:?}: nothing to take hold of");
+            assert!((0..4).all(|i| (hud::drawn(piece).unwrap()[i] - r[i]).abs() < 0.1), "{piece:?} stays");
+        }
+        d.point([320.0, 200.0]);
+        d.point(on);
+        d.wait(420);
+        assert!(hud::testing_handles().is_none(), "{piece:?}: none come");
+    }
+    d.point(mid(hud::drawn(Piece::Minimap).unwrap()));
+    d.wait(420);
+    assert!(hud::testing_handles().is_some_and(|h| h.0 == Piece::Minimap), "another piece's still do");
     crate::settings::testing::reset(false);
     hud::testing_reset();
 }
@@ -5227,10 +5267,32 @@ fn quick_actions_by_hand() {
         s.is_some_and(|s| d.p.gem_in_slot(s).is_none()) && !d.p.floats.covers(f)
     }).expect("an empty slot");
     let n = d.p.pc_gem_at(render::ui::window_from_frame(SIZE, slot), SIZE).unwrap();
+    // (locked, an empty slot still takes one)
+    crate::settings::set_bars_locked(true).unwrap();
     let p = of(&d, "Assist Me");
     d.drag(p, slot);
+    crate::settings::set_bars_locked(false).unwrap();
     assert_eq!(d.p.macro_gems.get(n).map(|g| g.title()).as_deref(), Some("Assist Me"));
     assert!(d.p.macro_gems.held.is_none() && d.p.floats.carry.is_none());
+    // onto a spell, the bars locked or not: in its place, the spell on the pointer
+    let on = (0..448).step_by(6).flat_map(|y| (0..640).step_by(6).map(move |x| [x as f32, y as f32])).find(|&f| {
+        let s = d.p.pc_gem_at(render::ui::window_from_frame(SIZE, f), SIZE);
+        s.is_some_and(|s| d.p.gem_in_slot(s).is_some()) && !d.p.floats.covers(f)
+    }).expect("a spell's slot");
+    let there = d.p.pc_gem_at(render::ui::window_from_frame(SIZE, on), SIZE).unwrap();
+    let spell = d.p.gem_in_slot(there).unwrap().id;
+    crate::settings::set_bars_locked(true).unwrap();
+    let p = of(&d, "Assist Me");
+    d.drag(p, on);
+    let (index, slot_of) = d.p.gem_asked_for_test().expect("the spell asked off");
+    d.p.ability_slot(index, slot_of);
+    d.frames(1);
+    assert_eq!(d.p.macro_gems.get(there).map(|g| g.title()).as_deref(), Some("Assist Me"), "not lost");
+    assert_eq!((d.p.carried_gem(), d.p.macro_gems.held.is_none()), (Some(spell), true));
+    crate::settings::set_bars_locked(false).unwrap();
+    d.p.pc_gems = Default::default();
+    d.p.macro_gems.take(there);
+    d.frames(2);
     // changed: the server told, the gem with it
     sent(&mut d);
     let p = of(&d, "Assist Me");
@@ -5656,5 +5718,314 @@ fn offline_chat_options_png() {
         }
     }
     crate::chat::style::CLOCK.set(None);
+    crate::settings::testing::reset(false);
+}
+
+/// The hotbars' lock and what is dropped on a gem, by hand: an ability dragged out of its
+/// window onto a full slot takes it, the old gem on the pointer, locked or not; locked, none
+/// is moved or taken off.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn hotbar_lock_and_swap_by_hand() {
+    use crate::floats::Act;
+    let mut d = Desk::new();
+    // the login's own connection, for what is sent to be seen
+    d.p.session.conn = fixture_play().session.conn;
+    d.p.floats.raise(Win::Abilities);
+    d.p.floats.place(Win::Abilities);
+    d.frames(3);
+    let cell = |d: &Desk, slot: i64| (0..400).flat_map(|y| (0..700).map(move |x| [x as f32 + 2.0, 42.0 + y as f32]))
+        .find(|&f| d.p.pc_gem_at(render::ui::window_from_frame(SIZE, f), SIZE) == Some(slot)).expect("the slot on the bars");
+    let (old, slot) = d.p.abilities.values().find(|a| a.valid != 0 && a.slot >= 0 && a.slot < 10).map(|a| (a.id, a.slot)).expect("a gem on the bars");
+    let new = d.p.floats.hits.iter().find_map(|h| match h.act {
+        Act::Ability(id) if d.p.abilities.get(&id).is_some_and(|a| a.valid == 0) => Some((id, mid(h.rect))),
+        _ => None,
+    });
+    let (new, from) = new.unwrap_or_else(|| {
+        // the list's first, taken off its bar
+        let h = d.p.floats.hits.iter().find_map(|h| match h.act { Act::Ability(id) if id != old => Some((id, mid(h.rect))), _ => None }).unwrap();
+        let a = d.p.abilities.get_mut(&h.0).unwrap();
+        (a.valid, a.slot) = (0, -1);
+        h
+    });
+    let to = cell(&d, slot);
+    crate::settings::set_bars_locked(true).unwrap();
+    d.p.session.record = Some(Vec::new());
+    let (empty, there) = (0..400).step_by(6).flat_map(|y| (0..640).step_by(6).map(move |x| [x as f32, 42.0 + y as f32])).find_map(|f| {
+        let s = d.p.pc_gem_at(render::ui::window_from_frame(SIZE, f), SIZE).filter(|_| !d.p.floats.covers(f))?;
+        (d.p.gem_in_slot(s).is_none() && d.p.macro_gems.get(s).is_none()).then_some((s, f))
+    }).expect("an empty slot in sight");
+    // one on the bars is not moved there out of its window, nor taken off by a right click
+    if let Some(p) = d.p.floats.hits.iter().find_map(|h| match h.act { Act::Ability(id) if d.p.abilities[&id].valid != 0 => Some(mid(h.rect)), _ => None }) {
+        d.drag(p, there);
+    }
+    d.p.book_actions(vec![crate::spellbook::Out::Send0033(d.p.abilities[&old].display_index, slot), crate::spellbook::Out::Send00FE, crate::spellbook::Out::Move(old, empty), crate::spellbook::Out::ClearBar(0)]);
+    d.frames(2);
+    assert!(d.p.session.record.as_ref().unwrap().iter().all(|m| ![0x33, 0xFE].contains(&m.1[0])), "locked: nothing moved or taken off");
+    // a new one is added
+    d.drag(from, there);
+    let want = (d.p.abilities[&new].display_index as u8, empty as u8);
+    assert!(d.p.session.record.as_ref().unwrap().iter().any(|m| m.1[0] == 0x33 && m.1.ends_with(&[want.0, want.1])), "locked: a new one on an empty slot: {want:?} {:?}", d.p.session.record);
+    assert_eq!(d.p.session.record.as_ref().unwrap().iter().filter(|m| m.1[0] == 0x33).count(), 1, "and nothing else");
+    // and in another's place, locked or not
+    d.p.session.record = Some(Vec::new());
+    d.drag(from, to);
+    assert!(d.p.spell_gem_waiting(), "locked: a new one in another's place");
+    let index = d.p.abilities[&new].display_index;
+    d.p.ability_slot(index, slot);
+    d.frames(2);
+    assert_eq!((d.p.gem_in_slot(slot).map(|a| a.id), d.p.carried_gem()), (Some(new), Some(old)), "the old gem is on the pointer");
+    // there it is on no bar: it goes on one, or is let go
+    assert!(d.p.bars_take(Some(old), slot) && !d.p.bars_take(Some(new), empty), "the new one is on the bars now");
+    crate::settings::testing::reset(false);
+}
+
+/// The lock beside the bars, open and closed, in both interfaces.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_hotbar_lock_png() {
+    let out = std::path::PathBuf::from(std::env::var_os("EQOA_OFFLINE_HUD_OUT").expect("set EQOA_OFFLINE_HUD_OUT"));
+    let (mut lib, src, _) = offline_assets();
+    for (name, pc, locked) in [("lock-stone-open", true, false), ("lock-stone-shut", true, true), ("lock-default-open", false, false), ("lock-default-shut", false, true)] {
+        crate::settings::testing::reset(false);
+        crate::hudlayout::testing_reset();
+        crate::settings::set_ui_mode(pc).unwrap();
+        let mut c = crate::settings::client();
+        (c.bars_locked, c.stacked_bars) = (locked, true);
+        crate::settings::set_client(c);
+        let mut p = build();
+        p.keyboard = true;
+        take(&mut lib, &src, &out, name, 1200, p);
+    }
+    for size in [(1920, 1080), (1280, 720)] {
+        crate::settings::testing::reset(false);
+        crate::hudlayout::testing_reset();
+        crate::settings::set_ui_mode(true).unwrap();
+        let script = crate::viewer::Script { ms: 1200, controls: Default::default() };
+        crate::viewer::shot_with(&mut lib, &src, None, Some(script), size, out.join(format!("ui-lock-{}.png", size.1)).to_str().unwrap(), Some(build())).expect("capture");
+    }
+    crate::settings::testing::reset(false);
+}
+
+/// The lock and every x are on the screen and on nothing else, whatever the window's size
+/// and in both interfaces.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn hotbar_lock_is_clear_at_every_size() {
+    const SIZES: [(u32, u32); 14] = [(800, 600), (1024, 768), (1280, 720), (1280, 800), (1366, 768), (1600, 900), (1680, 1050), (1920, 1080), (1920, 1200), (2560, 1080), (2560, 1440), (3440, 1440), (3840, 2160), (1080, 1920)];
+    let mut d = Desk::new();
+    let mut bad = Vec::new();
+    for pc in [true, false] {
+        crate::settings::testing::reset(false);
+        crate::hudlayout::testing_reset();
+        crate::settings::set_ui_mode(pc).unwrap();
+        crate::settings::set_client(crate::settings::ClientOptions { stacked_bars: true, ..crate::settings::client() });
+        for size in SIZES {
+            for _ in 0..4 {
+                d.now += 40;
+                d.p.hud(d.r.ui.as_mut().expect("disc UI"), &d.w, d.now, glam::Mat4::IDENTITY, size, true);
+            }
+            let b = crate::hudlayout::Beyond::of(size);
+            let s = b.screen();
+            let boxes: Vec<[i32; 4]> = d.p.hud_menus.clear_hits.iter().map(|h| h.1).chain(d.p.hud_menus.lock_hit).collect();
+            assert!(boxes.len() > 1, "{size:?}");
+            for c in boxes {
+                let at = |x: i32, y: i32| crate::hudlayout::frame_point(crate::hudlayout::Piece::SpellBars, [x as f32, y as f32], b);
+                let (p, q) = (at(c[0], c[1]), at(c[2], c[3]));
+                if p[0] < s[0] - 0.1 || p[1] < s[1] - 0.1 || q[0] > s[2] + 0.1 || q[1] > s[3] + 0.1 {
+                    bad.push(format!("pc {pc} {size:?}: off the screen {p:?} {q:?}"));
+                }
+                for (piece, r) in crate::hudlayout::drawn_all() {
+                    if piece != crate::hudlayout::Piece::SpellBars && !piece.clicks_through() && p[0] < r[2] - 0.1 && q[0] > r[0] + 0.1 && p[1] < r[3] - 0.1 && q[1] > r[1] + 0.1 {
+                        bad.push(format!("pc {pc} {size:?}: on {piece:?} {r:?} at {p:?} {q:?}"));
+                    }
+                }
+            }
+        }
+    }
+    crate::settings::testing::reset(false);
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// What a controller has for the bars, the pets and the map: the book's own menu moves a
+/// gem (the one there changing places with it) and clears a bar; in both interfaces.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn a_controllers_book_moves_and_clears_by_hand() {
+    use crate::pointer::key;
+    let mut d = Desk::new();
+    for pc in [true, false] {
+        crate::settings::testing::reset(false);
+        crate::hudlayout::testing_reset();
+        crate::settings::set_ui_mode(pc).unwrap();
+        d.p = build();
+        d.p.take_modules(None);
+        d.p.attach_ui(&mut d.r, &d.device, &d.queue, render::TARGET_FORMAT, &d.lib);
+        d.p.keyboard = false;
+        d.frames(3);
+        // two on the first bar, as the server has them
+        let ids: Vec<i64> = d.p.abilities.values().take(2).map(|a| a.id).collect();
+        for a in d.p.abilities.values_mut() {
+            let at = ids.iter().position(|&id| id == a.id);
+            (a.valid, a.slot) = (at.is_some() as _, at.map_or(-1, |n| n as i64));
+        }
+        d.p.session.record = Some(Vec::new());
+        d.p.start_actions(vec![(0x0801_0000, 0)]);
+        d.frames(3);
+        assert!(d.p.mode == 5 && d.p.book.visible, "the book, pc {pc}");
+        let press = |d: &mut Desk, k: i32| {
+            d.p.book_key(k, true);
+            d.p.book_key(k, false);
+            d.frames(2);
+        };
+        // the row of the popup with these words
+        let choose = |d: &mut Desk, words: &str| {
+            let menus = crate::client_image::Menus::default();
+            let n = d.p.book.popup.rows(&menus).iter().position(|r| crate::spellbook::word(r.0).as_deref() == Some(words)).unwrap_or_else(|| panic!("{words}"));
+            d.p.book.popup.list.sel = n as i32;
+            press(d, key::CROSS);
+        };
+        // the server's answer to each toggle
+        let answer = |d: &mut Desk| {
+            for _ in 0..8 {
+                let now = d.p.session.now();
+                d.p.clear_bars_frame(now);
+                let Some((index, slot)) = d.p.gem_asked_for_test() else { d.frames(1); continue };
+                d.p.ability_slot(index, slot);
+                d.frames(1);
+            }
+        };
+        d.p.book.sel = d.p.book.rows.iter().position(|r| r.id == ids[0]).expect("in the list") as i32;
+        press(&mut d, key::CROSS);
+        choose(&mut d, "Move");
+        assert_eq!((d.p.book.mode, d.p.book.slot), (2, 0));
+        press(&mut d, key::DOWN);
+        assert_eq!(d.p.book.slot, 1);
+        press(&mut d, key::CROSS);
+        answer(&mut d);
+        let on = |d: &Desk, slot| d.p.gem_in_slot(slot).map(|a| a.id);
+        assert_eq!((on(&d, 0), on(&d, 1), d.p.carried_gem()), (Some(ids[1]), Some(ids[0]), None), "changed places, pc {pc}");
+        assert_eq!(d.p.mode, 5, "the book stays up");
+        // No leaves the bar, Yes empties it
+        for (word, left) in [("No", 2), ("Yes, clear bar 1", 0)] {
+            press(&mut d, key::CROSS);
+            choose(&mut d, "Clear a Bar");
+            choose(&mut d, "Bar 1");
+            choose(&mut d, word);
+            answer(&mut d);
+            assert_eq!(d.p.abilities.values().filter(|a| a.valid != 0).count(), left, "{word}, pc {pc}");
+        }
+    }
+    crate::settings::testing::reset(false);
+}
+
+/// The book's menu and its two questions.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_controller_menus_png() {
+    let (mut lib, src, out) = offline_assets();
+    for (ui, pc) in [("stone", true), ("default", false)] {
+        for step in ["menu", "bars", "sure"] {
+            crate::settings::testing::reset(false);
+            crate::hudlayout::testing_reset();
+            crate::settings::set_ui_mode(pc).unwrap();
+            let mut p = build();
+            p.keyboard = false;
+            p.mode = 5;
+            p.book.popup_for_test(&p.abilities, ["menu", "bars", "sure"].iter().position(|s| *s == step).unwrap());
+            take(&mut lib, &src, &out, &format!("pad-{ui}-{step}"), 2500, p);
+        }
+    }
+    crate::settings::testing::reset(false);
+}
+
+/// The memorize messages sent: (display index, slot).
+fn sent_gems(d: &Desk) -> Vec<(u8, u8)> {
+    d.p.session.record.iter().flatten().filter(|m| m.1[0] == 0x33).map(|m| (m.1[m.1.len() - 2], m.1[m.1.len() - 1])).collect()
+}
+
+/// Three rows shown and an ability on the fourth, by hand: locked, it goes on an empty slot
+/// as a new one does; one in sight does not, and the chat says where it is.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn locked_bars_take_one_off_a_hidden_row_by_hand() {
+    use crate::floats::Act;
+    let mut d = Desk::new();
+    d.p.session.conn = fixture_play().session.conn;
+    crate::settings::set_client(crate::settings::ClientOptions { pc_action_rows: 3, ..crate::settings::client() });
+    d.p.floats.raise(Win::Abilities);
+    d.p.floats.place(Win::Abilities);
+    d.frames(3);
+    let (id, from) = d.p.floats.hits.iter().find_map(|h| match h.act { Act::Ability(id) => Some((id, mid(h.rect))), _ => None }).unwrap();
+    for a in d.p.abilities.values_mut().filter(|a| a.slot == 35 || (a.slot >= 20 && a.slot < 30)) {
+        (a.valid, a.slot) = (0, -1);
+    }
+    let a = d.p.abilities.get_mut(&id).unwrap();
+    (a.valid, a.slot) = (1, 35);
+    let index = a.display_index;
+    d.frames(2);
+    let (empty, there) = (0..400).step_by(6).flat_map(|y| (0..640).step_by(6).map(move |x| [x as f32, 42.0 + y as f32])).find_map(|f| {
+        let s = d.p.pc_gem_at(render::ui::window_from_frame(SIZE, f), SIZE).filter(|_| !d.p.floats.covers(f))?;
+        (d.p.gem_in_slot(s).is_none() && d.p.macro_gems.get(s).is_none()).then_some((s, f))
+    }).expect("an empty slot in sight");
+    crate::settings::set_bars_locked(true).unwrap();
+    d.p.session.record = Some(Vec::new());
+    d.drag(from, there);
+    assert_eq!(sent_gems(&d), [(index as u8, 35)], "off the row nobody sees first");
+    d.p.ability_slot(index, 35);
+    d.frames(2);
+    assert_eq!(sent_gems(&d).last(), Some(&(index as u8, empty as u8)), "then on the slot");
+    d.p.ability_slot(index, empty);
+    d.frames(2);
+    assert_eq!((d.p.gem_in_slot(empty).map(|a| a.id), d.p.carried_gem()), (Some(id), None));
+    // now it is in sight: it stays
+    d.p.session.record = Some(Vec::new());
+    assert!(!d.p.bars_take(Some(id), 35) && sent_gems(&d).is_empty());
+    crate::settings::testing::reset(false);
+}
+
+/// A right click on Stone's bars, by hand: unlocked it clears the slot, spell or macro, and
+/// two in a row both; locked it takes nothing off.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn right_click_clears_a_slot_by_hand() {
+    let mut d = Desk::new();
+    // the game's own frame sends what waits, the desk's does not
+    let step = |d: &mut Desk| {
+        let now = d.p.session.now();
+        d.p.clear_bars_frame(now);
+        d.frames(2);
+    };
+    d.p.session.conn = fixture_play().session.conn;
+    d.frames(3);
+    let at = |d: &Desk, slot: i64| (0..448).step_by(3).flat_map(|y| (0..640).step_by(3).map(move |x| [x as f32, y as f32]))
+        .find(|&f| d.p.pc_gem_at(render::ui::window_from_frame(SIZE, f), SIZE) == Some(slot) && !d.p.floats.covers(f));
+    let gems: Vec<(i64, i64, [f32; 2])> = (0..40).filter_map(|s| Some((s, d.p.gem_in_slot(s)?.display_index, at(&d, s)?))).take(2).collect();
+    assert_eq!(gems.len(), 2, "two spells in sight");
+    d.p.session.record = Some(Vec::new());
+    crate::settings::set_bars_locked(true).unwrap();
+    d.click(gems[0].2, true);
+    step(&mut d);
+    assert!(sent_gems(&d).is_empty() && d.p.gem_in_slot(gems[0].0).is_some(), "locked: it stays");
+    crate::settings::set_bars_locked(false).unwrap();
+    d.click(gems[0].2, true);
+    d.click(gems[1].2, true);
+    step(&mut d);
+    assert_eq!(sent_gems(&d), [(gems[0].1 as u8, gems[0].0 as u8)], "the first, and the second waits for it");
+    d.p.ability_slot(gems[0].1, gems[0].0);
+    step(&mut d);
+    d.p.ability_slot(gems[1].1, gems[1].0);
+    step(&mut d);
+    assert_eq!(sent_gems(&d).len(), 2);
+    assert!(gems.iter().all(|g| d.p.gem_in_slot(g.0).is_none()), "both off");
+    // a macro
+    d.p.macro_gems.set(gems[0].0, crate::macrogems::Gem { name: "Hi".encode_utf16().collect(), line: "Hi".encode_utf16().collect() });
+    step(&mut d);
+    d.click(gems[0].2, true);
+    assert!(d.p.macro_gems.get(gems[0].0).is_none());
+    // an empty slot: nothing
+    d.click(gems[0].2, true);
+    step(&mut d);
+    assert_eq!(sent_gems(&d).len(), 2);
     crate::settings::testing::reset(false);
 }

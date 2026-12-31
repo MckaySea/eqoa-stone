@@ -297,6 +297,12 @@ pub(super) fn within(r: [f32; 4], p: [f32; 2], by: f32) -> bool {
     p[0] >= r[0] - by && p[0] <= r[2] + by && p[1] >= r[1] - by && p[1] <= r[3] + by
 }
 
+/// A bar held where it is, as large as it is, by the hotbars' lock: no handles in play.
+/// Move HUD still moves it.
+fn held_by_lock(k: Piece) -> bool {
+    matches!(k, Piece::SpellBars | Piece::UtilityBars | Piece::EquipmentBar) && crate::settings::bars_locked()
+}
+
 /// The mouse at frame point `p` in play at `now` ms (`None`: gone, or a window's):
 /// the piece it rests on has its handles.
 pub fn hover(p: Option<[f32; 2]>, now: i64) {
@@ -306,6 +312,8 @@ pub fn hover(p: Option<[f32; 2]>, now: i64) {
             s.stone.under = None;
             return;
         };
+        // locked with its handles up
+        s.stone.under = s.stone.under.filter(|u| !held_by_lock(u.0));
         // the one it has, on its handles whatever is under them (the pet's lie
         // on the player's frame) and out to them; else the smallest there
         if let Some((k, _)) = s.stone.under
@@ -320,7 +328,7 @@ pub fn hover(p: Option<[f32; 2]>, now: i64) {
         {
             return;
         }
-        let fixed = |k: Piece| k.clicks_through() || matches!(k, Piece::MapTooltip | Piece::SpellTooltip | Piece::RaidPrompts | Piece::TargetInfo) || s.layout.pinned[k.index()];
+        let fixed = |k: Piece| k.clicks_through() || matches!(k, Piece::MapTooltip | Piece::SpellTooltip | Piece::RaidPrompts | Piece::TargetInfo) || s.layout.pinned[k.index()] || held_by_lock(k);
         let at = piece_at_in(s, p).filter(|&k| !fixed(k));
         if s.stone.under.map(|u| u.0) != at {
             s.stone.under = at.map(|k| (k, now));
@@ -331,7 +339,7 @@ pub fn hover(p: Option<[f32; 2]>, now: i64) {
 /// A press at frame point `p` on a handle: its piece taken by it.
 pub fn press_handle(p: [f32; 2], b: Beyond) -> bool {
     with(|s| {
-        let Some(h) = s.stone.handles else { return false };
+        let Some(h) = s.stone.handles.filter(|h| !held_by_lock(h.piece)) else { return false };
         let i = h.piece.index();
         let Some(rect) = s.drawn[i] else { return false };
         let shift = drawn_shift(s, h.piece, b);
@@ -382,7 +390,7 @@ pub fn draw_handles(r: &mut crate::ui::UiRaster, now: i64) {
     use crate::skin::{paint, shape::Shape};
     let Some((font, white, _)) = paint::fonts(r) else { return };
     let b = Beyond { side: r.ui.side(), top: r.ui.top() };
-    let (drag, pointer, up) = with(|s| (s.drag, s.stone.pointer, s.stone.under));
+    let (drag, pointer, up) = with(|s| (s.drag, s.stone.pointer, s.stone.under.filter(|u| !held_by_lock(u.0))));
     let shown = drag.map(|d| (d.piece, 1.0)).or_else(|| up.map(|(k, t)| (k, ((now - t - REST) as f32 / COME).min(1.0)))).filter(|u| u.1 > 0.0);
     let Some(((piece, a), at)) = shown.and_then(|u| drawn(u.0).map(|r| (u, r))) else {
         with(|s| s.stone.handles = None);

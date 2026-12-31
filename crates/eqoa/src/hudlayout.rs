@@ -1094,6 +1094,18 @@ pub fn screen_rect(ui: &Ui, m: &Mark) -> [i32; 4] {
     [a[0].ceil() as i32, a[1].ceil() as i32, z[0].floor() as i32, z[1].floor() as i32]
 }
 
+/// The screen, and the other pieces of the last frame a click is not let
+/// through, as the piece of `m` draws.
+pub fn room(ui: &Ui, m: &Mark) -> crate::hudmenu::Room {
+    let b = Beyond { side: ui.side(), top: ui.top() };
+    let local = |r: [f32; 4]| {
+        let (a, z) = (local_point(m.piece, [r[0], r[1]], b), local_point(m.piece, [r[2], r[3]], b));
+        [a[0].floor() as i32, a[1].floor() as i32, z[0].ceil() as i32, z[1].ceil() as i32]
+    };
+    let taken = drawn_all().into_iter().filter(|(p, _)| *p != m.piece && !p.clicks_through()).map(|(_, r)| local(r)).collect();
+    crate::hudmenu::Room { screen: screen_rect(ui, m), taken }
+}
+
 /// The frame rectangle `quads` show: each one's bounds within its cut, a quad
 /// cut to nothing left out. A name scrolled in its box (`TextScroll`: the quick
 /// bar's selected ability, 158 pixels wide) is drawn whole and cut to the box;

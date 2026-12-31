@@ -353,15 +353,23 @@ impl Play {
         true
     }
 
-    /// What was dragged let go over the bars, off every window: a macro gem there.
+    /// What was dragged let go over the bars, off every window: a macro gem there, what
+    /// was in its place on the pointer.
     pub(super) fn quick_dropped(&mut self, slot: Option<i64>) {
         let (Some(one), Some(slot)) = (self.floats.quick.carried.take(), slot) else { return };
         self.macro_gems.character(self.player.server_id, &self.dump.player.name);
-        self.macro_gems.held = Some(crate::macrogems::Held { gem: one.gem(), from: None });
+        if !self.bars_take(None, slot) {
+            return;
+        }
+        let dropped = crate::macrogems::Held { gem: one.gem(), from: None };
+        self.macro_gems.held = Some(dropped.clone());
         self.macro_gems.keep_on = true;
         self.place_macro(slot);
-        // (a slot with a spell on it has said so)
-        (self.macro_gems.held, self.macro_gems.keep_on) = (None, false);
+        self.macro_gems.keep_on = false;
+        // refused; else it waits for the spell there to come off, or is the gem it replaced
+        if !self.spell_gem_waiting() {
+            self.macro_gems.held.take_if(|h| *h == dropped);
+        }
     }
 
     /// What is said of one of them under the pointer.

@@ -504,6 +504,7 @@ impl Play {
                 _ => out.extend(self.merc.book.key(&abilities, 2, k, down, now)),
             }
         }
+        self.merc.book.anothers = true;
         out.extend(self.merc.book.draw(vui, r, &abilities, class, 2, now));
         self.merc.sets_hits.clear();
         if let Some(sets) = &sets {
@@ -544,6 +545,8 @@ impl Play {
                 }
                 Out::Send00FE => self.session.send(&spells_ask(slot, SPELLS_CLEAR, 0, 0)),
                 Out::Send003A(..) => self.add_chat("A mercenary keeps its book in its own order.".into(), [1.0, 0.25, 0.25, 1.0]),
+                // the player's bars' (`SpellBook::anothers`)
+                Out::Move(..) | Out::ClearBar(_) | Out::Say(_) => {}
                 Out::Close => {
                     self.merc.book.visible = false;
                     self.mercenary_child_closed();

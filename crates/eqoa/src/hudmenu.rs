@@ -750,6 +750,37 @@ pub(crate) fn draw_macro_gem(r: &mut dyn Raster, rect: [i32; 4], plate: &Plate, 
     r.draw_string_scaled(at, [1.0, 1.0, 1.0, a], &s, scale);
 }
 
+/// What is round the bars, in their own drawing coordinates: the screen, and
+/// where the HUD's other pieces are.
+pub struct Room {
+    pub screen: [i32; 4],
+    pub taken: Vec<[i32; 4]>,
+}
+
+impl Room {
+    fn free(&self, [x0, y0, x1, y1]: [i32; 4]) -> bool {
+        let s = self.screen;
+        x0 >= s[0] && y0 >= s[1] && x1 <= s[2] && y1 <= s[3]
+            && !self.taken.iter().any(|t| x0 < t[2] && x1 > t[0] && y0 < t[3] && y1 > t[1])
+    }
+}
+
+/// The bars' lock: a padlock in a box `side` across, gold and closed when
+/// `locked`, else white with its shackle open.
+fn draw_lock(r: &mut dyn Raster, [x, y]: [i32; 2], side: i32, locked: bool, hover: bool) {
+    let mut fill = |c: [f32; 4], [x0, y0, x1, y1]: [i32; 4]| {
+        r.fill_fan(c, [[x + x0, y + y0], [x + x1, y + y0], [x + x1, y + y1], [x + x0, y + y1]]);
+    };
+    fill([0.05, 0.05, 0.07, if hover { 0.9 } else { 0.45 }], [0, 0, side, side]);
+    let a = if hover || locked { 1.0 } else { 0.55 };
+    let ink = if locked { [1.0, 0.80, 0.25, a] } else { [1.0, 1.0, 1.0, a] };
+    fill(ink, [3, 6, 9, 10]);
+    fill(ink, [4, 2, 8, 3]);
+    fill(ink, [4, 3, 5, 6]);
+    fill(ink, [7, 3, 8, if locked { 6 } else { 4 }]);
+    outline(r, [x, y, x + side, y + side], ink);
+}
+
 /// The Smart Button's next ability: two outlines, dark and bright, so it
 /// stands out by its weight and not by a colour alone.
 fn draw_next_mark(r: &mut dyn Raster, c: [i32; 4]) {
@@ -798,6 +829,14 @@ pub struct HudMenus {
     /// The cells the stacked bars last drew: (menu, entry, rectangle x0, y0,
     /// x1, y1 in the chat box's frame points).
     stacked_hits: Vec<(usize, i32, [i32; 4])>,
+    /// Each bar's Remove All (`clearbars`), as last drawn: (bar, rectangle).
+    pub clear_hits: Vec<(usize, [i32; 4])>,
+    /// The one under the mouse, and the one clicked once.
+    pub clear_hover: Option<usize>,
+    /// The bars' lock (`clearbars`), as last drawn, and the mouse on it.
+    pub lock_hit: Option<[i32; 4]>,
+    pub lock_hover: bool,
+    pub clear_asked: Option<usize>,
     /// The cells the Utility Bars last drew, as `stacked_hits` (in their
     /// own place, `draw_utility`).
     utility_hits: Vec<(usize, i32, [i32; 4])>,
@@ -992,6 +1031,11 @@ impl Default for HudMenus {
             next: None,
             stacked: false,
             stacked_hits: Vec::new(),
+            clear_hits: Vec::new(),
+            clear_hover: None,
+            lock_hit: None,
+            lock_hover: false,
+            clear_asked: None,
             utility_hits: Vec::new(),
             equipment_hits: Vec::new(),
             equipment_hover: None,
@@ -1359,9 +1403,111 @@ impl HudMenus {
         self.stacked_hits.iter().find(|(_, _, c)| (c[0]..c[2]).contains(&x) && (c[1]..c[3]).contains(&y)).map(|&(m, n, _)| (m, n))
     }
 
+    /// Where a stacked cell was drawn.
+    #[cfg(test)]
+    pub fn stacked_cell(&self, menu: usize, n: i32) -> Option<[i32; 4]> {
+        self.stacked_hits.iter().find(|h| (h.0, h.1) == (menu, n)).map(|h| h.2)
+    }
+
     /// The regular PC cells map to assignable server slots.
     pub fn pc_slot_at(&self, p: [f32; 2]) -> Option<i64> {
         let (menu, n) = self.stacked_at(p)?;
+        Self::slot_of(menu, n)
+    }
+
+    /// The bar whose Remove All is at `p`.
+    pub fn clear_at(&self, p: [f32; 2]) -> Option<usize> {
+        let (x, y) = (p[0] as i32, p[1] as i32);
+        self.clear_hits.iter().find(|(_, c)| (c[0]..c[2]).contains(&x) && (c[1]..c[3]).contains(&y)).map(|h| h.0)
+    }
+
+    /// Whether the bars' lock is at `p`.
+    pub fn lock_at(&self, p: [f32; 2]) -> bool {
+        let (x, y) = (p[0] as i32, p[1] as i32);
+        self.lock_hit.is_some_and(|c| (c[0]..c[2]).contains(&x) && (c[1]..c[3]).contains(&y))
+    }
+
+    /// Remove All (`clearbars`): a small x at the end of each bar drawn that
+    /// holds anything (a computer's rows of ten; else each bar of five, the
+    /// first column's on its left, clear of the second column), red once
+    /// clicked, and what it does over the bars. Over the top bar's x the lock,
+    /// closed when `locked`, with no x drawn then. Not counted in the piece.
+    ///
+    /// They go beside the bars where nothing else is: at the other end, else in
+    /// a row over the bars, when `room` has another piece there or no screen.
+    pub fn draw_clear(&mut self, vui: &Vui, r: &mut dyn Raster, pc: bool, locked: bool, room: Option<&Room>) {
+        const SIDE: i32 = 12;
+        self.clear_hits.clear();
+        self.lock_hit = None;
+        let per = if pc { 10 } else { 5 };
+        // a bar's box, and whether it holds anything
+        let mut rows: BTreeMap<usize, ([i32; 4], bool)> = BTreeMap::new();
+        for &(menu, n, c) in &self.stacked_hits {
+            let Some(slot) = Self::slot_of(menu, n) else { continue };
+            let held = self.pc_entry(menu, n).is_some_and(|e| e.msg != 0);
+            let row = rows.entry((slot / per) as usize).or_insert((c, false));
+            row.0 = [row.0[0].min(c[0]), row.0[1].min(c[1]), row.0[2].max(c[2]), row.0[3].max(c[3])];
+            row.1 |= held;
+        }
+        let first = rows.values().map(|r| r.0[0]).min().unwrap_or(0);
+        let columns = rows.values().any(|r| r.0[0] > first);
+        let own = |c: [i32; 4]| [if pc || c[0] > first { c[2] + 3 } else { c[0] - 3 - SIDE }, (c[1] + c[3] - SIDE) / 2];
+        let other = |c: [i32; 4]| [if pc { c[0] - 3 - SIDE } else { c[2] + 3 }, (c[1] + c[3] - SIDE) / 2];
+        let Some(&(top, _)) = rows.values().filter(|r| pc || r.0[0] == first).min_by_key(|r| r.0[1]) else { return };
+        let lock_by = |at: [i32; 2]| [at[0], at[1] - SIDE - 3];
+        // the lock, then each bar's x
+        let beside = |of: &dyn Fn([i32; 4]) -> [i32; 2]| -> Vec<[i32; 2]> {
+            std::iter::once(lock_by(of(top))).chain(rows.values().map(|r| of(r.0))).collect()
+        };
+        let over = || -> Vec<[i32; 2]> {
+            let right = rows.values().map(|r| r.0[2]).max().unwrap_or(0) - SIDE;
+            let y = rows.values().map(|r| r.0[1]).min().unwrap_or(0) - SIDE - 3;
+            let n = rows.len() as i32;
+            std::iter::once([right, y]).chain((0..n).map(|i| [right - (n - i) * (SIDE + 3), y])).collect()
+        };
+        let mut spots = vec![beside(&own)];
+        if !columns { spots.push(beside(&other)); }
+        spots.push(over());
+        let blocked = |at: &[[i32; 2]]| room.map_or(0, |room| at.iter().filter(|&&[x, y]| !room.free([x, y, x + SIDE, y + SIDE])).count());
+        let spot = spots.into_iter().min_by_key(|at| blocked(at)).unwrap_or_default();
+        let screen = room.map(|room| [room.screen[0], room.screen[2]]);
+        {
+            let [x, y] = spot[0];
+            draw_lock(r, [x, y], SIDE, locked, self.lock_hover);
+            self.lock_hit = Some([x, y, x + SIDE, y + SIDE]);
+        }
+        for ((&bar, &(_, held)), &[x, y]) in rows.iter().zip(&spot[1..]) {
+            if !held || locked {
+                continue;
+            }
+            let (hover, asked) = (self.clear_hover == Some(bar), self.clear_asked == Some(bar));
+            let ground = if asked { [0.75, 0.08, 0.08, 0.95] } else { [0.05, 0.05, 0.07, if hover { 0.9 } else { 0.45 }] };
+            r.fill_fan(ground, [[x, y], [x + SIDE, y], [x + SIDE, y + SIDE], [x, y + SIDE]]);
+            let ink = [1.0, 1.0, 1.0, if hover || asked { 1.0 } else { 0.55 }];
+            outline(r, [x, y, x + SIDE, y + SIDE], ink);
+            let (a, b) = (3, SIDE - 3);
+            r.fill_fan(ink, [[x + a, y + a], [x + a + 1, y + a], [x + b, y + b], [x + b - 1, y + b]]);
+            r.fill_fan(ink, [[x + b - 1, y + a], [x + b, y + a], [x + a + 1, y + b], [x + a, y + b]]);
+            self.clear_hits.push((bar, [x, y, x + SIDE, y + SIDE]));
+        }
+        let (c, text) = match (self.lock_hit.filter(|_| self.lock_hover), self.clear_hits.iter().find(|h| Some(h.0) == self.clear_hover)) {
+            (Some(c), _) if locked => (c, "Hotbars locked: click to unlock".to_string()),
+            (Some(c), _) => (c, "Hotbars unlocked: click to lock".to_string()),
+            (None, Some(&(bar, c))) if self.clear_asked == Some(bar) => (c, format!("Click again to clear bar {}", bar + 1)),
+            (None, Some(&(bar, c))) => (c, format!("Remove all from bar {}", bar + 1)),
+            (None, None) => return,
+        };
+        let text = crate::ui::wide(&text);
+        let half = r.string_width(&text) / 2;
+        let mut x = (c[0] + c[2]) / 2;
+        if let Some([lo, hi]) = screen { x = x.min(hi - half).max(lo + half); }
+        let y = c[1] - r.point_size() / 2 - 4;
+        tip(r, half, x, y);
+        vui.draw_centered_string_ex(r, &text, x, y, [1.0, 1.0, 1.0, 1.0], 0, true);
+    }
+
+    /// The server's slot of a stacked cell.
+    fn slot_of(menu: usize, n: i32) -> Option<i64> {
         if menu >= MENUS {
             return (n < 10).then_some(20 + (menu - MENUS) as i64 * 10 + i64::from(n));
         }

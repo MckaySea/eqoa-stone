@@ -50,12 +50,37 @@ const TARGET_WORDS: [(i32, i64); 5] = [(144, 0), (145, 1), (79, 2), (469, 3), (4
 const WEAPON_WORDS: [(i32, i32); 8] = [(342, 0), (343, 1), (344, 2), (345, 3), (346, 4), (348, 5), (347, 6), (339, 7)];
 
 /// The popup's entries (`Init`'s four, and vanilla's Unmemorize before
-/// Unmemorize All): word and message.
-const POPUP: [(i32, u32); 5] =
-    [(1016, 0x0804_0000), (200, 0x0808_0000), (crate::wndlist::WORD_UNMEMORIZE, UNMEMORIZE_ONE), (1800, 0x0809_0000), (161, 0x0802_0000)];
+/// Unmemorize All, and Move and Clear a Bar, our own): word and message.
+const POPUP: [(i32, u32); 7] =
+    [(1016, 0x0804_0000), (200, 0x0808_0000), (crate::wndlist::WORD_UNMEMORIZE, UNMEMORIZE_ONE), (WORD_MOVE, MOVE), (1800, 0x0809_0000), (WORD_CLEAR, CLEAR), (161, 0x0802_0000)];
 
 /// Unmemorize's message (ours; the game's popup has none).
 const UNMEMORIZE_ONE: u32 = 0x080A_0000;
+/// Move's, Clear a Bar's, a bar's chosen for it and its yes (ours): what the
+/// mouse does on the bars themselves (`spellgems`, `clearbars`), for a controller.
+const MOVE: u32 = 0x080C_0000;
+const CLEAR: u32 = 0x080D_0000;
+const CLEAR_BAR: u32 = 0x080E_0000;
+const CLEAR_YES: u32 = 0x080F_0000;
+const CLEAR_NO: u32 = 0x0810_0000;
+const WORD_MOVE: i32 = -1001;
+const WORD_CLEAR: i32 = -1002;
+const WORD_NO: i32 = -1003;
+/// "Bar 1" and "Yes, clear bar 1", each less the bar.
+const WORD_BAR: i32 = -1100;
+const WORD_YES: i32 = -1200;
+
+/// The words of these rows, which the game's own have none for.
+pub fn word(w: i32) -> Option<String> {
+    Some(match w {
+        WORD_MOVE => "Move".to_string(),
+        WORD_CLEAR => "Clear a Bar".to_string(),
+        WORD_NO => "No".to_string(),
+        -1199..=WORD_BAR => format!("Bar {}", WORD_BAR - w + 1),
+        -1299..=WORD_YES => format!("Yes, clear bar {}", WORD_YES - w + 1),
+        _ => return None,
+    })
+}
 
 /// What the book notes where it is drawn, for a pointer: the rows by
 /// index, a tab by its place from the left (`TAB` + place), a slot (`SLOT`
@@ -89,6 +114,12 @@ pub enum Out {
     Send003A(i64, i64),
     /// `Send00FE`
     Send00FE,
+    /// the ability moved to a slot, one there changing places with it
+    Move(i64, i64),
+    /// everything off a bar
+    ClearBar(usize),
+    /// a line of our own to the chat box
+    Say(&'static str),
     /// a word to the chat box (`LootOption`)
     Word(i32),
     /// a word to the chat box in red (`AddText`)
@@ -110,6 +141,10 @@ pub struct SpellBook {
     pub(crate) held_at: i32,
     /// `m_x34`: the slot chosen in mode 2
     pub slot: i32,
+    /// The slot is chosen for Move, not Memorize.
+    pub(crate) moving: bool,
+    /// Another's book (a mercenary's): the player's bars are not its to change.
+    pub(crate) anothers: bool,
     /// Available real memorization slots in PC mode. Controller uses its own bar count.
     pub(crate) pc_slots: Option<i32>,
     /// `m_x3C`: the selection drawn
@@ -192,6 +227,8 @@ impl Default for SpellBook {
             inspect_due: false,
             window: Window::default(),
             flash: KeyFlash::default(),
+            moving: false,
+            anothers: false,
             popup: MiniMenu::fixed(&POPUP.map(|(w, m)| (w, m, 0))),
             hits: Hits::default(),
             drawn: 0,
@@ -399,7 +436,9 @@ impl SpellBook {
             return out;
         }
         if self.popup.visible {
-            self.popup_key(abilities, key, down, now, &mut out);
+            let per = if self.pc_slots.is_some() { 10 } else { 5 };
+            let bars = (self.slot_count(bars) + per - 1) / per;
+            self.popup_key(abilities, bars, key, down, now, &mut out);
             return out;
         }
         if !down {
@@ -476,11 +515,26 @@ impl SpellBook {
 
     /// The popup's keys (`VIWndMiniMenu::OnKeyDown`/`OnKeyUp`) and what
     /// they send up (`VIWndSpellBook::OnMessage` 261 and 260).
-    fn popup_key(&mut self, abilities: &BTreeMap<i64, Ability>, key: i32, down: bool, now: i64, out: &mut Vec<Out>) {
+    fn popup_key(&mut self, abilities: &BTreeMap<i64, Ability>, bars: i32, key: i32, down: bool, now: i64, out: &mut Vec<Out>) {
         let mut cues = Vec::new();
         let up = self.popup.key(&Menus::default(), key, down, &mut cues);
         out.extend(cues.into_iter().map(Out::Sound));
         match up {
+            // Clear a Bar: which, then whether
+            ListUp::Action(CLEAR, _) => {
+                let rows: Vec<_> = (0..bars).map(|n| (WORD_BAR - n, CLEAR_BAR, n)).collect();
+                out.push(Out::Sound(13));
+                self.popup.show_fixed(&rows, now);
+            }
+            ListUp::Action(CLEAR_BAR, n) => {
+                out.push(Out::Sound(13));
+                self.popup.show_fixed(&[(WORD_NO, CLEAR_NO, 0), (WORD_YES - n, CLEAR_YES, n)], now);
+            }
+            ListUp::Action(CLEAR_YES, n) => {
+                self.popup.visible = false;
+                out.push(Out::ClearBar(n as usize));
+                self.refocus(now);
+            }
             ListUp::Action(msg, _) => {
                 let id = self.rows.get(self.sel.max(0) as usize).map_or(-1, |r| r.id);
                 self.popup_message(abilities, msg, id, now, out);
@@ -517,6 +571,20 @@ impl SpellBook {
                     }
                 } else {
                     self.refocus(now);
+                }
+            }
+            MOVE => {
+                self.popup.visible = false;
+                match row.and_then(|r| abilities.get(&r.id)).filter(|a| a.valid != 0 && a.slot >= 0) {
+                    Some(a) => {
+                        self.equip(now);
+                        self.moving = true;
+                        self.slot = a.slot as i32;
+                    }
+                    None => {
+                        out.push(Out::Say("That ability is on no bar yet: choose Memorize to put it on one."));
+                        self.refocus(now);
+                    }
                 }
             }
             UNMEMORIZE_ONE => {
@@ -577,17 +645,35 @@ impl SpellBook {
         true
     }
 
+    /// The book up with the second ability's popup, Clear a Bar's list, or its question.
+    #[cfg(test)]
+    pub(crate) fn popup_for_test(&mut self, abilities: &BTreeMap<i64, Ability>, step: usize) {
+        (self.visible, self.tab_count) = (true, 6);
+        self.build(abilities);
+        self.sel = 1;
+        self.pick(0);
+        self.popup.list.sel = 3;
+        match step {
+            1 => self.popup.show_fixed(&[0, 1, 2, 3].map(|n| (WORD_BAR - n, CLEAR_BAR, n)), 0),
+            2 => self.popup.show_fixed(&[(WORD_NO, CLEAR_NO, 0), (WORD_YES - 1, CLEAR_YES, 1)], 0),
+            _ => {}
+        }
+    }
+
+    fn popup_rows(&self) -> Vec<(i32, u32, i32)> {
+        POPUP.iter().filter(|r| !self.anothers || !matches!(r.1, MOVE | CLEAR)).map(|&(w, m)| (w, m, 0)).collect()
+    }
+
     /// `Pick`: the popup beside the selected row.
     fn pick(&mut self, now: i64) {
         self.reset_fade(now);
         if self.sel >= 0 && (self.sel as usize) < self.rows.len() {
             self.popup.list.pos = if self.pc_skin {
-                crate::skin::menus::popup_pos((self.sel - self.top).clamp(0, crate::skin::book::ROWS - 1), POPUP.len() as i32)
+                crate::skin::menus::popup_pos((self.sel - self.top).clamp(0, crate::skin::book::ROWS - 1), self.popup_rows().len() as i32)
             } else {
                 [150, (self.sel - self.top) * 44 + 45]
             };
-            self.popup.list.sel = 0;
-            self.popup.list.top = 0;
+            self.popup.show_fixed(&self.popup_rows(), now);
             self.popup.visible = true;
             self.x44 = false;
             self.flash.reset();
@@ -619,6 +705,7 @@ impl SpellBook {
         self.reset_fade(now);
         self.x3c = false;
         self.slot = 0;
+        self.moving = false;
         self.mode = 2;
         self.refocus(now);
     }
@@ -628,7 +715,11 @@ impl SpellBook {
         if self.sel >= 0
             && let Some(r) = self.rows.get_mut(self.sel as usize)
         {
-            out.push(Out::Send0033(r.index, self.slot as i64));
+            if std::mem::take(&mut self.moving) {
+                out.push(Out::Move(r.id, self.slot as i64));
+            } else {
+                out.push(Out::Send0033(r.index, self.slot as i64));
+            }
             r.valid = true;
             self.show_list(now);
         }
@@ -639,6 +730,7 @@ impl SpellBook {
         self.reset_fade(now);
         self.x3c = true;
         self.slot = 0;
+        self.moving = false;
         self.mode = 0;
     }
 
@@ -1307,6 +1399,50 @@ mod tests {
         assert_eq!(unmemorize(&mut b), vec![Out::Send0033(9, 3), Out::Sound(13)]);
         b.sel = 0;
         assert_eq!(unmemorize(&mut b), vec![], "not memorized: nothing");
+    }
+
+    /// Move: the ability's own slot first, and the one chosen; Clear a Bar: the bar, and
+    /// No before Yes. A mercenary's book has neither.
+    #[test]
+    fn a_gem_moved_and_a_bar_cleared_from_the_popup() {
+        let (mut b, map) = book(&[ability(1, 7, 1, false, -1), ability(2, 9, 2, true, 3)]);
+        let choose = |b: &mut SpellBook, msg: u32, id: i32| {
+            let n = b.popup.rows(&Menus::default()).iter().position(|r| (r.1, r.2) == (msg, id)).unwrap();
+            b.popup.list.sel = n as i32;
+            b.key(&map, 2, 134, true, 0)
+        };
+        b.sel = 1;
+        b.key(&map, 2, 134, true, 0);
+        choose(&mut b, MOVE, 0);
+        assert_eq!((b.mode, b.slot, b.moving), (2, 3, true));
+        b.key(&map, 2, 139, true, 0);
+        assert_eq!(b.key(&map, 2, 134, true, 0), vec![Out::Move(2, 4)]);
+        assert!(!b.moving && b.mode == 0);
+        // backed out of, the next Memorize is one
+        b.key(&map, 2, 134, true, 0);
+        choose(&mut b, MOVE, 0);
+        b.key(&map, 2, 132, true, 0);
+        b.sel = 0;
+        b.key(&map, 2, 134, true, 0);
+        assert!(matches!(choose(&mut b, MOVE, 0)[..], [Out::Say(_)]), "on no bar");
+        b.key(&map, 2, 134, true, 0);
+        choose(&mut b, 0x0804_0000, 0);
+        assert_eq!(b.key(&map, 2, 134, true, 0), vec![Out::Send0033(7, 0)]);
+
+        b.key(&map, 4, 134, true, 0);
+        b.popup.list.sel = 5;
+        b.key(&map, 4, 134, true, 0);
+        assert_eq!(b.popup.rows(&Menus::default()).iter().map(|r| word(r.0).unwrap()).collect::<Vec<_>>(), ["Bar 1", "Bar 2", "Bar 3", "Bar 4"]);
+        choose(&mut b, CLEAR_BAR, 1);
+        assert_eq!(b.popup.rows(&Menus::default()).iter().map(|r| word(r.0).unwrap()).collect::<Vec<_>>(), ["No", "Yes, clear bar 2"]);
+        assert_eq!((b.key(&map, 4, 134, true, 0), b.popup.visible), (vec![], false), "No");
+        b.key(&map, 4, 134, true, 0);
+        b.popup.list.sel = 5;
+        b.key(&map, 4, 134, true, 0);
+        choose(&mut b, CLEAR_BAR, 1);
+        assert_eq!(choose(&mut b, CLEAR_YES, 1), vec![Out::ClearBar(1)]);
+        b.anothers = true;
+        assert!(b.popup_rows().iter().all(|r| !matches!(r.1, MOVE | CLEAR)));
     }
 
     /// R1 and R2 scroll a long description a line at a time (petition 1250),
