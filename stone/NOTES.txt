@@ -2,6 +2,48 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-31 · Hotbars
+
+- Drag an ability to move it, with no wait. Drag it off the bars and let go to take it off. Let go
+  just beside the bars and it stays where it was.
+- The lock over the bars keeps everything on them where it is, and the bars too. You can still add
+  an ability. /lockbars does the same.
+- Rest the mouse on a row and an x comes at its end that clears the whole row. It asks first.
+  /clearbar 2 and /clearbar all do it from chat.
+- Right-click is as it was: it turns an ability's auto-cast.
+- On a controller, the spell book's own menu has Move and Clear a Bar.
+- Spell Icon Size, in Settings, HUD, Size & Sharpness, makes the pictures on the bars larger.
+
+## 2026-12-31 · One window for Settings and the Game Menu
+
+- Settings and the Game Menu are two tabs of one window. One search looks through your settings, the
+  menu and your keys.
+- Escape closes the window in front, then lets go of your target. With no target it opens the menu.
+
+## 2026-12-31 · Maps of dungeons and cities
+
+- The big map shows the dungeon or the city you are in, close up. World and Dungeon (or City) in its
+  corner turn from one to the other.
+- Your own markers: right-click the map, press Add Marker, or type /marker and a name. Right-click
+  one to rename or delete it. Only you see them.
+- A waypoint from Find shows on the dungeon's map too.
+
+## 2026-12-31 · Pets
+
+- Healers can pin other players' pets under the group. Target a pet and press Pin, or type /pinpet.
+  Click its card to target it, right-click it to let it go. Up to six.
+- A charmed pet's card shows about how long the charm has left.
+- The card is as wide as a long name needs.
+
+## 2026-12-31 · And more
+
+- Quick Actions has an icon on the Icon Bar.
+- Abilities can be sorted by level: the button beside the search.
+- Class Emblems, in Settings, HUD, Group & Raid: everyone's, only yours, or none.
+- Robe Length, in Settings, Graphics, Characters: every robe long, or short, or as it was made. Only
+  you see it.
+- The mouse wheel works on the license, the update notes, character creation and the server list.
+
 ## 2026-12-30 · Chat options
 
 - There is a gold cog at the end of the chat's tabs. Click it to change how your chat looks. You see

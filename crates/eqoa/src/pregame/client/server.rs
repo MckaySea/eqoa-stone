@@ -132,6 +132,11 @@ impl ServerSelect {
         self.name = shards[self.order[self.sel as usize]].name.clone();
     }
 
+    /// More shards than the window shows, and no message over them.
+    pub fn overflows(&self, count: usize) -> bool {
+        count as i32 > self.rows && !self.message.visible
+    }
+
     /// The shard picked, by its place in the list as given.
     pub fn picked(&self) -> Option<usize> {
         self.order.get(self.sel.max(0) as usize).copied()

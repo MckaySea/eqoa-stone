@@ -11,7 +11,7 @@
 //! the edit is kept as Done keeps it, the menus close, and the gem is held
 //! for a slot (`Held`): a slot's key, a click on its cell, or ○ (E) on the
 //! bar's selection puts it there; △ or Escape lets it go. On a computer's bars a
-//! gem held down two seconds is picked up as a spell's gem is and put on
+//! gem held down one second is picked up as a spell's gem is and put on
 //! another slot (a gem there changes places with it); a right click off the
 //! bars takes it off. The same line put on the slot it is on takes it off,
 //! as Memorize does a spell on its own slot; `/macrogem` lists them and takes
@@ -134,6 +134,12 @@ impl MacroGems {
             self.keep();
         }
         g
+    }
+
+    /// `gem` on `slot`, kept.
+    pub fn set(&mut self, slot: i64, gem: Gem) {
+        self.on.insert(slot, gem);
+        self.keep();
     }
 
     /// Every gem off: how many there were.
@@ -286,7 +292,7 @@ pub enum Command {
     Help,
 }
 
-pub const HELP: &str = "/macrogem: your macro gems; /macrogem clear <gem number>; /macrogem clear. To make one, hold a quick chat choice (Z or L2) and choose Put on Spell Bar, then click a spell bar slot, press its key, or select it and press Circle or E (Escape or Triangle lets it go). Hold a gem two seconds to move it; right-click away from the bars to drop it.";
+pub const HELP: &str = "/macrogem: your macro gems; /macrogem clear <gem number>; /macrogem clear. To make one, hold a quick chat choice (Z or L2) and choose Put on Spell Bar, then click a spell bar slot, press its key, or select it and press Circle or E (Escape or Triangle lets it go). Hold a gem one second to move it; right-click away from the bars to drop it.";
 
 pub fn command(arg: &str) -> Command {
     let mut words = arg.split_whitespace();

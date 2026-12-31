@@ -84,6 +84,11 @@ pub struct Chrome {
     /// opened on the player's town (Town Map First, `Map::show`): M (✕ on a
     /// pad) is the world's view, said in the legend
     pub town: bool,
+    /// there is a dungeon or a city round the player (`dungeon`): whether the map shows
+    /// it, for the button and V in the legend
+    pub dungeon: Option<bool>,
+    /// it is a city
+    pub city: bool,
     /// the camp level filter's line under the title, while one is set
     /// (petition 3889), in the lit camps' gold
     pub filter: Option<String>,
@@ -220,6 +225,16 @@ pub fn draw(r: &mut dyn Raster, vui: &Vui, c: &Chrome) -> Vec<Button> {
         hits.push(([at[0], at[1], at[0] + bw, at[1] + line], key::R3));
         x = at[0] - 6;
     }
+    // the world or the dungeon: the other one's name (`dungeon`)
+    if let Some(shown) = c.dungeon {
+        let s = wide(if shown { "World" } else if c.city { "City" } else { "Dungeon" });
+        let bw = r.string_width(&s).max(0) + 16;
+        let at = [x - bw, tl[1] + m];
+        panel(vui, r, at, bw, line);
+        vui.draw_centered_string_ex(r, &s, at[0] + bw / 2, at[1] + line / 2, NAME, 0, true);
+        hits.push(([at[0], at[1], at[0] + bw, at[1] + line], super::KEY_DUNGEON));
+        x = at[0] - 6;
+    }
     // the title, top left (under the buttons when they would meet), and the
     // build's progress under it
     let s = wide(&c.title);
@@ -290,6 +305,9 @@ pub fn draw(r: &mut dyn Raster, vui: &Vui, c: &Chrome) -> Vec<Button> {
                 p.1 = "World map";
             }
         }
+    }
+    if let (Some(shown), true, false) = (c.dungeon, c.keyboard, list_up) {
+        pieces.insert(1, (-1, if shown { "V World map" } else if c.city { "V City map" } else { "V Dungeon map" }));
     }
     if list_up {
         // the list's keys alone
@@ -403,7 +421,7 @@ mod tests {
     }
 
     fn chrome(keyboard: bool) -> Chrome {
-        Chrome { corners: [[-106.0, 0.0], [746.0, 448.0]], title: "Tunaria: Freeport (North)".into(), names: Vec::new(), keyboard, progress: Some((3, 175)), quests: None, quest_filter: None, quest_list: None, pointer: None, notice: None, group: false, travel: false, places: None, town: false, filter: None }
+        Chrome { corners: [[-106.0, 0.0], [746.0, 448.0]], title: "Tunaria: Freeport (North)".into(), names: Vec::new(), keyboard, progress: Some((3, 175)), quests: None, quest_filter: None, quest_list: None, pointer: None, notice: None, group: false, travel: false, places: None, town: false, dungeon: None, city: false, filter: None }
     }
 
     /// The chrome's footprint covers its title (top left), its buttons (top
@@ -543,7 +561,10 @@ mod tests {
     #[test]
     fn the_quest_marks_button_is_there_only_with_marks() {
         for shown in [true, false] {
+            let two = draw(&mut NullRaster, &vui(), &Chrome { dungeon: Some(shown), ..chrome(true) });
+            assert_eq!(two.iter().filter(|h| h.1 == crate::map::KEY_DUNGEON).count(), 1, "the world or the dungeon");
             let hits = draw(&mut NullRaster, &vui(), &Chrome { quests: Some(shown), ..chrome(true) });
+            assert!(hits.iter().all(|h| h.1 != crate::map::KEY_DUNGEON), "none to choose");
             let quests = hits.iter().find(|h| h.1 == key::R3).expect("the marks' button").0;
             assert!(hits.iter().filter(|h| h.1 != key::R3).all(|h| h.0[0] > quests[2]), "left of the others: {hits:?}");
             let mut map = super::super::Map { buttons: hits.clone(), ..Default::default() };

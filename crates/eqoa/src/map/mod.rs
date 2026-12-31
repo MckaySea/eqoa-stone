@@ -399,6 +399,11 @@ pub struct Map {
     pub places: places::Picker,
     shown: Option<Shown>,
     home: Option<World>,
+    /// the big map shows the dungeon or city the player is in, not the world (`dungeon`)
+    dungeon: bool,
+    /// a waypoint was put with the map away (`put_waypoint`): it opens on the world next,
+    /// where the waypoint is, whatever the choice kept
+    world_next: bool,
     /// the minimap inside a building, a cave or a dungeon (`indoor`)
     pub indoor: indoor::Indoor,
     /// the player's place (x, z) last frame; the town the map was opened on
@@ -462,11 +467,12 @@ impl Map {
     /// of the world mapped (`places::town_at`), the map opens close in on it
     /// as the list of places shows a town (`centre_on`), the world's view as
     /// it was kept for M (✕ on a pad, `world_view`). Nothing with the row off,
-    /// outside every town, or before the world's map is made.
+    /// outside every town, before the world's map is made, or where the map
+    /// opens on the city close up (`dungeon`).
     fn open_on_town(&mut self) {
         self.town = None;
         self.town_back = None;
-        if !crate::settings::town_map() || self.shown.is_some() {
+        if !crate::settings::town_map() || self.shown.is_some() || self.opens_on_city() {
             return;
         }
         let Some(w) = self.world.as_ref().filter(|w| w.index == self.player_world) else { return };
@@ -501,6 +507,8 @@ impl Map {
     /// cache when it is opened again), the overview stays.
     pub fn close(&mut self) {
         self.button_taps.forget();
+        self.leave_dungeon();
+        self.world_next = false;
         self.town = None;
         self.town_back = None;
         self.places.open = false;
@@ -589,6 +597,7 @@ impl Map {
             key::SQUARE => self.square_key(down),
             KEY_GROUP if down => self.group_square(),
             KEY_LEVEL if down => self.level_ask = true,
+            KEY_DUNGEON if down => self.choose_dungeon(!self.dungeon),
             key::CIRCLE if down => self.toggle_markers(),
             key::R3 if down => {
                 if self.quest_filters && crate::settings::quest_helper() {
@@ -714,8 +723,9 @@ impl Map {
     fn zoom(&mut self, k: f32, at: [f32; 2]) {
         let size = self.size;
         let Some(extent) = self.extent() else { return };
+        let limits = self.zoom_limits(extent);
         if let Some(v) = self.view.as_mut() {
-            v.zoom(k, at, size, view::limits(extent, size));
+            v.zoom(k, at, size, limits);
         }
     }
 
@@ -1534,12 +1544,18 @@ impl Map {
 
     /// The list of places' rows now.
     pub fn place_rows(&self) -> Vec<places::Row> {
-        places::rows(&self.place_worlds(), self.shown_index().unwrap_or(-1))
+        let mut rows = places::rows(&self.place_worlds(), self.shown_index().unwrap_or(-1));
+        if self.dungeon_offer().is_some() {
+            rows.insert(0, places::Row::View);
+        }
+        rows
     }
 
     /// A row's words: "Where I am", a world's name, a town's indented.
     pub fn place_label(&self, r: places::Row, words: Option<&vi::strtab::StringTable>) -> String {
         match r {
+            places::Row::View if self.dungeon => "World Map".to_string(),
+            places::Row::View => if self.in_city() { "City Map" } else { "Dungeon Map" }.to_string(),
             places::Row::Here => "Where I am".to_string(),
             places::Row::World(w) => self.world_title(w, words).or_else(|| crate::serverworlds::held_worlds().into_iter().find(|h| h.0 as i32 == w).map(|h| h.1)).unwrap_or_else(|| format!("World {w}")),
             places::Row::Town(i) => format!("   {}", places::town_name(i)),
@@ -1557,7 +1573,8 @@ impl Map {
         let rows = self.place_rows();
         let at = match &self.shown {
             Some(s) => places::Row::World(s.index),
-            None => places::Row::Here,
+            // the other map of here, where there is one, a press away
+            None => rows[0],
         };
         self.places.show(&rows, at);
         self.held = [false; 6];
@@ -1596,11 +1613,18 @@ impl Map {
     fn take_place(&mut self, i: usize) {
         let rows = self.place_rows();
         let Some(&row) = rows.get(i) else { return };
-        // a place picked: the town's map is left as the world's is
+        if row == places::Row::View {
+            self.places.open = false;
+            self.choose_dungeon(!self.dungeon);
+            return;
+        }
+        // a place picked: the dungeon's and the town's map are left as the world's is
+        self.leave_dungeon();
         self.town = None;
         self.town_back = None;
         let home = self.home_index();
         match row {
+            places::Row::View => {}
             places::Row::Here => {
                 self.unpick();
                 self.follow = true;
@@ -1784,6 +1808,7 @@ impl Map {
             // the player's world again first (`places`): a new world, or the
             // art turned, makes it again
             self.places.open = false;
+            self.leave_dungeon();
             self.unpick();
         }
         let looking = self.view;
@@ -1804,6 +1829,9 @@ impl Map {
             }
         }
         self.take_shown(cx);
+        if self.open {
+            self.keep_dungeon();
+        }
         // a world shown that is not the player's reads out of its own library
         let lib = match (&self.shown, self.home.is_some()) {
             (Some(Shown { lib: Some(l), .. }), true) => l,
@@ -1964,8 +1992,8 @@ impl Map {
     /// the sticks (rx, ry, lx, ly) by the time, zoomed by the steps.
     fn steer(&mut self, size: (u32, u32), dt: f32, sticks: [f32; 4], player: Option<[f32; 2]>) {
         let Some(extent) = self.extent() else { return };
+        let (limits, dungeon) = (self.zoom_limits(extent), self.dungeon);
         let Some(w) = self.world.as_mut() else { return };
-        let limits = view::limits(extent, size);
         let v = self.view.get_or_insert_with(|| w.view.unwrap_or(View { center: [(extent[0] + extent[2]) / 2.0, (extent[1] + extent[3]) / 2.0], scale: view::opening_scale(size) }));
         if self.follow
             && let Some(p) = player
@@ -1998,12 +2026,18 @@ impl Map {
         }
         v.scale = v.scale.clamp(limits.0, limits.1);
         v.keep_in(extent);
-        w.view = Some(*v);
+        // the dungeon's is not the world's to keep (`leave_dungeon`)
+        if !dungeon {
+            w.view = Some(*v);
+        }
     }
 
     /// The tiles the view wants asked for: of the cache, else nothing (the
     /// overview stands in until a tile is drawn).
     fn want_tiles(&mut self, size: (u32, u32)) {
+        if self.dungeon {
+            return;
+        }
         let (Some(w), Some(v)) = (self.world.as_mut(), self.view) else { return };
         for zi in wanted_tiles(&w.builder.cells, v, size) {
             match w.tiles.get_mut(&zi) {
@@ -2036,6 +2070,7 @@ impl Map {
         let opening = self.shown.as_ref().filter(|s| s.lib.is_none()).map(|s| s.index);
         let opening = opening.map(|i| format!("Opening {}...", self.place_label(places::Row::World(i), cx.words)));
         let plane = self.plane();
+        let (dungeon, offer, city) = (self.dungeon, self.dungeon_offer(), self.in_city());
         let (Some(w), Some(v), Some(l)) = (self.world.as_ref(), self.view, self.layers.as_mut()) else { return };
         // the player is drawn on its own world alone (`places`: another shown)
         let here = self.home.is_none();
@@ -2061,16 +2096,20 @@ impl Map {
             planes::shows(plane, [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0])
         };
         // a cell with a zone not drawn yet; one with none stays outside
-        for cell in (0..cells.len()).filter(|&c| cells.zone_at[c].is_some() && on_plane(c)) {
+        for cell in (0..cells.len()).filter(|&c| !dungeon && cells.zone_at[c].is_some() && on_plane(c)) {
             l.map.quads.push(MapQuad::rect(l.white, rect_of(cells.rect(cell)), full, NOT_DRAWN));
         }
-        if let Some(t) = w.overview {
+        // the dungeon, in place of the world's pictures (`dungeon`), once it is drawn
+        if let Some((t, r)) = self.indoor.big_picture().filter(|_| dungeon) {
+            l.map.quads.push(MapQuad::rect(t, rect_of(r), full, [1.0; 4]));
+        }
+        if let Some(t) = w.overview.filter(|_| !dungeon) {
             let (ew, eh) = (extent[2] - extent[0], extent[3] - extent[1]);
             let uv = [(held[0] - extent[0]) / ew, (held[1] - extent[1]) / eh, (held[2] - extent[0]) / ew, (held[3] - extent[1]) / eh];
             l.map.quads.push(MapQuad::rect(t, world_rect, uv, [1.0; 4]));
         }
         for (&zi, &(t, _)) in &w.tiles {
-            if let Some(cell) = cells.cell_of[zi].filter(|&c| on_plane(c)) {
+            if let Some(cell) = cells.cell_of[zi].filter(|&c| !dungeon && on_plane(c)) {
                 l.map.quads.push(MapQuad::rect(t, rect_of(cells.rect(cell)), full, [1.0; 4]));
             }
         }
@@ -2088,7 +2127,7 @@ impl Map {
             ui.push(Quad { tex: white, blend: 3, pos: [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]], uv: [[0.5, 0.5]; 4], color, clip: None });
         };
         // the grid, where a cell is big enough to see
-        if CELL / v.scale >= 48.0 {
+        if CELL / v.scale >= 48.0 && !dungeon {
             for c in 0..=((held[2] - held[0]) / CELL).round() as i32 {
                 let x = v.to_window(size, [held[0] + c as f32 * CELL, 0.0])[0];
                 solid(ui, [x - 0.5, world_rect[1], x + 0.5, world_rect[3]], GRID);
@@ -2126,7 +2165,7 @@ impl Map {
                 }
             }
         }
-        for cell in (0..cells.len()).filter(|&c| !sky && on_plane(c)) {
+        for cell in (0..cells.len()).filter(|&c| !sky && !dungeon && on_plane(c)) {
             let (c, r) = cells.col_row(cell);
             let rect = rect_of(cells.rect(cell));
             if rect[2] < 0.0 || rect[0] > size.0 as f32 || rect[3] < 0.0 || rect[1] > size.1 as f32 {
@@ -2207,6 +2246,8 @@ impl Map {
             travel: self.travel,
             places: place_rows,
             town: self.town.is_some(),
+            dungeon: offer,
+            city,
             filter: self.camp_level.map(|n| {
                 let here = markers::of_world(w.index).filter(|&m| markers::fits(m, n) && shows(m.at())).count();
                 format!("Camps for level {n}: {here} on this map lit ({}Level to change)", if cx.keyboard { "L or " } else { "" })
@@ -2254,7 +2295,7 @@ impl Map {
             let (lo, hi) = ([-40.0, -40.0], [size.0 as f32 + 40.0, size.1 as f32 + 40.0]);
             let (on, off, half, shade) = view::route_dash(size);
             let mut pieces = Vec::new();
-            for r in markers::routes_of(w.index).filter(|r| shows(r.a) && shows(r.b)) {
+            for r in markers::routes_of(w.index).filter(|r| !dungeon && shows(r.a) && shows(r.b)) {
                 let lit = r.of(card);
                 let (a, b) = (v.to_window(size, r.a), v.to_window(size, r.b));
                 for (p, q) in markers::dashes(a, b, [lo[0], lo[1], hi[0], hi[1]], on, if lit { 0.0 } else { off }) {
@@ -2328,7 +2369,8 @@ impl Map {
         }
         // the community markers' names in close (`community`), as the towns'
         // are, clear of them too
-        if let (true, true, Some((h, fo))) = (crate::settings::map_markers(), v.scale < markers::NAMES_FROM, font) {
+        // (the player's own from farther: `mine`)
+        if let (true, true, Some((h, fo))) = (crate::settings::map_markers(), v.scale < markers::COMPACT_FROM, font) {
             let t = markers::name_scale(v.scale);
             let pad = [3.0 * t, 1.0 * t];
             let mut obstacles: Vec<[f32; 4]> = c
@@ -2352,7 +2394,7 @@ impl Map {
             let cands: Vec<(usize, [f32; 2], [f32; 2])> = self
                 .community
                 .of_world(w.index)
-                .filter(|(_, m)| shows(m.at))
+                .filter(|(_, m)| shows(m.at) && (v.scale < markers::NAMES_FROM || m.kind == community::Kind::Mine))
                 .map(|(_, m)| {
                     names.push(m.name.clone());
                     // (as `community::draw_names` draws it)
@@ -2580,6 +2622,8 @@ pub fn keyboard(name: &str) -> Option<(i32, Hold)> {
         "p" => (KEY_PLACES, Hold::Once),
         // L: the camp level filter (petition 3889)
         "l" => (KEY_LEVEL, Hold::Once),
+        // V: the world, or the dungeon or city the player is in (`dungeon`)
+        "v" => (KEY_DUNGEON, Hold::Once),
         "+" | "=" | "pageup" => (key::R1, Hold::Step),
         "-" | "_" | "pagedown" => (key::L1, Hold::Step),
         "up" | "w" => (key::UP, Hold::Held),
@@ -2766,4 +2810,7 @@ pub mod testing {
 // Stone UI (hook)
 #[path = "../stone/map.rs"]
 pub mod stone_ui;
+pub mod dungeon;
+pub mod mine;
+pub use dungeon::KEY_DUNGEON;
 pub use stone_ui::Said;

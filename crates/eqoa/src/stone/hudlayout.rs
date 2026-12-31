@@ -136,6 +136,8 @@ pub(super) struct StoneState {
     /// The pet's bar has been up since the group's cards were: their place under
     /// it is kept while it is away, so they do not move in the middle of a fight.
     pub(super) pet_seen: bool,
+    /// The player's frame is drawn with no emblem or compass left of it (`skin::unit::player`).
+    pub(super) bare: bool,
     /// The piece under the mouse in play, since when, and its handles as drawn
     /// (`draw_handles`).
     pub(super) under: Option<(Piece, i64)>,
@@ -236,12 +238,13 @@ pub(super) fn column(s: &State, piece: Piece, b: Beyond) -> [f32; 2] {
     let factor = |p: Piece| k * f32::from(s.layout.percent[p.index()]) / 100.0;
     if piece == Piece::PetBar {
         // beside the pet's card wherever that is, on its other side where the screen ends
-        use crate::extras::petbar::{BESIDE, WIDTH};
+        use crate::extras::petbar::{WIDTH, beside};
         let (at, pet, own) = (shift_in(s, Piece::Pet, b), factor(Piece::Pet), factor(piece));
         let card = at[0] + CARDS_AT[0] * pet;
-        let after = card + (BESIDE - CARDS_AT[0]) * pet;
+        let beside = beside();
+        let after = card + (beside - CARDS_AT[0]) * pet;
         let x = if after + WIDTH * own > SCREEN_W + 2.0 * b.side { card - 3.0 * pet - WIDTH * own } else { after };
-        return [x - BESIDE * own, at[1] + CARDS_AT[1] * (pet - own)];
+        return [x - beside * own, at[1] + CARDS_AT[1] * (pet - own)];
     }
     if piece == Piece::Compass {
         // on the minimap's corner, or in the player's own frame, wherever that is
@@ -259,12 +262,34 @@ pub(super) fn column(s: &State, piece: Piece, b: Beyond) -> [f32; 2] {
     // the frame's own corner is the screen's, as the cards' is
     let under = at[1] + UNIT[1] * me + CARD_GAP * k;
     let [x, y] = if piece == Piece::Pet {
-        [at[0] + UNIT[0] * me, under]
+        [at[0] + if s.stone.bare { UNIT[2] } else { UNIT[0] } * me, under]
     } else {
         let pet = if s.stone.pet_seen && s.layout.get(Piece::Pet).is_none() { PET_CARD * factor(Piece::Pet) + CARD_GAP * k } else { 0.0 };
         [at[0] + UNIT[2] * me, under + pet]
     };
     [x - CARDS_AT[0] * own, y - CARDS_AT[1] * own]
+}
+
+/// Class Emblems off: the player's bars stand where the emblem was, the pet's card under them.
+pub fn set_bare(on: bool) {
+    with(|s| s.stone.bare = on);
+}
+
+/// The pet's card, `n` moved by `at`, over the action bars where it would be behind them:
+/// put close above them, it was covered once another row was shown. Its place is kept, and
+/// it is back there when the row goes.
+pub(super) fn clear_of_bars(s: &State, n: [f32; 4], at: [f32; 2], b: Beyond) -> [f32; 2] {
+    let Some(bars) = s.drawn[Piece::SpellBars.index()] else { return at };
+    // its buttons go with it, beside it, while they are not put elsewhere
+    let with = if s.layout.get(Piece::PetBar).is_none() && crate::settings::client().pet_buttons {
+        s.drawn[Piece::PetBar.index()].map_or(0.0, |r| r[2] - r[0] + CARD_GAP)
+    } else {
+        0.0
+    };
+    let (x0, x1) = (n[0] + at[0], n[2] + at[0] + with);
+    let over = x0 < bars[2] && x1 > bars[0] && n[1] + at[1] < bars[3] && n[3] + at[1] > bars[1];
+    let up = (bars[1] - CARD_GAP - n[3]).round();
+    if over && n[1] + up >= b.screen()[1] { [at[0], up] } else { at }
 }
 
 /// How far under where the game has it the group's piece begins, in its own
@@ -297,6 +322,12 @@ pub(super) fn within(r: [f32; 4], p: [f32; 2], by: f32) -> bool {
     p[0] >= r[0] - by && p[0] <= r[2] + by && p[1] >= r[1] - by && p[1] <= r[3] + by
 }
 
+/// A bar held where it is, as large as it is, by the hotbars' lock: no handles in play.
+/// Move HUD still moves it.
+fn held_by_lock(k: Piece) -> bool {
+    matches!(k, Piece::SpellBars | Piece::UtilityBars | Piece::EquipmentBar) && crate::settings::bars_locked()
+}
+
 /// The mouse at frame point `p` in play at `now` ms (`None`: gone, or a window's):
 /// the piece it rests on has its handles.
 pub fn hover(p: Option<[f32; 2]>, now: i64) {
@@ -306,6 +337,8 @@ pub fn hover(p: Option<[f32; 2]>, now: i64) {
             s.stone.under = None;
             return;
         };
+        // locked with its handles up
+        s.stone.under = s.stone.under.filter(|u| !held_by_lock(u.0));
         // the one it has, on its handles whatever is under them (the pet's lie
         // on the player's frame) and out to them; else the smallest there
         if let Some((k, _)) = s.stone.under
@@ -320,7 +353,7 @@ pub fn hover(p: Option<[f32; 2]>, now: i64) {
         {
             return;
         }
-        let fixed = |k: Piece| k.clicks_through() || matches!(k, Piece::MapTooltip | Piece::SpellTooltip | Piece::RaidPrompts | Piece::TargetInfo) || s.layout.pinned[k.index()];
+        let fixed = |k: Piece| k.clicks_through() || matches!(k, Piece::MapTooltip | Piece::SpellTooltip | Piece::RaidPrompts | Piece::TargetInfo) || s.layout.pinned[k.index()] || held_by_lock(k);
         let at = piece_at_in(s, p).filter(|&k| !fixed(k));
         if s.stone.under.map(|u| u.0) != at {
             s.stone.under = at.map(|k| (k, now));
@@ -331,7 +364,7 @@ pub fn hover(p: Option<[f32; 2]>, now: i64) {
 /// A press at frame point `p` on a handle: its piece taken by it.
 pub fn press_handle(p: [f32; 2], b: Beyond) -> bool {
     with(|s| {
-        let Some(h) = s.stone.handles else { return false };
+        let Some(h) = s.stone.handles.filter(|h| !held_by_lock(h.piece)) else { return false };
         let i = h.piece.index();
         let Some(rect) = s.drawn[i] else { return false };
         let shift = drawn_shift(s, h.piece, b);
@@ -382,7 +415,7 @@ pub fn draw_handles(r: &mut crate::ui::UiRaster, now: i64) {
     use crate::skin::{paint, shape::Shape};
     let Some((font, white, _)) = paint::fonts(r) else { return };
     let b = Beyond { side: r.ui.side(), top: r.ui.top() };
-    let (drag, pointer, up) = with(|s| (s.drag, s.stone.pointer, s.stone.under));
+    let (drag, pointer, up) = with(|s| (s.drag, s.stone.pointer, s.stone.under.filter(|u| !held_by_lock(u.0))));
     let shown = drag.map(|d| (d.piece, 1.0)).or_else(|| up.map(|(k, t)| (k, ((now - t - REST) as f32 / COME).min(1.0)))).filter(|u| u.1 > 0.0);
     let Some(((piece, a), at)) = shown.and_then(|u| drawn(u.0).map(|r| (u, r))) else {
         with(|s| s.stone.handles = None);

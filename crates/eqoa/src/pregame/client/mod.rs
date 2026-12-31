@@ -351,6 +351,8 @@ pub struct Client {
     select: select::CharSelect,
     notice: notice::Notice,
     pub create: create::Create,
+    /// the wheel's turn not yet a whole notch
+    wheel: f32,
     /// the character screens' 3D, made once ARENA.CSF and the GPU are here
     stage: Option<Stage>,
     race_cams: Option<[Vec<RaceCamera>; 2]>,
@@ -424,6 +426,7 @@ impl Default for Client {
             select: Default::default(),
             notice: Default::default(),
             create: create::Create::new(),
+            wheel: 0.0,
             stage: None,
             race_cams: None,
             cues: Vec::new(),
@@ -1103,11 +1106,21 @@ impl Client {
     }
 
     /// The mouse wheel's `lines` (up positive) or a finger's drag (`dy`
-    /// frame pixels, down positive): character select's list scrolls; no
-    /// other window here takes them.
+    /// frame pixels, down positive): character select's list scrolls;
+    /// the wheel moves creation's choice, and the server list's when it is
+    /// longer than its window.
     pub fn scroll(&mut self, lines: f32, dy: f32) {
         if self.active == Wnd::Select {
             self.select.scroll(lines, dy, self.chars.len() as i32);
+            return;
+        }
+        let n = super::notches(&mut self.wheel, lines);
+        if self.active == Wnd::Create {
+            self.create.scroll(n);
+        } else if self.active == Wnd::Server && self.server_wnd.overflows(self.shards.len()) {
+            for _ in 0..n.unsigned_abs() {
+                self.key(if n > 0 { 20 } else { 19 }, true);
+            }
         }
     }
 

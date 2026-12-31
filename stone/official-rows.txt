@@ -271,6 +271,7 @@
 433 Paste Settings Code
 440 First Person Body
 507 Were Form Armor
+580 Robe Length
 510 LFG
 680 One-Handed Mode
 681 Smart Button

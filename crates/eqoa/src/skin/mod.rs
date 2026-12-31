@@ -66,6 +66,7 @@
 //! - `stone`: the Stone theme, the default: every shape the skin draws goes
 //!   through `shape::drawn`, which makes it of the disc's art there.
 
+pub mod barbuttons;
 pub mod book;
 pub mod finder;
 pub mod font;

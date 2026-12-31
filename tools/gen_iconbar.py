@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Paints the Icon Bar's pictures (crates/eqoa/src/iconbar.png): thirteen of 96 by 96
+"""Paints the Icon Bar's pictures (crates/eqoa/src/iconbar.png): fourteen of 96 by 96
 in a row, in iconbar::ICONS' order. Original art, drawn with cairo; nothing of the
 game's is in it. Needs cairocffi (or pycairo), numpy and opencv-python.
 
@@ -233,6 +233,14 @@ def gear(p,x,y,r,n,st,hole,rot=0):
 def settings():
     p=P(('#5c5140','#1e180e')); p.shadow(128,232,100,16)
     gear(p,176,172,62,9,STEEL,.30,.2); gear(p,98,100,82,10,GOLD,.30,.1); return p
+def quick():
+    p=P(('#17434a','#0c2329')); p.shadow(128,214,86,14)
+    c=p.c; c.new_path(); x,y,w,h,r=30,40,196,140,38; pi=3.14159265
+    c.arc(x+w-r,y+r,r,-pi/2,0); c.arc(x+w-r,y+h-r,r,0,pi/2); c.line_to(116,y+h); c.line_to(66,222); c.line_to(76,y+h)
+    c.arc(x+r,y+h-r,r,pi/2,pi); c.arc(x+r,y+r,r,pi,1.5*pi); c.close_path()
+    p.fill(lin(60,36,190,190,(0,'#fdf6dc'),(.5,'#e6d2a0'),(1,'#a98a55')),9); p.shine(84,64,46,13,-.12,.75); p.glow(130,114,92,'#ffb020',.55)
+    p.path([(152,14),(74,122),(121,126),(96,212),(188,92),(138,90)]); p.fill(lin(100,14,150,212,(0,'#fff6b8'),(.35,'#ffd23e'),(.7,'#ee9a14'),(1,'#a8560a')),10)
+    p.path([(143,34),(90,115),(110,116)]); p.c.set_source_rgba(1,1,.9,.6); p.c.fill(); return p
 def menu():
     p=P(('#34506a','#0e1a26')); p.shadow(128,232,96,16)
     p.path([(44,54),(44,30,70,22,128,22),(186,22,212,30,212,54),(212,214),(204,226),(52,226),(44,214)]); p.fill(lin(44,20,212,226,(0,'#c8c6bc'),(.45,'#8a8980'),(1,'#403f3a')),9)
@@ -243,7 +251,7 @@ def menu():
         p.path([(84,y-15),(99,y),(84,y+15),(69,y)]); p.fill(lin(70,y-14,98,y+14,*g),5); p.shine(80,y-5,5,3,-.6,.9)
         p.rrect(112,y-8,72,16,7); p.fill(lin(0,y-8,0,y+8,(0,'#ffe9a0'),(.5,'#d8a236'),(1,'#7a4a10')),5)
     p.path([(56,40),(90,28,140,26,190,34)],False); p.stroke('#ffffff',5,.5); return p
-ALL=[('bags',bags),('character',character),('abilities',abilities),('mastery',mastery),('quests',quests),('map',mapp),('factions',factions),('friends',friends),('guild',guild),('group',group),('auction',auction),('settings',settings),('menu',menu)]
+ALL=[('bags',bags),('character',character),('abilities',abilities),('quick',quick),('mastery',mastery),('quests',quests),('map',mapp),('factions',factions),('friends',friends),('guild',guild),('group',group),('auction',auction),('settings',settings),('menu',menu)]
 if __name__ == '__main__':
     out = sys.argv[1] if len(sys.argv) > 1 else 'crates/eqoa/src/iconbar.png'
     cv2.imwrite(out, np.hstack([f().out(i + 3) for i, (_, f) in enumerate(ALL)]))

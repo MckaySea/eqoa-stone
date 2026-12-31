@@ -36,6 +36,10 @@ pub enum Do {
     Level(i32),
     Clear,
     Suggest,
+    /// a marker of the player's own (`map::mine`)
+    Mark,
+    /// the dungeon or city the player is in, or the world
+    Dungeon(bool),
 }
 
 #[derive(Default)]
@@ -67,6 +71,10 @@ pub struct Said<'a> {
     pub waypoint: bool,
     pub following: bool,
     pub group: bool,
+    /// there is a dungeon or a city round the player: whether it is shown
+    pub dungeon: Option<bool>,
+    /// it is a city
+    pub city: bool,
 }
 
 impl Chart {
@@ -150,11 +158,17 @@ impl Chart {
             p.rect(r, edge);
         }
         p.hit(inside, act(Do::Sheet));
+        // the world or the dungeon (the city), in its corner, where there is one to show
+        if let Some(on) = d.dungeon {
+            let x = inside[0] + inside[2] - 110.0;
+            p.button([x, inside[1] + 5.0, 50.0, FOOT_BUTTON], "World", !on, act(Do::Dungeon(false)));
+            p.button([x + 54.0, inside[1] + 5.0, 52.0, FOOT_BUTTON], if d.city { "City" } else { "Dungeon" }, on, act(Do::Dungeon(true)));
+        }
         // ---- under it: its buttons from the right, what it says in the room left
         let y = h - FOOT_BUTTON;
         // (clear of the corner that sizes the window)
         let mut right = w - 6.0;
-        for (word, wide, a) in [("Suggest a Place", 82.0, Some(Do::Suggest)), ("Clear Waypoint", 82.0, d.waypoint.then_some(Do::Clear))] {
+        for (word, wide, a) in [("Add Marker", 62.0, Some(Do::Mark)), ("Suggest a Place", 82.0, Some(Do::Suggest)), ("Clear Waypoint", 82.0, d.waypoint.then_some(Do::Clear))] {
             let Some(a) = a else { continue };
             right -= wide;
             p.button([right, y, wide, FOOT_BUTTON], word, false, act(a));
@@ -185,7 +199,7 @@ impl Chart {
             (.., Some(at)) => (at.clone(), WHITE),
             // as much of what the mouse does as there is room for
             _ => {
-                let all = if d.group { ["Click: waypoint. Shift+click: for your group", "Shift+click: group waypoint", "Click: waypoint", ""] } else { ["Click: waypoint. Drag: move. Wheel: zoom", "Click: waypoint. Drag: move", "Click: waypoint", ""] };
+                let all = if d.group { ["Click: waypoint. Shift+click: for your group", "Right-click: marker", "Shift+click: group waypoint", ""] } else { ["Click: waypoint. Right-click: marker. Drag: move", "Click: waypoint. Right-click: marker", "Right-click: marker", ""] };
                 (all.into_iter().find(|s| p.width(0.52, s) <= right - 2.0).unwrap_or("").to_string(), MUTED)
             }
         };

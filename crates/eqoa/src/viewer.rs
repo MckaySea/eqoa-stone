@@ -7113,7 +7113,7 @@ impl App {
             // (a one-handed layout's back key held a little long closes one
             // thing: its repeat opens nothing)
             if p.mode == 0 && down && !(event.repeat && crate::onehand::on()) && event.logical_key == Key::Named(NamedKey::Escape) {
-                p.open_start_menu(true);
+                p.escape_key();
                 return;
             }
         }

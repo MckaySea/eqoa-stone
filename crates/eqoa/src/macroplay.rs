@@ -11,7 +11,7 @@ const RED: [f32; 4] = [1.0, 0.25, 0.25, 1.0];
 
 impl Play {
     /// Whose the gems are: the character played (read again when another).
-    fn macro_who(&mut self) {
+    pub(super) fn macro_who(&mut self) {
         self.macro_gems.character(self.player.server_id, &self.dump.player.name);
     }
 
@@ -251,6 +251,14 @@ impl Play {
         if !self.macro_slot_shown(slot) {
             return false;
         }
+        if !self.bars_take(None, slot) {
+            return true;
+        }
+        // on a spell with the mouse: they change places, the spell on the pointer
+        if self.gem_pointer_used() && self.gem_in_slot(slot).is_some() {
+            self.macro_for_spell(slot);
+            return true;
+        }
         if let Some(name) = self.gem_in_slot(slot).map(|a| a.name.clone()) {
             self.cues.push(Cue::Ui(8));
             self.add_chat(format!("Spell gem {} holds {name}: a macro gem goes on an empty slot.", slot + 1), RED);
@@ -258,7 +266,13 @@ impl Play {
         }
         let line = match self.macro_gems.put(slot) {
             Some(Put::Off) => format!("{title} taken off spell gem {}.", slot + 1),
-            Some(Put::Replaced(old)) => format!("{title} put on spell gem {} in place of {}.", slot + 1, old.title()),
+            Some(Put::Replaced(old)) => {
+                let line = format!("{title} put on spell gem {} in place of {}.", slot + 1, old.title());
+                if self.gem_pointer_used() {
+                    self.macro_gems.held = Some(crate::macrogems::Held { gem: old, from: None });
+                }
+                line
+            }
             Some(Put::On) => format!("{title} put on spell gem {}.", slot + 1),
             None => return false,
         };
@@ -285,9 +299,10 @@ impl Play {
         true
     }
 
-    /// A computer's gem held two seconds (`spellgems`): picked up off its
+    /// A computer's gem held one second (`spellgems`): picked up off its
     /// slot, by the pointer until a slot is clicked.
-    pub(super) fn pick_up_macro(&mut self, slot: i64) {
+    /// Dragged (`dragged`) it needs no word on where to click.
+    pub(super) fn pick_up_macro(&mut self, slot: i64, dragged: bool) {
         self.macro_who();
         if !self.macro_gems.pick_up(slot) {
             return;
@@ -295,6 +310,9 @@ impl Play {
         let title = self.macro_gems.held.as_ref().map(|h| h.gem.title()).unwrap_or_default();
         eprintln!("play: macro gem {title:?} picked up off slot {slot}");
         self.cues.push(Cue::Ui(9));
+        if dragged {
+            return;
+        }
         self.add_chat(format!("{title}: click a slot to put it there; right-click away from the bars to take it off, or Escape to put it back."), [1.0; 4]);
     }
 
@@ -303,6 +321,8 @@ impl Play {
     pub(super) fn macro_slot_taken(&mut self, slot: i64) {
         self.macro_who();
         if let Some(g) = self.macro_gems.take(slot) {
+            // put there with the mouse: they change places
+            let Some(g) = self.macro_displaced(slot, g) else { return };
             self.add_chat(format!("{} taken off spell gem {}.", g.title(), slot + 1), [1.0; 4]);
         }
     }

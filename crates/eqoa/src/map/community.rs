@@ -62,6 +62,8 @@ pub enum Kind {
     Travel,
     Danger,
     Other,
+    /// the player's own (`mine`): none of the list's
+    Mine,
 }
 
 impl Kind {
@@ -88,6 +90,7 @@ impl Kind {
             Kind::Travel => "A way to travel",
             Kind::Danger => "A danger",
             Kind::Other => "A place",
+            Kind::Mine => "Your marker",
         }
     }
 
@@ -102,6 +105,7 @@ impl Kind {
             Kind::Travel => [0.55, 0.65, 1.0, 1.0],
             Kind::Danger => [0.92, 0.25, 0.3, 1.0],
             Kind::Other => [0.82, 0.8, 0.76, 1.0],
+            Kind::Mine => [0.72, 0.42, 1.0, 1.0],
         }
     }
 }
@@ -126,7 +130,8 @@ impl Mark {
         if !self.note.trim().is_empty() {
             out.push((self.note.clone(), super::markers::TEXT));
         }
-        out.push((format!("{}, a community marker", self.kind.words()), super::markers::DROPS));
+        let what = if self.kind == Kind::Mine { "Your marker. Right-click to change it".to_string() } else { format!("{}, a community marker", self.kind.words()) };
+        out.push((what, super::markers::DROPS));
         out
     }
 }
@@ -372,6 +377,9 @@ pub struct Community {
     notice: Option<(String, Instant)>,
     /// the suggestion being typed (`play::mapsuggest`)
     pub draft: Option<Draft>,
+    /// the player's own, once read, and the one being typed (`mine`)
+    pub(super) own: Option<Vec<Mark>>,
+    pub mark: Option<super::mine::Draft>,
     /// a spot the map asks Play to suggest (`Map::take_suggest`)
     spot: Option<Spot>,
 }
@@ -418,18 +426,30 @@ impl Community {
     /// The list taken (a fresh one or the cache's): a new one lets a tapped
     /// card go.
     fn take(&mut self, version: String, marks: Vec<Mark>, etag: Option<String>) {
-        if self.marks != marks {
+        if !self.theirs().eq(marks.iter()) {
             self.pinned = None;
         }
         self.marks = marks;
+        self.join_mine();
         self.version = version;
         self.etag = etag;
+    }
+
+    /// The list's own markers, without the player's.
+    fn theirs(&self) -> impl Iterator<Item = &Mark> {
+        self.marks.iter().filter(|m| m.kind != Kind::Mine)
+    }
+
+    #[cfg(test)]
+    pub fn take_for_test(&mut self, marks: Vec<Mark>) {
+        self.take("1".into(), marks, None);
     }
 
     /// One frame of the map's (`open`: it is up): the cache read the first
     /// time it is, the list asked then and every `EVERY` while it is, and
     /// whatever answered taken.
     pub fn frame(&mut self, open: bool) {
+        self.read_mine();
         if open && !self.cache_read {
             self.cache_read = true;
             if self.cache.is_none() {
@@ -461,7 +481,7 @@ impl Community {
             if let Some(base) = self.base() {
                 let url = format!("{base}mapmarks");
                 // a 304 is of no use without the list it stands for
-                let etag = self.etag.clone().filter(|_| !self.version.is_empty() || !self.marks.is_empty());
+                let etag = self.etag.clone().filter(|_| !self.version.is_empty() || self.theirs().next().is_some());
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     self.fetching = Some(on_thread(move || http::get(&url, etag)));
@@ -480,7 +500,7 @@ impl Community {
                 Ok(Fetched::New(body, etag)) => match parse(&body) {
                     Some((version, marks)) => {
                         self.said.clear();
-                        if version != self.version || marks != self.marks {
+                        if version != self.version || !self.theirs().eq(marks.iter()) {
                             crate::say(&format!("map: {} community markers (version {version})", marks.len()));
                         }
                         self.fresh = true;
@@ -568,7 +588,7 @@ impl Community {
 
     /// The map's state line's part (`Map::describe`).
     pub fn describe(&self) -> String {
-        match self.marks.len() {
+        match self.theirs().count() {
             0 => String::new(),
             n => format!(", {n} community markers"),
         }

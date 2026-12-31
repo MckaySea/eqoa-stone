@@ -294,6 +294,16 @@ pub fn save_waypoints(w: &[(i32, [f32; 2])]) -> bool {
     }
 }
 
+/// The player's own map markers (`map::mine`), as kept: one file for every window,
+/// character and server. Never sent anywhere.
+pub fn map_marks() -> String {
+    store::read("map-marks.opt").map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+}
+
+pub fn save_map_marks(text: &str) -> Result<(), String> {
+    store::write("map-marks.opt", text.as_bytes())
+}
+
 // ---- the HUD's pieces where the player put them (`hudlayout`) ---------------------------
 
 /// The HUD's layout as this window keeps it (`hud.opt`, window n's
@@ -864,14 +874,14 @@ pub mod transfer {
     /// (a phone never gets a gaming PC's shadows, nor a card that cannot
     /// trace rays another's Ray Tracing). Display is the window's, not
     /// client.opt's; Texture Folder and Rebuild Pack Cache keep nothing.
-    pub const GRAPHICS_KEYS: [&str; 54] = [
+    pub const GRAPHICS_KEYS: [&str; 55] = [
         "lod", "brightness", "max_brightness", "saturation", "frame_rate", "show_fps", "vsync", "texture_filtering", "edge_smoothing", "fov",
         "fog", "world_distance", "mipmaps", "flora", "environment", "ground_fog", "art", "improved_water", "character_reflections", "improved_sky", "weather",
         "terrain_blending", "procedural_grass", "wet_surfaces", "advanced_weather",
         "foliage_density", "foliage_reacts", "foliage_distance",
         "dynamic_lighting", "personal_light", "sun_shadows", "light_shadows", "shadow_distance", "ambient_occlusion", "hdr_lighting", "material_detail", "glow", "spell_effects", "particles",
         "ray_tracing", "traced_light", "dark_places", "traced_reflections",
-        "entity_slots", "entity_view", "shadows", "feet_on_slopes", "footprints", "were_form_armor",
+        "entity_slots", "entity_view", "shadows", "feet_on_slopes", "footprints", "were_form_armor", "robe_length",
         "texture_packs", "pack_memory", "pack_precache", "pack_compress", "dump_textures",
     ];
 
@@ -906,7 +916,7 @@ pub mod transfer {
                 dynamic_lighting: d.dynamic_lighting, personal_light: d.personal_light, sun_shadows: d.sun_shadows, light_shadows: d.light_shadows, shadow_distance: d.shadow_distance,
                 ambient_occlusion: d.ambient_occlusion, hdr_lighting: d.hdr_lighting, material_detail: d.material_detail, glow: d.glow, spell_effects: d.spell_effects, ps2_particles: d.ps2_particles,
                 ray_tracing: d.ray_tracing, traced_light: d.traced_light, dark_places: d.dark_places, traced_reflections: d.traced_reflections,
-                entity_slots: d.entity_slots, entity_view: d.entity_view, shadows: d.shadows, feet_on_slopes: d.feet_on_slopes, footprints: d.footprints, were_form_armor: d.were_form_armor,
+                entity_slots: d.entity_slots, entity_view: d.entity_view, shadows: d.shadows, feet_on_slopes: d.feet_on_slopes, footprints: d.footprints, were_form_armor: d.were_form_armor, robe_length: d.robe_length,
                 texture_packs: d.texture_packs, pack_memory: d.pack_memory, pack_precache: d.pack_precache, pack_compress: d.pack_compress, dump_textures: d.dump_textures,
                 ..self
             }
@@ -1967,6 +1977,12 @@ pub struct ClientOptions {
     pub inventory_bags: bool,
     /// Bag Sort: the order the Bags grid lays the pack out in (`bags::Sort`).
     pub bag_sort: crate::bags::Sort,
+    /// Ability Sort (our own): the abilities' window's and the spell book's
+    /// order (`abilitysort`).
+    pub ability_sort: crate::abilitysort::Sort,
+    /// The spell bars' lock (our own, `clearbars`): the mouse moves no gem
+    /// and clears no bar while it is on.
+    pub bars_locked: bool,
     /// Bank Sort (petition 3843): the order the bank's Bags grid lays the
     /// bank out in (`bank::Sort`), turned by its own Sort button.
     pub bank_sort: crate::bank::Sort,
@@ -1983,6 +1999,9 @@ pub struct ClientOptions {
     /// robe and cape its character wears; off, as the game is remembered to
     /// draw it (Live petition 5988, `racebody::drawn_bare`).
     pub were_form_armor: bool,
+    /// Robe Length (our own): every race's robe as the game made it, long or short
+    /// (`longrobe`).
+    pub robe_length: crate::longrobe::Length,
     /// Auto Weapon Swap (jibrish, 2026-12-07: "automatically equip a weapon of
     /// the type required by the ability, if its on one of their ... equipment
     /// hot bars"): an ability used asks the server to take up the first weapon
@@ -2243,6 +2262,9 @@ pub struct ClientOptions {
     /// map close in on the town, the world's view a press of M (✕ on a pad)
     /// away; on by default. Off, M opens the world's view as it did.
     pub town_map: bool,
+    /// The map opens on the dungeon the player is in, not the world (`map::dungeon`):
+    /// the map's own World and Dungeon button turns it; on by default.
+    pub map_dungeon: bool,
     /// Quest Helper (the user, 2026-11-09; on by default): the quest marks on
     /// the map and the minimap (a "!" at each giver of a quest the player may
     /// take, a "?" where a step is to be done) and the quest tracker on the
@@ -2848,10 +2870,13 @@ impl Default for ClientOptions {
             mouseover_cast: MouseoverCast::Off,
             inventory_bags: false,
             bag_sort: crate::bags::Sort::Pack,
+            ability_sort: crate::abilitysort::Sort::Own,
+            bars_locked: false,
             bank_sort: crate::bank::Sort::Bank,
             compare_gear: CompareGear::Bags,
             weapon_swap_back: false,
             were_form_armor: false,
+            robe_length: Default::default(),
             auto_weapon_swap: false,
             auto_loot: false,
             attack_abilities: false,
@@ -2906,6 +2931,7 @@ impl Default for ClientOptions {
             map_markers: true,
             map_towns: true,
             town_map: true,
+            map_dungeon: true,
             quest_helper: true,
             quest_markers: true,
             quest_filter: crate::map::quests::Filter::All,
@@ -3205,6 +3231,12 @@ impl ClientOptions {
         if self.bag_sort != crate::bags::Sort::Pack {
             s.push_str(&format!("bag_sort={}\n", self.bag_sort.key()));
         }
+        if self.ability_sort != crate::abilitysort::Sort::Own {
+            s.push_str(&format!("ability_sort={}\n", self.ability_sort.key()));
+        }
+        if self.bars_locked {
+            s.push_str("bars_locked=1\n");
+        }
         if self.bank_sort != crate::bank::Sort::Bank {
             s.push_str(&format!("bank_sort={}\n", self.bank_sort.key()));
         }
@@ -3244,6 +3276,9 @@ impl ClientOptions {
         }
         if self.were_form_armor {
             s.push_str("were_form_armor=on\n");
+        }
+        if self.robe_length != Default::default() {
+            s.push_str(&format!("robe_length={}\n", self.robe_length.key()));
         }
         // Auto Weapon Swap only when on
         if self.auto_weapon_swap {
@@ -3468,6 +3503,9 @@ impl ClientOptions {
         // Foliage Density and Foliage Reacts only when not the game's
         if self.foliage_density > 1 {
             s.push_str(&format!("foliage_density={}\n", self.foliage_density.min(vi::flora::DENSITY_MOST)));
+        }
+        if !self.map_dungeon {
+            s.push_str("map_dungeon=off\n");
         }
         if self.foliage_reacts {
             s.push_str("foliage_reacts=on\n");
@@ -3857,6 +3895,8 @@ impl ClientOptions {
                 ("inventory_style", "bags") => c.inventory_bags = true,
                 ("inventory_style", "list") => c.inventory_bags = false,
                 ("bag_sort", v) if crate::bags::Sort::from_key(v).is_some() => c.bag_sort = crate::bags::Sort::from_key(v).unwrap_or_default(),
+                ("ability_sort", v) if crate::abilitysort::Sort::from_key(v).is_some() => c.ability_sort = crate::abilitysort::Sort::from_key(v).unwrap_or_default(),
+                ("bars_locked", v) => c.bars_locked = v == "1",
                 ("bank_sort", v) if crate::bank::Sort::from_key(v).is_some() => c.bank_sort = crate::bank::Sort::from_key(v).unwrap_or_default(),
                 ("compare_gear", "bags") => c.compare_gear = CompareGear::Bags,
                 ("compare_gear", "always") => c.compare_gear = CompareGear::Always,
@@ -3879,6 +3919,7 @@ impl ClientOptions {
                 ("weapon_swap_back", "off") => c.weapon_swap_back = false,
                 ("were_form_armor", "on") => c.were_form_armor = true,
                 ("were_form_armor", "off") => c.were_form_armor = false,
+                ("robe_length", v) => c.robe_length = crate::longrobe::Length::from_key(v).unwrap_or(c.robe_length),
                 ("auto_weapon_swap", "on") => c.auto_weapon_swap = true,
                 ("auto_weapon_swap", "off") => c.auto_weapon_swap = false,
                 ("auto_loot", "on") => c.auto_loot = true,
@@ -4003,6 +4044,8 @@ impl ClientOptions {
                 ("map_markers", "on") => c.map_markers = true,
                 ("map_markers", "off") => c.map_markers = false,
                 ("map_towns", "on") => c.map_towns = true,
+                ("map_dungeon", "on") => c.map_dungeon = true,
+                ("map_dungeon", "off") => c.map_dungeon = false,
                 ("town_map", "on") => c.town_map = true,
                 ("town_map", "off") => c.town_map = false,
                 ("map_towns", "off") => c.map_towns = false,
@@ -5087,6 +5130,28 @@ pub fn set_bag_sort(sort: crate::bags::Sort) -> Result<(), String> {
     save_client()
 }
 
+/// Ability Sort now.
+pub fn ability_sort() -> crate::abilitysort::Sort {
+    client().ability_sort
+}
+
+/// Ability Sort chosen in the abilities' window or the spell book, and kept.
+pub fn set_ability_sort(sort: crate::abilitysort::Sort) -> Result<(), String> {
+    set_client(ClientOptions { ability_sort: sort, ..client() });
+    save_client()
+}
+
+/// Whether the spell bars are locked.
+pub fn bars_locked() -> bool {
+    client().bars_locked
+}
+
+/// The spell bars locked or unlocked, and kept.
+pub fn set_bars_locked(on: bool) -> Result<(), String> {
+    set_client(ClientOptions { bars_locked: on, ..client() });
+    save_client()
+}
+
 /// Bank Sort now (petition 3843).
 pub fn bank_sort() -> crate::bank::Sort {
     client().bank_sort
@@ -5643,6 +5708,19 @@ pub fn map_hd() -> bool {
 /// Town Map First now (`ClientOptions::town_map`).
 pub fn town_map() -> bool {
     client().town_map
+}
+
+/// The map opens on the dungeon the player is in (`ClientOptions::map_dungeon`).
+pub fn map_dungeon() -> bool {
+    client().map_dungeon
+}
+
+/// The map's choice of the world or the dungeon, kept at once.
+pub fn set_map_dungeon(on: bool) -> Result<(), String> {
+    let mut c = client();
+    c.map_dungeon = on;
+    set_client(c);
+    save_client()
 }
 
 /// The map's town names turned (its own key), and kept at once.
@@ -7124,6 +7202,9 @@ mod tests {
         assert!(ClientOptions::from_text(&t) == c, "read back");
         let c = ClientOptions::from_text("foliage_density=2");
         assert_eq!((c.foliage_density, c.foliage_reacts, c.flora), (2, false, 100), "Density alone");
+        let c = ClientOptions { map_dungeon: false, ..Default::default() };
+        assert!(c.to_text().contains("map_dungeon=off\n") && !d.to_text().contains("map_dungeon"), "kept only when off");
+        assert_eq!(ClientOptions::from_text(&c.to_text()), c);
         for bad in ["foliage_density=0", "foliage_density=4", "foliage_density=x", "foliage_reacts=yes"] {
             let c = ClientOptions::from_text(bad);
             assert_eq!((c.foliage_density, c.foliage_reacts), (1, false), "{bad}: the default");
@@ -7702,6 +7783,11 @@ mod tests {
         }
         let odd = ClientOptions::from_text("inventory_style=heap\nbag_sort=size\ncompare_gear=maybe\nbank_sort=size\n");
         assert!(!odd.inventory_bags && odd.bag_sort == crate::bags::Sort::Pack && odd.compare_gear == CompareGear::Bags);
+        assert!(!text.contains("ability_sort"));
+        for sort in crate::abilitysort::Sort::ALL {
+            assert_eq!(ClientOptions::from_text(&ClientOptions { ability_sort: sort, ..d }.to_text()).ability_sort, sort);
+        }
+        assert!(ClientOptions::from_text(&ClientOptions { bars_locked: true, ..d }.to_text()).bars_locked);
         // Bank Sort (petition 3843): Bank Order by default and not written,
         // each other written and read back, an unknown word the default
         assert!(d.bank_sort == crate::bank::Sort::Bank && !text.contains("bank_sort") && odd.bank_sort == crate::bank::Sort::Bank);
@@ -8162,6 +8248,19 @@ mod tests {
         assert_eq!(ClientOptions::from_text(&t), c, "round trip");
         assert!(!ClientOptions::from_text("weapon_swap_back=off").weapon_swap_back);
         assert!(!ClientOptions::from_text("weapon_swap_back=maybe").weapon_swap_back, "the default");
+    }
+
+    /// Robe Length: as made by default, written only when it is not.
+    #[test]
+    fn a_robes_length_is_kept() {
+        use crate::longrobe::Length;
+        let d = ClientOptions::default();
+        assert!(d.robe_length == Length::Made && !d.to_text().contains("robe"));
+        for l in [Length::Long, Length::Short] {
+            let c = ClientOptions { robe_length: l, ..Default::default() };
+            assert_eq!(ClientOptions::from_text(&c.to_text()), c);
+        }
+        assert!(ClientOptions::from_text("robe_length=wide").robe_length == Length::Made);
     }
 
     /// Were Form Armor (petition 7319): off by default, written only when on,
@@ -9375,7 +9474,7 @@ mod tests {
             terrain_blending: true, procedural_grass: true, wet_surfaces: true, advanced_weather: 2,
             spell_effects: SPELL_FX_DEFAULT - 8, ps2_particles: false,
             ray_tracing: true, traced_light: 2, dark_places: 1, traced_reflections: true,
-            entity_slots: ENTITY_SLOTS_DEFAULT + 8, entity_view: ENTITY_VIEW_DEFAULT + 50, shadows: false, feet_on_slopes: !d.feet_on_slopes, footprints: true, were_form_armor: true,
+            entity_slots: ENTITY_SLOTS_DEFAULT + 8, entity_view: ENTITY_VIEW_DEFAULT + 50, shadows: false, feet_on_slopes: !d.feet_on_slopes, footprints: true, were_form_armor: true, robe_length: crate::longrobe::Length::Short,
             texture_packs: true, pack_memory: 512, pack_precache: !d.pack_precache, pack_compress: 2, dump_textures: true,
             ..d
         };

@@ -60,6 +60,14 @@ impl Play {
             Do::Camps => self.map.camp_level = if self.map.camp_level.is_some() { None } else { Some(chart::step(None, self.dump.player.level as u8, 0)) },
             Do::Level(by) => self.map.camp_level = Some(chart::step(self.map.camp_level, self.dump.player.level as u8, by)),
             Do::Clear => self.map.sheet_clear(),
+            Do::Dungeon(on) => self.map.choose_dungeon(on),
+            Do::Mark => {
+                if let Some((spot, target)) = self.mark_here() {
+                    let d = self.map.mark_draft(spot, None);
+                    self.close_float(Win::Map);
+                    self.mark_ask(d, target);
+                }
+            }
             // the game's own box asks its name, and the map comes back after it
             Do::Suggest => {
                 self.map.sheet_suggest();
@@ -76,14 +84,29 @@ impl Play {
         }
     }
 
+    /// The right button on the map: a marker of the player's own there, or the one there
+    /// changed (`map::mine`).
+    pub(super) fn chart_right(&mut self, f: [f32; 2]) {
+        let Some((spot, old)) = self.map.stone.pixel(f).and_then(|s| self.map.mark_under(s)) else { return };
+        let d = self.map.mark_draft(spot, old);
+        self.close_float(Win::Map);
+        self.mark_ask(d, false);
+        self.cues.push(Cue::Ui(11));
+    }
+
     pub(super) fn chart_tip(&self, d: Do) -> Option<Tip> {
         let (title, words) = match d {
             Do::Markers => ("Markers", "Coaches, and camps with their levels and drops. Point at one for more."),
             Do::Towns => ("Towns", "The names of the towns."),
             Do::Quests => ("Quests", "Who has a quest for you, and where your own quests take you."),
             Do::Places => ("Places", "The worlds and towns to look at."),
+            Do::Dungeon(true) if self.map.in_city() => ("City", "The city you are in, close up as the minimap shows it, as far as it is loaded round you."),
+            Do::Dungeon(false) if self.map.in_city() => ("World", "The map of the world."),
+            Do::Dungeon(true) => ("Dungeon", "The place you are in, under its roof: the floor you are on, as far as it is loaded round you. The map opens on it from now on."),
+            Do::Dungeon(false) => ("World", "The map of the world. The map opens on it from now on."),
             Do::Here => ("Find Me", "Back to where you are. The map then goes with you."),
             Do::Camps => ("Camps for a Level", "Lights the camps whose monsters are that level."),
+            Do::Mark => ("Add Marker", "A marker of your own at your target, or where you stand. Right-click the map to put one anywhere, or on one of yours to change or delete it. Only you see them."),
             Do::Suggest => ("Suggest a Place", "Asks for a marker on everyone's map: at your new waypoint, or at your target while the map goes with you. A GM looks at it first."),
             _ => return None,
         };

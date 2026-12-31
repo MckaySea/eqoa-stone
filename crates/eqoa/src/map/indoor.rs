@@ -86,6 +86,10 @@ pub const COVER: f32 = 1.6;
 /// and the wheel's limits there.
 pub const SCALE: f32 = 1.2;
 pub const SCALE_LIMITS: (f32, f32) = (0.5, 6.0);
+/// The big map's picture of it (`dungeon`): its pixels across, and how much more than
+/// the view it covers.
+pub const BIG_PIXELS: u32 = 2048;
+pub const BIG_COVER: f32 = 1.25;
 /// The picture's light: the ambient high, the art nearly as it is (the
 /// strip programs' light is clamped at 1), a little of the map's sun.
 pub const INSIDE_AMBIENT: f32 = 0.75;
@@ -195,9 +199,29 @@ pub fn slice_view(rect: [f32; 4], cut: f32, y: f32) -> render::View {
     }
 }
 
+/// The big map's picture (`Indoor::draw_big`).
+#[derive(Default)]
+struct Big {
+    tex: Option<usize>,
+    depth: Option<wgpu::TextureView>,
+    drawn: Option<Slice>,
+}
+
+/// Whether the big picture `d` no longer does for a view of `half` each way about `c`,
+/// the player at height `y` under cut `cut`, at clock `now`.
+fn big_stale(d: &Slice, c: [f32; 2], y: f32, cut: f32, half: f32, now: f32) -> bool {
+    let have = (d.rect[2] - d.rect[0]) / 2.0;
+    let mid = [(d.rect[0] + d.rect[2]) / 2.0, (d.rect[1] + d.rect[3]) / 2.0];
+    let off = (c[0] - mid[0]).abs().max((c[1] - mid[1]).abs());
+    off + half > have * 1.001 || have > half * BIG_COVER * 1.6 || (cut - d.cut).abs() > 2.0 || (y - d.y).abs() > 4.0 || now - d.at > 2.0
+}
+
 /// The minimap's indoor state, kept by the map.
 #[derive(Default)]
 pub struct Indoor {
+    /// the world's map was chosen in the town the player is in (`dungeon`): the big
+    /// map stays on it until the player is out of that town
+    pub world_chosen: bool,
     /// the minimap's zoom inside (`SCALE` until the wheel moves it)
     pub scale: Option<f32>,
     /// the seconds counted (the probes' and the picture's ages)
@@ -216,6 +240,8 @@ pub struct Indoor {
     depth: Option<wgpu::TextureView>,
     /// what the picture shows, once drawn
     drawn: Option<Slice>,
+    /// the big map's
+    big: Big,
     /// how many pictures were drawn, for the log
     pub draws: u64,
 }
@@ -229,6 +255,33 @@ impl Indoor {
     /// Whether the player counts as inside.
     pub fn inside(&self) -> bool {
         self.inside
+    }
+
+    /// Whether the player is in a town, its streets or its buildings.
+    pub fn in_town(&self) -> bool {
+        self.town.is_some()
+    }
+
+    /// In, and in no town.
+    pub fn in_dungeon(&self) -> bool {
+        self.inside && self.town.is_none()
+    }
+
+    #[cfg(test)]
+    pub fn inside_for_test(&mut self, on: bool) {
+        self.inside = on;
+    }
+
+    /// In a town's street at height `y`, `place` having said which.
+    #[cfg(test)]
+    pub fn street_for_test(&mut self, y: f32) {
+        self.take_town(None, y);
+    }
+
+    /// In a dungeon, and in no town.
+    #[cfg(test)]
+    pub fn dungeon_for_test(&mut self) {
+        (self.inside, self.town) = (true, None);
     }
 
     /// The probe's answer for a player at `p` after `dt` seconds (`probe`
@@ -266,7 +319,9 @@ impl Indoor {
     /// The player at `p` (x, z) of world `world`: the town it is in, the one
     /// it was in until `TOWN_OUT` from its middle.
     pub fn place(&mut self, world: i32, p: [f32; 2]) {
+        let was = self.town;
         self.town = super::places::town_within(world, p, TOWN_IN).or_else(|| self.town.filter(|&t| super::places::in_town(t, world, p, TOWN_OUT)));
+        self.world_chosen &= self.town == was;
     }
 
     /// A probe's answer in a town: in at once, whatever it found; under the
@@ -307,6 +362,7 @@ impl Indoor {
                 self.flip_since = None;
                 if !raw {
                     self.drawn = None;
+                    self.big.drawn = None;
                 }
                 crate::say(&format!("minimap: {}", if raw { "inside: the floors under the ceiling" } else { "outside: the map's pictures" }));
             }
@@ -322,6 +378,7 @@ impl Indoor {
         self.flip_since = None;
         self.probed = None;
         self.drawn = None;
+        self.big.drawn = None;
     }
 
     /// The layer the picture was on is gone (the art turned, the map off).
@@ -329,6 +386,34 @@ impl Indoor {
         self.tex = None;
         self.depth = None;
         self.drawn = None;
+        self.big = Big::default();
+    }
+
+    /// The big map's picture and the world rectangle it shows, while inside and drawn.
+    pub fn big_picture(&self) -> Option<(usize, [f32; 4])> {
+        Some((self.big.tex?, self.big.drawn.filter(|_| self.inside)?.rect))
+    }
+
+    /// The big map's picture drawn again when it is stale (`big_stale`), as `draw` draws
+    /// the minimap's: `half` each way about `c`, the player at height `y`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_big(&mut self, layer: &mut MapLayer, renderer: &Renderer, device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, items: &[render::Draw], y: f32, c: [f32; 2], half: f32) {
+        let (true, Some(ceiling)) = (self.inside, self.held_ceiling) else { return };
+        let cut = cut(ceiling, y);
+        if self.big.drawn.is_some_and(|d| !big_stale(&d, c, y, cut, half, self.clock)) && self.big.tex.is_some() {
+            return;
+        }
+        let tex = *self.big.tex.get_or_insert_with(|| layer.target(device, BIG_PIXELS, BIG_PIXELS, format));
+        let Some(target) = layer.target_view(tex) else { return };
+        let depth = self.big.depth.get_or_insert_with(|| render::depth_view(device, BIG_PIXELS, BIG_PIXELS));
+        let h = half * BIG_COVER;
+        let rect = [c[0] - h, c[1] - h, c[0] + h, c[1] + h];
+        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("map inside") });
+        renderer.send_writes_in(device, &mut enc);
+        renderer.draw(queue, &mut enc, &target, depth, &slice_view(rect, cut, y), items);
+        queue.submit([enc.finish()]);
+        self.big.drawn = Some(Slice { rect, cut, y, at: self.clock });
+        self.draws += 1;
     }
 
     /// The picture and the world rectangle it shows, while inside and drawn.
@@ -529,6 +614,19 @@ mod tests {
         assert!(s.stale(p, 30.0, 100.0, 1.0), "zoomed out past it");
         assert!(s.stale(p, 30.0, 20.0, 1.0), "zoomed far in");
         assert!(s.stale(p, 30.0, 60.0, 2.5), "two seconds");
+    }
+
+    /// The big map's picture does while the view stays on it, and no longer once the view
+    /// is panned or zoomed past its edge or far into it, or the floor or the time changes.
+    #[test]
+    fn the_big_picture_is_drawn_again_only_when_it_is_stale() {
+        let h = 100.0 * BIG_COVER;
+        let d = Slice { rect: [-h, -h, h, h], cut: 30.0, y: 10.0, at: 0.0 };
+        let stale = |c: [f32; 2], y: f32, half: f32, now: f32| big_stale(&d, c, y, 30.0, half, now);
+        assert!(!stale([0.0, 0.0], 10.0, 100.0, 1.0) && !stale([20.0, -20.0], 11.0, 100.0, 1.0));
+        assert!(stale([0.0, 30.0], 10.0, 100.0, 1.0), "panned past it");
+        assert!(stale([0.0, 0.0], 10.0, 130.0, 1.0) && stale([0.0, 0.0], 10.0, 50.0, 1.0), "zoomed");
+        assert!(stale([0.0, 0.0], 16.0, 100.0, 1.0) && stale([0.0, 0.0], 10.0, 100.0, 2.5), "a floor, two seconds");
     }
 
     /// The slice's view: the eye at the cut looking down, north up; a point

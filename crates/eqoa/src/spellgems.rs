@@ -1,4 +1,8 @@
-//! Rearrange the horizontal PC spell bars with the mouse.
+//! Rearrange the spell bars with the mouse: the PC interface's rows, and the
+//! standard interface's stacked bars. A gem dragged off its slot goes where it
+//! is let go, off the bars if that is on none; held a second it stays on the pointer until a
+//! slot is clicked. What was on that slot goes on the pointer. While the bars are locked (`clearbars`) only a new one, in Stone in
+//! another's place too, else onto an empty slot.
 
 use super::Play;
 use crate::hudlayout::{self, Beyond, Piece};
@@ -9,16 +13,21 @@ use hudlayout::Edge;
 use render::ui::{Anchor, Vertical, frame_from_window};
 use vi::ui::Vui;
 
-const PICKUP_MS: u32 = 2000;
+const PICKUP_MS: u32 = 1000;
+/// How far off the bars a gem dragged is let go for it to come off them (frame points).
+const DROP_CLEAR: f32 = 14.0;
 const REPLY_MS: u32 = 3000;
 
 #[derive(Clone, Copy)]
 enum Left {
     Hold { slot: i64, id: i64, since: u32 },
-    /// a macro gem (`macrogems`) held down: a click runs it, two seconds
-    /// pick it up
+    /// a macro gem (`macrogems`) held down: a click runs it, one second
+    /// picks it up
     Macro { slot: i64, since: u32 },
     Background([f32; 2]),
+    /// a gem picked up off `slot` with the button still down; `left`: the
+    /// pointer has been off that slot, so letting go puts it down
+    Drag { slot: i64, left: bool },
     Taken,
 }
 
@@ -27,6 +36,8 @@ enum After {
     Removed { destination: Option<i64> },
     Placed,
     Returned,
+    /// off its slot for the macro gem held, and onto the pointer
+    ForMacro,
 }
 
 #[derive(Clone, Copy)]
@@ -67,9 +78,15 @@ pub(super) struct SpellGems {
     swap: Option<i64>,
 }
 
+/// Whether the interface shown has gems the mouse moves: not the PC interface
+/// where the server keeps the spell bars as the game has them.
+fn gems_by_mouse() -> bool {
+    crate::binds::pc_shortcuts() || !crate::settings::pc_mode()
+}
+
 impl Play {
     fn spell_gems_active(&self) -> bool {
-        self.mode == 0 && crate::binds::pc_shortcuts() && self.hud_menus.stacked
+        self.mode == 0 && gems_by_mouse() && self.hud_menus.stacked
             && self.typing.is_none() && !self.search.open && !self.map.open
             && !self.loading.up() && !crate::hideui::hidden() && !self.hud_moving()
     }
@@ -78,7 +95,8 @@ impl Play {
         let frame = frame_from_window(size, at);
         let bar = hudlayout::local_point(Piece::SpellBars, frame, Beyond::of(size));
         let slot = self.hud_menus.pc_slot_at(bar)?;
-        (slot < i64::from(self.pc_slot_capacity()?)).then_some(slot)
+        let slots = self.pc_slot_capacity().unwrap_or_else(|| self.ability_bars() * 5);
+        (gems_by_mouse() && slot < i64::from(slots)).then_some(slot)
     }
 
     pub(super) fn gem_in_slot(&self, slot: i64) -> Option<&Ability> {
@@ -86,17 +104,26 @@ impl Play {
     }
 
     pub(super) fn carried_gem(&self) -> Option<i64> {
-        self.pc_gems.carried.as_ref().filter(|_| crate::binds::pc_shortcuts()).map(|gem| gem.id)
+        self.pc_gems.carried.as_ref().filter(|_| gems_by_mouse()).map(|gem| gem.id)
     }
 
     /// A gem press owns its release too. A carried gem is placed on a new
     /// slot press, so letting go after pickup leaves it on the pointer.
     pub fn spell_gem_press(&mut self, at: [f32; 2], size: (u32, u32), now: u32) -> bool {
+        if !self.extras_over() && self.clear_bar_press(at, size, now) {
+            self.pc_gems.left = Some(Left::Taken);
+            (self.keyboard, self.touched) = (true, false);
+            return true;
+        }
         if !self.spell_gems_active() || self.extras_over() {
             return false;
         }
         let slot = self.pc_gem_at(at, size);
-        let left = if self.pc_gems.carried.is_some() {
+        // the bars being cleared (`clearbars`): their gems are let be
+        let left = if !self.clear_bars.queue.is_empty() {
+            if slot.is_none() { return false; }
+            Left::Taken
+        } else if self.pc_gems.carried.is_some() {
             if let Some(slot) = slot {
                 if self.pc_gems.change.is_none() {
                     self.finish_gem(Some(slot));
@@ -147,6 +174,14 @@ impl Play {
                     }
                 }
             }
+            Some(Left::Drag { left: true, .. }) if self.spell_gems_active() => {
+                match self.pc_gem_at(at, size) {
+                    Some(slot) if self.macro_gems.held.is_some() => { self.place_macro(slot); }
+                    Some(slot) if self.pc_gems.change.is_none() => self.finish_gem(Some(slot)),
+                    Some(_) => {}
+                    None => self.gem_dropped(at, size),
+                }
+            }
             _ => {}
         }
         true
@@ -154,6 +189,20 @@ impl Play {
 
     pub(super) fn gem_pointer(&mut self, at: Option<[f32; 2]>, size: (u32, u32)) {
         self.pc_gems.cursor = at;
+        // dragged off its slot: picked up at once
+        if let Some(p) = at && let Some(Left::Hold { slot, .. } | Left::Macro { slot, .. } | Left::Drag { slot, left: false }) = self.pc_gems.left
+            && self.pc_gem_at(p, size) != Some(slot) && self.spell_gems_active() && !crate::settings::bars_locked()
+        {
+            match self.pc_gems.left {
+                Some(Left::Hold { id, .. }) if self.gem_in_slot(slot).is_some_and(|a| a.id == id) => {
+                    self.pc_gems.carried = Some(Carried::new(id, slot));
+                }
+                Some(Left::Macro { .. }) => self.pick_up_macro(slot, true),
+                _ => {}
+            }
+            self.pc_gems.left = Some(Left::Drag { slot, left: true });
+            return;
+        }
         let moved = match self.pc_gems.left {
             Some(Left::Hold { slot, .. } | Left::Macro { slot, .. }) => at.and_then(|p| self.pc_gem_at(p, size)) != Some(slot),
             Some(Left::Background([x, y])) => at.is_none_or(|[px, py]|
@@ -222,6 +271,11 @@ impl Play {
     /// it, which can then undo the preceding placement.
     fn return_next_gem(&mut self) {
         let Some(gem) = self.pc_gems.carried.as_ref() else { return };
+        // from the spell book (`gem_from_book`): it has no slot to go back to
+        if gem.origin < 0 {
+            self.pc_gems.carried = None;
+            return;
+        }
         let id = gem.id;
         let (slot, expected) = gem.swaps.last().map_or((gem.origin, None), |swap| (swap.slot, Some(swap.placed)));
         let occupant = self.gem_in_slot(slot).map(|a| a.id);
@@ -272,10 +326,15 @@ impl Play {
 
     pub(super) fn spell_gem_frame(&mut self, now: u32) {
         if self.pc_gems.change.is_some_and(|c| now.wrapping_sub(c.sent) >= REPLY_MS) {
+            let chosen = self.pc_gems.swap.is_some() && !self.keyboard;
             (self.pc_gems.change, self.pc_gems.swap) = (None, None);
+            // one from the abilities' window is still in it; a pad has no pointer to hold
+            // the one it moved from the book
+            self.pc_gems.carried.take_if(|gem| gem.origin < 0 || chosen);
             if let Some(gem) = self.pc_gems.carried.as_mut() {
                 gem.returning = false;
             }
+            self.clear_bars.queue.clear();
             self.add_chat("The server has not confirmed the spell gem change.".into(), [1.0, 0.25, 0.25, 1.0]);
         }
         if self.pc_gems.carried.as_ref().is_some_and(|gem| !self.abilities.contains_key(&gem.id)) {
@@ -284,19 +343,36 @@ impl Play {
         if let Some(Left::Hold { slot, id, since }) = self.pc_gems.left {
             if !self.spell_gems_active() || self.gem_in_slot(slot).is_none_or(|a| a.id != id) {
                 self.pc_gems.left = Some(Left::Taken);
-            } else if now.wrapping_sub(since) >= PICKUP_MS {
-                self.pc_gems.left = Some(Left::Taken);
+            } else if now.wrapping_sub(since) >= PICKUP_MS && !crate::settings::bars_locked() {
+                self.pc_gems.left = Some(Left::Drag { slot, left: false });
                 self.pc_gems.carried = Some(Carried::new(id, slot));
             }
         }
         if let Some(Left::Macro { slot, since }) = self.pc_gems.left {
             if !self.spell_gems_active() || self.macro_gems.get(slot).is_none() {
                 self.pc_gems.left = Some(Left::Taken);
-            } else if now.wrapping_sub(since) >= PICKUP_MS {
-                self.pc_gems.left = Some(Left::Taken);
-                self.pick_up_macro(slot);
+            } else if now.wrapping_sub(since) >= PICKUP_MS && !crate::settings::bars_locked() {
+                self.pc_gems.left = Some(Left::Drag { slot, left: false });
+                self.pick_up_macro(slot, false);
             }
         }
+    }
+
+    /// A gem dragged off its slot let go on none: well clear of the bars it comes off them,
+    /// and by them it goes back where it was (a hand that slipped).
+    fn gem_dropped(&mut self, at: [f32; 2], size: (u32, u32)) {
+        let p = frame_from_window(size, at);
+        let near = hudlayout::drawn(Piece::SpellBars).is_some_and(|r| p[0] > r[0] - DROP_CLEAR && p[0] < r[2] + DROP_CLEAR && p[1] > r[1] - DROP_CLEAR && p[1] < r[3] + DROP_CLEAR);
+        if self.macro_let_go(near) || self.pc_gems.change.is_some() {
+            return;
+        }
+        if near {
+            return self.return_gem();
+        }
+        let Some(name) = self.carried_gem().and_then(|id| self.abilities.get(&id)).map(|a| a.name.trim_end_matches('\0').trim().to_string()) else { return };
+        self.finish_gem(None);
+        self.cues.push(crate::sound::Cue::Ui(8));
+        self.add_chat(format!("{name} taken off your hotbar."), [1.0; 4]);
     }
 
     fn finish_gem(&mut self, destination: Option<i64>) {
@@ -317,6 +393,62 @@ impl Play {
         } else {
             self.pc_gems.carried = None;
         }
+    }
+
+    /// An ability on no bar, put on `slot` out of the abilities' window: what is
+    /// there goes on the pointer. Whether it was the mouse's to do: not onto an
+    /// empty slot, which is the book's own Memorize.
+    pub(super) fn gem_from_book(&mut self, id: i64, slot: i64) -> bool {
+        if !self.spell_gems_active() || (self.gem_in_slot(slot).is_none() && self.macro_gems.get(slot).is_none()) {
+            return false;
+        }
+        if self.pc_gems.change.is_none() && !self.gem_returning() && self.macro_gems.held.is_none() {
+            self.pc_gems.carried = Some(Carried::new(id, -1));
+            self.place_gem(id, Some(slot));
+        }
+        true
+    }
+
+    /// Whether a mouse is in use on the bars, to carry what a gem displaces.
+    pub(super) fn gem_pointer_used(&self) -> bool {
+        self.spell_gems_active() && self.keyboard && self.pc_gems.cursor.is_some()
+    }
+
+    /// The macro gem held, for the spell on `slot`: the spell off first.
+    pub(super) fn macro_for_spell(&mut self, slot: i64) {
+        if self.pc_gems.change.is_none() && let Some(id) = self.gem_in_slot(slot).map(|a| a.id) {
+            self.request_gem_change(id, slot, After::ForMacro);
+        }
+    }
+
+    /// The macro gem `g`, off `slot` for a spell: on the pointer, or on the
+    /// slot the spell left, when the mouse put the spell there; else given back.
+    pub(super) fn macro_displaced(&mut self, slot: i64, g: crate::macrogems::Gem) -> Option<crate::macrogems::Gem> {
+        let ours = self.pc_gems.change.is_some_and(|c| c.slot == slot && matches!(c.after, After::Placed));
+        if !ours || self.gem_returning() {
+            return Some(g);
+        }
+        match self.pc_gems.swap.take() {
+            Some(home) => self.macro_gems.set(home, g),
+            None => self.macro_gems.held = Some(crate::macrogems::Held { gem: g, from: None }),
+        }
+        None
+    }
+
+    /// The toggle the server is to answer: the ability's index, and the slot.
+    #[cfg(test)]
+    pub(super) fn gem_asked_for_test(&self) -> Option<(i64, i64)> {
+        self.pc_gems.change.map(|c| (c.index, c.slot))
+    }
+
+    /// A change the server has not confirmed yet.
+    pub(super) fn spell_gem_waiting(&self) -> bool {
+        self.pc_gems.change.is_some()
+    }
+
+    /// The spell off its slot, for good (`clearbars`).
+    pub(super) fn take_gem_off(&mut self, id: i64, slot: i64) {
+        self.request_gem_change(id, slot, After::Removed { destination: None });
     }
 
     fn request_gem_change(&mut self, id: i64, slot: i64, after: After) {
@@ -360,6 +492,10 @@ impl Play {
                 if self.gem_returning() {
                     self.return_next_gem();
                 }
+            }
+            (After::ForMacro, Some(false)) if self.macro_gems.held.is_some() => {
+                self.place_macro(slot);
+                self.pc_gems.carried = Some(Carried::new(c.id, -1));
             }
             (After::Returned, Some(true)) => self.gem_returned(slot, displaced),
             _ if self.gem_returning() => self.interrupt_gem_return(),
@@ -656,13 +792,13 @@ mod tests {
         let start = play.session.now();
         let source = pointer(167.0, 433.0);
         assert!(play.spell_gem_press(source, SIZE, start));
-        assert!(play.spell_gem_release(source, SIZE, start + 1999, None));
+        assert!(play.spell_gem_release(source, SIZE, start + 999, None));
         assert_eq!(packets(&mut play), [vec![0x32, 0, 0x55, 0, 0, 0, 0, 255, 255, 255, 255]]);
 
         assert!(play.spell_gem_press(source, SIZE, start + 3000));
-        play.spell_gem_frame(start + 4999);
+        play.spell_gem_frame(start + 3999);
         assert_eq!(play.carried_gem(), None);
-        play.spell_gem_frame(start + 5000);
+        play.spell_gem_frame(start + 4000);
         assert_eq!(play.carried_gem(), Some(10));
         assert!(play.spell_gem_release(source, SIZE, start + 5100, None));
         assert_eq!(play.carried_gem(), Some(10));
@@ -915,9 +1051,9 @@ mod tests {
     }
 
     /// A macro gem (`macrogems`) on a computer's bar: a click runs it (its
-    /// line said); held two seconds it is picked up, a click on another slot
-    /// puts it there, a spell's slot refuses it, and a right click off the
-    /// bars takes it off. The server hears only the line said.
+    /// line said); held one second it is picked up, a click on another slot
+    /// puts it there, on a spell's slot they change places, and a right click
+    /// off the bars takes it off. The server hears only the line said.
     #[test]
     fn a_macro_gem_runs_on_a_click_and_held_moves_or_comes_off() {
         let mut play = fixture();
@@ -933,16 +1069,23 @@ mod tests {
         assert!(!packets(&mut play).is_empty(), "the line said");
 
         assert!(play.spell_gem_press(one, SIZE, start + 1000));
-        play.spell_gem_frame(start + 2999);
+        play.spell_gem_frame(start + 1999);
         assert!(play.macro_gems.held.is_none());
-        play.spell_gem_frame(start + 3000);
+        play.spell_gem_frame(start + 2000);
         assert_eq!(play.macro_gems.held.as_ref().map(|h| h.from), Some(Some(1)));
         assert!(play.spell_gem_release(one, SIZE, start + 3100, None));
         assert!(play.macro_gems.held.is_some(), "still held after letting go");
-        assert!(play.spell_gem_press(spell, SIZE, start + 3500));
-        assert!(play.spell_gem_release(spell, SIZE, start + 3600, None));
-        assert!(play.macro_gems.held.is_some(), "a spell's slot refuses it");
-        assert_eq!(play.gem_in_slot(0).map(|a| a.id), Some(10));
+        assert!(play.spell_gem_press(spell, SIZE, start + 100));
+        assert!(play.spell_gem_release(spell, SIZE, start + 150, None));
+        assert!(play.macro_gems.held.is_some(), "until the spell is off");
+        assert_eq!(packets(&mut play), [vec![0x33, 0, 0x55, 0, 0, 0, 3, 0]]);
+        play.ability_slot(3, 0);
+        assert_eq!((play.macro_gems.get(0).map(|g| g.title()), play.carried_gem()), (Some("Hi".to_string()), Some(10)), "they change places");
+        click(&mut play, spell, start + 200);
+        assert_eq!(packets(&mut play), [vec![0x33, 0, 0x55, 0, 0, 0, 3, 0]]);
+        play.ability_slot(3, 0);
+        assert_eq!((play.gem_in_slot(0).map(|a| a.id), play.carried_gem()), (Some(10), None));
+        assert!(play.macro_gems.held.is_some() && play.macro_gems.on.is_empty(), "and back");
         assert!(play.spell_gem_press(two, SIZE, start + 4000));
         assert!(play.spell_gem_release(two, SIZE, start + 4100, None));
         assert_eq!((play.macro_gems.get(1), play.macro_gems.get(2).map(|g| g.title())), (None, Some("Hi".to_string())));
@@ -953,6 +1096,196 @@ mod tests {
         assert!(play.spell_gem_right((640.0, 360.0), SIZE, glam::Mat4::IDENTITY));
         assert!(play.macro_gems.held.is_none() && play.macro_gems.on.is_empty(), "taken off");
         assert!(packets(&mut play).is_empty(), "nothing sent for moving it");
+    }
+
+    /// A gem dragged off its slot is picked up at once, and put down where the
+    /// button is let go; over no slot it stays on the pointer.
+    #[test]
+    fn a_gem_dragged_moves_at_once() {
+        let mut play = fixture();
+        let start = play.session.now();
+        let (source, empty, last) = (pointer(167.0, 433.0), pointer(201.0, 433.0), pointer(473.0, 346.0));
+        assert!(play.spell_gem_press(source, SIZE, start));
+        play.gem_pointer(Some(empty), SIZE);
+        assert_eq!(play.carried_gem(), Some(10));
+        assert!(play.spell_gem_release(empty, SIZE, start + 90, None));
+        assert_eq!(packets(&mut play), [vec![0x33, 0, 0x55, 0, 0, 0, 3, 0]]);
+        play.ability_slot(3, 0);
+        play.ability_slot(3, 1);
+        assert_eq!((play.gem_in_slot(1).map(|a| a.id), play.carried_gem()), (Some(10), None));
+        packets(&mut play);
+
+        assert!(play.spell_gem_press(empty, SIZE, start + 200));
+        play.gem_pointer(Some([640.0, 360.0]), SIZE);
+        assert!(play.spell_gem_release([640.0, 360.0], SIZE, start + 290, None));
+        assert_eq!(packets(&mut play), [vec![0x33, 0, 0x55, 0, 0, 0, 3, 1]], "let go over nothing: off");
+        play.ability_slot(3, 1);
+        assert_eq!((play.gem_in_slot(1).map(|a| a.id), play.carried_gem()), (None, None));
+
+        // held a second it is on the pointer, and what it is put on goes there
+        assert!(play.spell_gem_press(last, SIZE, start + 1000));
+        play.spell_gem_frame(start + 2000);
+        assert!(play.spell_gem_release(last, SIZE, start + 2010, None));
+        assert_eq!((play.carried_gem(), packets(&mut play).len()), (Some(20), 0));
+    }
+
+    /// Out of the abilities' window onto a gem: the new one stays, and the old
+    /// one is on the pointer, for another slot or let go.
+    #[test]
+    fn an_ability_from_the_book_puts_the_gem_there_on_the_pointer() {
+        let mut play = fixture();
+        play.abilities.insert(30, Ability { id: 30, display_index: 5, slot: -1, scope: 1, ..Default::default() });
+        play.abilities.insert(40, Ability { id: 40, display_index: 6, slot: -1, scope: 1, ..Default::default() });
+        let start = play.session.now();
+        play.gem_pointer(Some(pointer(473.0, 346.0)), SIZE);
+        assert!(play.gem_from_book(30, 39));
+        assert!(play.gem_from_book(40, 0));
+        assert_eq!(packets(&mut play), [vec![0x33, 0, 0x55, 0, 0, 0, 5, 39]], "one at a time");
+        play.ability_slot(5, 39);
+        assert_eq!((play.gem_in_slot(39).map(|a| a.id), play.carried_gem()), (Some(30), Some(20)));
+        click(&mut play, pointer(201.0, 433.0), start + 100);
+        assert_eq!(packets(&mut play), [vec![0x33, 0, 0x55, 0, 0, 0, 4, 1]]);
+        play.ability_slot(4, 1);
+        assert_eq!((play.gem_in_slot(1).map(|a| a.id), play.carried_gem()), (Some(20), None));
+
+        assert!(!play.gem_from_book(40, 5), "an empty slot: the book's own Memorize");
+        assert!(play.gem_from_book(40, 0));
+        play.ability_slot(6, 0);
+        packets(&mut play);
+        assert_eq!(play.carried_gem(), Some(10));
+        click(&mut play, [640.0, 360.0], start + 200);
+        assert_eq!((play.gem_in_slot(0).map(|a| a.id), play.carried_gem()), (Some(40), None), "the old one let go");
+        assert!(packets(&mut play).is_empty());
+
+        // a macro gem there goes on the pointer too
+        play.macro_gems.on.insert(2, crate::macrogems::Gem { name: vec![65], line: vec![66] });
+        assert!(play.gem_from_book(10, 2));
+        play.ability_slot(3, 2);
+        assert_eq!((play.gem_in_slot(2).map(|a| a.id), play.carried_gem()), (Some(10), None));
+        assert!(play.macro_gems.on.is_empty() && play.macro_gems.held.as_ref().is_some_and(|h| h.gem.name == [65]));
+    }
+
+    /// The lock: a click still casts, however long, and nothing is dragged,
+    /// dropped or cleared; its own click opens it.
+    #[test]
+    fn locked_bars_only_cast() {
+        let mut play = fixture();
+        let draw = |play: &mut Play| { play.hud_menus.bar_over = Some(0); play.hud_menus.draw_clear(&crate::pointer::testing::vui(), &mut crate::pointer::testing::NullRaster, true, crate::settings::bars_locked(), None) };
+        draw(&mut play);
+        assert!(!play.hud_menus.clear_hits.is_empty());
+        let [x0, y0, x1, y1] = play.hud_menus.lock_hit.unwrap();
+        let lock = pointer((x0 + x1) as f32 / 2.0, (y0 + y1) as f32 / 2.0);
+        let start = play.session.now();
+        click(&mut play, lock, start);
+        assert!(crate::settings::bars_locked());
+        draw(&mut play);
+        assert!(play.hud_menus.clear_hits.is_empty(), "no x");
+        let (source, empty) = (pointer(167.0, 433.0), pointer(201.0, 433.0));
+        assert!(play.spell_gem_press(source, SIZE, start + 100));
+        play.gem_pointer(Some(empty), SIZE);
+        assert!(play.spell_gem_release(empty, SIZE, start + 200, None));
+        assert_eq!(play.carried_gem(), None);
+        assert!(packets(&mut play).is_empty());
+        assert!(play.spell_gem_press(source, SIZE, start + 300));
+        play.spell_gem_frame(start + 2300);
+        assert_eq!(play.carried_gem(), None);
+        assert!(play.spell_gem_release(source, SIZE, start + 2400, None));
+        assert_eq!(packets(&mut play), [vec![0x32, 0, 0x55, 0, 0, 0, 0, 255, 255, 255, 255]]);
+        click(&mut play, lock, start + 2500);
+        assert!(!crate::settings::bars_locked());
+        crate::settings::testing::reset(false);
+    }
+
+    /// The standard interface's stacked bars: a gem is dragged there too.
+    #[test]
+    fn a_standard_bar_s_gem_is_dragged() {
+        let mut play = fixture();
+        crate::settings::set_client(crate::settings::ClientOptions { pc_mode: false, ..crate::settings::client() });
+        let bars = play.hud_bars();
+        play.hud_menus.build(&play.abilities, &play.dump.inventory, &play.gear, bars);
+        play.hud_menus.draw_stacked(&crate::pointer::testing::vui(), &mut crate::pointer::testing::NullRaster, 400, 300, bars, crate::hudmenu::Layout::Stacked);
+        let at = |play: &Play, n: i32| {
+            let c = play.hud_menus.stacked_cell(crate::hudmenu::BAR_MENUS[0], n).unwrap();
+            pointer((c[0] + c[2]) as f32 / 2.0, (c[1] + c[3]) as f32 / 2.0)
+        };
+        let (from, to) = (at(&play, 0), at(&play, 2));
+        let start = play.session.now();
+        assert!(play.spell_gem_press(from, SIZE, start));
+        play.gem_pointer(Some(to), SIZE);
+        assert_eq!(play.carried_gem(), Some(10));
+        assert!(play.spell_gem_release(to, SIZE, start + 80, None));
+        play.ability_slot(3, 0);
+        play.ability_slot(3, 2);
+        assert_eq!(packets(&mut play), [vec![0x33, 0, 0x55, 0, 0, 0, 3, 0], vec![0x33, 0, 0x55, 0, 0, 0, 3, 2]]);
+        assert_eq!((play.gem_in_slot(2).map(|a| a.id), play.carried_gem()), (Some(10), None));
+        crate::settings::testing::reset(false);
+    }
+
+    /// A bar's x (`clearbars`): one click asks, a second takes that bar's
+    /// gems off, each spell once the last is confirmed; the other bars stay.
+    #[test]
+    fn remove_all_asks_then_clears_only_its_own_bar() {
+        let mut play = fixture();
+        for (id, display_index, slot) in [(30, 5, 9), (40, 6, 10)] {
+            play.abilities.insert(id, Ability { id, display_index, slot, scope: 1, valid: 1, ..Default::default() });
+        }
+        play.macro_gems.on.insert(1, crate::macrogems::Gem { name: Vec::new(), line: Vec::new() });
+        let bars = play.hud_bars();
+        play.hud_menus.build(&play.abilities, &play.dump.inventory, &play.gear, bars);
+        play.hud_menus.draw_pc_bars(&crate::pointer::testing::vui(), &mut crate::pointer::testing::NullRaster, 440, 150, bars, 4);
+        play.hud_menus.draw_clear(&crate::pointer::testing::vui(), &mut crate::pointer::testing::NullRaster, true, false, None);
+        assert!(play.hud_menus.clear_hits.is_empty(), "none without the mouse");
+        play.hud_menus.bar_over = Some(0);
+        play.hud_menus.draw_clear(&crate::pointer::testing::vui(), &mut crate::pointer::testing::NullRaster, true, false, None);
+        assert_eq!(play.hud_menus.clear_hits.len(), 1, "its row's alone");
+        let [x0, y0, x1, y1] = play.hud_menus.clear_hits.iter().find(|h| h.0 == 0).unwrap().1;
+        let x = pointer((x0 + x1) as f32 / 2.0, (y0 + y1) as f32 / 2.0);
+        let start = play.session.now();
+        click(&mut play, x, start);
+        play.clear_bars_frame(start + 10);
+        assert_eq!(play.hud_menus.clear_asked, Some(0));
+        play.clear_bars_frame(start + 4000);
+        assert_eq!(play.hud_menus.clear_asked, None, "the question's time is over");
+        click(&mut play, x, start + 5000);
+        assert!(packets(&mut play).is_empty(), "asked again, nothing sent");
+        assert_eq!(play.macro_gems.on.len(), 1);
+
+        click(&mut play, x, start + 5500);
+        assert!(play.macro_gems.on.is_empty());
+        play.clear_bars_frame(start + 5510);
+        play.clear_bars_frame(start + 5520);
+        assert_eq!(packets(&mut play), [vec![0x33, 0, 0x55, 0, 0, 0, 3, 0]], "one at a time");
+        play.ability_slot(3, 0);
+        play.clear_bars_frame(start + 5530);
+        assert_eq!(packets(&mut play), [vec![0x33, 0, 0x55, 0, 0, 0, 5, 9]]);
+        play.ability_slot(5, 9);
+        play.clear_bars_frame(start + 5540);
+        assert!(packets(&mut play).is_empty());
+        assert!(play.gem_in_slot(0).is_none() && play.gem_in_slot(9).is_none());
+        assert_eq!((play.gem_in_slot(10).map(|a| a.id), play.gem_in_slot(39).map(|a| a.id)), (Some(40), Some(20)));
+    }
+
+    /// The standard interface's bars are of five, and have the x too.
+    #[test]
+    fn remove_all_clears_a_standard_bar_of_five() {
+        let mut play = fixture();
+        crate::settings::set_client(crate::settings::ClientOptions { pc_mode: false, ..crate::settings::client() });
+        play.abilities.insert(30, Ability { id: 30, display_index: 5, slot: 5, scope: 1, valid: 1, ..Default::default() });
+        let bars = play.hud_bars();
+        play.hud_menus.build(&play.abilities, &play.dump.inventory, &play.gear, bars);
+        play.hud_menus.draw_stacked(&crate::pointer::testing::vui(), &mut crate::pointer::testing::NullRaster, 400, 300, bars, crate::hudmenu::Layout::Stacked);
+        play.hud_menus.draw_clear(&crate::pointer::testing::vui(), &mut crate::pointer::testing::NullRaster, false, false, None);
+        let [x0, y0, x1, y1] = play.hud_menus.clear_hits.iter().find(|h| h.0 == 0).unwrap().1;
+        let x = pointer((x0 + x1) as f32 / 2.0, (y0 + y1) as f32 / 2.0);
+        let start = play.session.now();
+        click(&mut play, x, start);
+        click(&mut play, x, start + 500);
+        play.clear_bars_frame(start + 510);
+        assert_eq!(packets(&mut play), [vec![0x33, 0, 0x55, 0, 0, 0, 3, 0]]);
+        play.ability_slot(3, 0);
+        play.clear_bars_frame(start + 520);
+        assert!(packets(&mut play).is_empty());
+        assert_eq!(play.gem_in_slot(5).map(|a| a.id), Some(30), "the second bar's stays");
     }
 }
 

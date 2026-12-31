@@ -64,6 +64,17 @@ impl Play {
         let over = self.under_mouse();
         let pressed = self.bar_pressed();
         self.extras.rest.step(now, over.map(|o| o.0), pressed);
+        // the lock and a row's x
+        if let Some((c, title, words)) = self.hud_menus.bar_button_said(crate::settings::bars_locked()).filter(|_| crate::settings::pc_mode()) {
+            let b = Beyond::of(self.hud_size);
+            let on = |x: i32, y: i32| crate::hudlayout::frame_point(Piece::SpellBars, [x as f32, y as f32], b);
+            let (p, q) = (on(c[0], c[1]), on(c[2], c[3]));
+            let t = Tip { title, ink: GOLD, lines: vec![(words.to_string(), WHITE)], ..Default::default() };
+            // over the bars and the lock, not on the abilities
+            let bars = drawn(Piece::SpellBars).unwrap_or([p[0], p[1], q[0], q[1]]);
+            let foot = self.hud_menus.lock_hit.map_or(p[1], |l| on(l[0], l[1])[1]).min(p[1]).min(bars[1]);
+            return super::floatsplay::tip_over(r, &t, (p[0] + q[0]) / 2.0, foot - 4.0, bars[3].max(q[1]) + 4.0, b.screen());
+        }
         let Some((slot, f)) = over.filter(|_| self.extras.rest.up) else { return };
         let Some(a) = self.gem_in_slot(slot) else { return };
         let key = super::row_key(&row_of(slot));

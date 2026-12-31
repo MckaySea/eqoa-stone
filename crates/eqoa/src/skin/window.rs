@@ -192,6 +192,11 @@ pub fn hud(r: &mut UiRaster, piece: Skin, at: [i32; 2], size: [i32; 2], alpha: f
                     paint::shape(r, white, Shape::Ring, at, 3.5, [c[0], c[1] + 0.12, c[2] + 0.12, 0.95 * alpha]);
                 }
                 3 | 4 => {}
+                // the bars' lock and x (`hudmenu::BarButton`)
+                n if crate::hudmenu::BarButton::of(n).is_some() => {
+                    let (b, over) = crate::hudmenu::BarButton::of(n).unwrap_or_default();
+                    super::barbuttons::draw(r, white, b, over, [x, y, w, h], alpha);
+                }
                 6 => paint::shape(r, white, Shape::Round, [x, y, w, h], 2.8, [0.03, 0.036, 0.054, 0.74 * alpha]),
                 5 => {
                     paint::shape(r, white, Shape::Round, at, 3.5, [1.0, 0.95, 0.75, 0.62 * alpha]);

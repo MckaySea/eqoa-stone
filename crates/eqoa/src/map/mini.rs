@@ -261,6 +261,8 @@ pub enum MarkKind {
     /// where wizards' and druids' ports land (`ports`, its index): the
     /// map's badge
     Port(usize),
+    /// the player's own marker (`mine`): its pin
+    Mine,
     /// a quest to take there: "!" in gold, over the other marks, where it
     /// lies on the pictures alone (a level 60 may take dozens of quests
     /// across the world: on the rim they would ring it)
@@ -593,7 +595,15 @@ impl Map {
     /// not drawn.
     #[allow(clippy::too_many_arguments)]
     pub fn indoor_draw(&mut self, renderer: &render::Renderer, device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, items: &[render::Draw], player: [f32; 3]) {
-        let (true, false, Some(l)) = (self.mini.up, self.open, self.layers.as_mut()) else { return };
+        let big = self.dungeon_shows();
+        let Some(l) = self.layers.as_mut() else { return };
+        // the big map's, while the dungeon is what it shows (`dungeon`)
+        if let Some((c, half)) = big {
+            self.indoor.draw_big(&mut l.map, renderer, device, queue, format, items, player[1], c, half);
+        }
+        if !self.mini.up || self.open {
+            return;
+        }
         self.indoor.draw(&mut l.map, renderer, device, queue, format, items, player, self.mini.half);
     }
 
@@ -748,7 +758,8 @@ impl Map {
         let half = font.map_or(8.0, |fo| ui.fonts[fo].height as f32 / 2.0) * px_line;
         let edge = [inside[0] + half * 0.6, inside[1] + half, inside[2] - half * 0.6, inside[3] - half];
         let own = own_marks(&self.mini.map_marks, cx.world, crate::settings::map_markers());
-        let all: Vec<&Mark> = if hide { Vec::new() } else { own.iter().chain(&mv.marks).filter(|m| shows(m.at)).collect() };
+        let mine: Vec<Mark> = if crate::settings::map_markers() { self.community.mine().filter(|m| m.world == cx.world).map(|m| Mark { kind: MarkKind::Mine, world: m.world, at: m.at, tip: m.card(), ability: false, later: false }).collect() } else { Vec::new() };
+        let all: Vec<&Mark> = if hide { Vec::new() } else { own.iter().chain(&mine).chain(&mv.marks).filter(|m| shows(m.at)).collect() };
         let placed = place_marks(&all, cx.world, &to_px, inside, MARK_REACH * px_line, mid, edge);
         let on = |q: [f32; 2], m: f32| q[0] >= inside[0] - m && q[0] <= inside[2] + m && q[1] >= inside[1] - m && q[1] <= inside[3] + m;
         // the coaches (the stable's horseshoe, the map's: off the disc), then
@@ -763,6 +774,9 @@ impl Map {
         for &(q, m) in &placed {
             if m.kind == MarkKind::Camp {
                 badge(ui, white, font, f(q), "XP", super::markers::BADGE, super::markers::BADGE_TEXT);
+            }
+            if m.kind == MarkKind::Mine {
+                super::community::draw_pins(ui, white, &[(super::community::Kind::Mine, f(q))], 3.5, 0.75);
             }
             if let MarkKind::Port(i) = m.kind {
                 let port = &super::ports::PORTS[i];

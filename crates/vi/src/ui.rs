@@ -122,7 +122,8 @@ pub enum Skin {
     Row(bool),
     /// a HUD slot: 0 its ground, 1 the ring of the chosen one, 2 of the one
     /// under the mouse, 3 out of reach, 4 too little power, 5 just come ready,
-    /// 6 the chip its key's label is on, 7 the one the Smart Button uses next
+    /// 6 the chip its key's label is on, 7 the one the Smart Button uses next,
+    /// from 16 the hotbars' own buttons (the client's `hudmenu::BarButton`)
     Slot(u8),
     /// a HUD tab, and whether it is the one shown
     Tab(bool),

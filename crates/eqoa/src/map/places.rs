@@ -57,6 +57,8 @@ pub fn in_town(t: usize, world: i32, p: [f32; 2], r: f32) -> bool {
 /// A row of the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Row {
+    /// the city or the dungeon the player is in close up, or the world again (`dungeon`)
+    View,
     /// back to the player's world, following the player
     Here,
     /// a world, by its `gWorldInfo` index (or the server's id past CLIENT's six)

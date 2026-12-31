@@ -60,16 +60,20 @@ pub fn player(hud: &mut Hud, r: &mut UiRaster, s: &HudState) -> bool {
         return false;
     }
     let Some((font, white, _)) = fonts(r) else { return false };
-    hud.note(r, [10, 13, 202, 83], Pick::Me);
     // the class's emblem is in the compass's place while that is elsewhere
-    // (`skin::compass`)
-    if compass_in_frame(s) {
+    // (`skin::compass`), and with no emblem the bars are
+    let in_frame = compass_in_frame(s);
+    let bare = !in_frame && crate::settings::client().emblems == crate::settings::Emblems::Off;
+    crate::hudlayout::set_bare(bare);
+    let x = if bare { 12.0 } else { 62.0 };
+    hud.note(r, [10, 13, x as i32 + 140, 83], Pick::Me);
+    if in_frame {
         crate::hudlayout::compass_rides(None);
         compass(hud, r, s, white, false);
-    } else {
+    } else if !bare {
         emblem(r, white, s.self_class);
     }
-    let (x, y, w, h) = (62.0, 14.0, 138.0, PLAYER_H);
+    let (y, w, h) = (14.0, 138.0, PLAYER_H);
     panel(r, white, x, y, w, h);
     if s.ally.is_some() && s.ally == s.self_id {
         rim(r, white, x, y, w, h, super::paint::FRIEND);
@@ -434,6 +438,9 @@ pub fn target(hud: &mut Hud, r: &mut UiRaster, s: &HudState) -> bool {
 /// and its height with the buff strip under the bars, with `PARTY_GAP`
 /// between cards. Five buffed members at the stock group origin (93) end by
 /// 93 + 4 * 46 + 43 = 320, clear of the chat box's top (331).
+/// A pinned pet's name (`petpins`), and the height of the button that pins one.
+const PIN_NAME: [f32; 4] = [0.62, 0.84, 1.0, 1.0];
+const PIN_H: f32 = 16.0;
 const PARTY_W: f32 = 188.0;
 const PARTY_HEAD: f32 = 26.0;
 const PARTY_BUFFED: f32 = 43.0;
@@ -675,14 +682,14 @@ pub fn group(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> boo
         let face = name_face(r, font);
         // their class's emblem at the left, the name and the bars beside it
         let known = crate::extras::party::of(m.id);
-        let from = 6.0 + if known.as_ref().is_some_and(|k| badge(r, white, [x + 4.5, y + 3.6], k.class, dead)) { BADGE[0] + 2.0 } else { 0.0 };
+        let from = 6.0 + if known.as_ref().filter(|_| crate::settings::client().emblems == crate::settings::Emblems::Everyone).is_some_and(|k| badge(r, white, [x + 4.5, y + 3.6], k.class, dead)) { BADGE[0] + 2.0 } else { 0.0 };
         let name = fit(&r.ui, face, 0.70, &m.name, (PARTY_W - 6.0 - from - pw - 5.0).max(20.0));
         let head = [x, y, PARTY_W, PARTY_HEAD - 1.4];
         if let Some(k) = known.filter(|_| pointed(hud, r, head)) {
             hud.fx_named = Some((crate::hudlayout::Piece::Group, [x, y, PARTY_W, PARTY_HEAD], format!("{}: {}", m.name, k.said()), net::buffs::NO_END));
         }
         // clear of the bar with the foot of a g or a y
-        super::paint::name(r, x + from, y - 0.5, 0.70, if m.is_target { GOLD } else if ally { super::paint::FRIEND } else if dead { DIM } else { WHITE }, &name);
+        super::paint::name(r, x + from, y - 0.5, 0.70, if m.is_target { GOLD } else if ally { super::paint::FRIEND } else if dead { DIM } else if m.pin { PIN_NAME } else { WHITE }, &name);
         match &pct {
             Some(t) => text_right(r, font, x + PARTY_W - 6.0, y + 1.4, 0.64, DIM, t),
             None => text_right(r, font, x + PARTY_W - 6.0, y + 1.4, 0.64, DIM, "-"),
@@ -725,6 +732,15 @@ pub fn group(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> boo
         }
     }
     party_ui().toggles = toggles;
+    if let Some(pet) = &s.pin_offer {
+        // under the last card
+        let y = tops.last().zip(plans.last()).map_or(at[1] as f32, |(y, &(n, e))| y + party_card_h_rows(party_buff_rows(n, e)) + PARTY_GAP);
+        let words = fit(&r.ui, font, 0.62, &format!("Pin {pet}"), PARTY_W - 12.0);
+        let w = width(&r.ui, font, 0.62, &words) + 12.0;
+        hud.note(r, [x.floor() as i32, y.floor() as i32, (x + w) as i32, (y + PIN_H) as i32], Pick::PinPet);
+        panel(r, white, x, y, w, PIN_H);
+        text(r, font, x + 6.0, y + 2.0, 0.62, PIN_NAME, &words);
+    }
     true
 }
 
@@ -757,6 +773,9 @@ pub fn expand_party_buffs(id: u32) {
     }
 }
 
+/// The most the pet's card widens for a long name.
+const WIDEST_PET: f32 = 230.0;
+
 /// The pet's row, the group row's shape in its own piece.
 pub fn pet(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> bool {
     if !crate::settings::pc_mode() {
@@ -766,8 +785,16 @@ pub fn pet(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> bool 
     let Some((font, white, _)) = fonts(r) else { return false };
     let (x, y) = (at[0] as f32, at[1] as f32);
     // a little smaller than the player's own frame, which it hangs under
-    let (w, h) = (126.0, PARTY_HEAD);
+    // and as much wider as its name needs; no narrower as its health falls
+    let full = width(&r.ui, name_face(r, font), 0.66, &pet.name) + width(&r.ui, font, 0.6, "100%") + 12.0 + 5.0 + 1.0;
+    let (w, h) = (full.clamp(crate::extras::petbar::CARD, WIDEST_PET).ceil(), PARTY_HEAD);
+    crate::extras::petbar::card_is(w);
     hud.note(r, [x as i32, y as i32, (x + w) as i32, (y + h) as i32], Pick::Pet);
+    // the whole name under the mouse
+    let (a, z) = (r.ui.placed([x, y]), r.ui.placed([x + w, y + h]));
+    if hud.fx_point.is_some_and(|p| crate::floats::has([a[0], a[1], z[0], z[1]], p)) && !pet.name.is_empty() {
+        hud.fx_named = Some((crate::hudlayout::Piece::Pet, [x, y, w, h], pet.name.clone(), net::buffs::NO_END));
+    }
     panel(r, white, x, y, w, h);
     let ally = pet.is_ally;
     if pet.is_target || ally {
@@ -780,7 +807,12 @@ pub fn pet(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> bool 
     if let Some(t) = pct.as_deref() {
         text_right(r, font, x + w - 6.0, y + 1.8, 0.6, DIM, t);
     }
-    let bw = w - 12.0;
+    let mut bw = w - 12.0;
+    // a charm's time left, at the end of the bars
+    if let Some(t) = pet.charm.as_deref() {
+        text_right(r, font, x + w - 6.0, y + 13.0, 0.52, GOLD, t);
+        bw -= width(&r.ui, font, 0.52, t) + 4.0;
+    }
     if let Some((hp, _, _)) = pet.creature {
         let frac = hp as f32 / 255.0;
         bar_trail(r, white, x + 6.0, y + 15.2, bw, 5.7, frac, trail(Whose::Pet, frac, s.time_ms), super::stone::health(HP));
@@ -799,6 +831,6 @@ pub fn pet_orders(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) {
         return;
     }
     if let Some((_, white, _)) = fonts(r) {
-        petbar::draw(hud, r, white, [petbar::BESIDE, at[1] as f32], PARTY_HEAD);
+        petbar::draw(hud, r, white, [petbar::beside(), at[1] as f32], PARTY_HEAD);
     }
 }

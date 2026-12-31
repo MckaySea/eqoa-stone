@@ -260,10 +260,10 @@ impl Play {
         self.step_training();
         self.step_loot();
         self.step_drops();
-        if self.floats.is_open(Win::Menu) {
+        if self.floats.is_open(Win::Options) && self.floats.settings.in_menu {
             let bounds = self.start.as_ref().map_or([None; 6], |s| s.bounds);
             let v = crate::groupsearch::View { now: 0, range: (1, 60), loc, bounds: &bounds, reg: None };
-            self.floats.escape.place = crate::groupsearch::location(vui, &v, loc.world, loc.pos).replace('\n', ", ");
+            self.floats.settings.place = crate::groupsearch::location(vui, &v, loc.world, loc.pos).replace('\n', ", ");
         }
         if self.floats.is_open(Win::Group) {
             let bounds = self.start.as_ref().map_or([None; 6], |s| s.bounds);
@@ -350,8 +350,8 @@ impl Play {
         State {
             open: ICONS.map(|i| match i {
                 Icon::Map => self.map.open || self.floats.is_open(Win::Map),
-                Icon::Settings => self.mode == 34 || self.floats.is_open(Win::Options),
-                Icon::Menu => self.mode == 13 || self.floats.is_open(Win::Menu),
+                Icon::Settings => self.mode == 34 || (self.floats.is_open(Win::Options) && !self.floats.settings.in_menu),
+                Icon::Menu => self.mode == 13 || (self.floats.is_open(Win::Options) && self.floats.settings.in_menu),
                 i => i.float().is_some_and(|w| self.floats.is_open(w)),
             }),
             off: ICONS.map(|i| match i {
@@ -385,11 +385,20 @@ impl Play {
         match i {
             Icon::Map if crate::settings::map() => self.map.show(),
             Icon::Map => self.cues.push(Cue::Ui(9)),
+            // from one of the window's tabs to the other, or away
+            Icon::Settings if self.floats.is_open(Win::Options) && self.floats.settings.in_menu => {
+                self.floats.settings.tab(0);
+                self.cues.push(Cue::Ui(11));
+            }
             Icon::Settings => self.open_options(),
-            Icon::Menu if self.floats.is_open(Win::Menu) => {
-                self.toggle_float(Win::Menu);
+            Icon::Menu if self.floats.is_open(Win::Options) && self.floats.settings.in_menu => {
+                self.toggle_float(Win::Options);
             }
             Icon::Menu => self.open_start_menu(true),
+            Icon::Quick => {
+                self.quick_who();
+                self.toggle_float(Win::Quick);
+            }
             i => {
                 if let Some(n) = i.window() {
                     self.open_window(n);
@@ -567,6 +576,12 @@ impl Play {
                 crate::floats::worth::turn();
                 tick(self);
             }
+            Act::SpellOrder => {
+                crate::abilitysort::choose(crate::settings::ability_sort().next());
+                self.floats.book.top = 0;
+                tick(self);
+            }
+            Act::Tab(t) if hit.win == Some(Win::Options) => self.floats.settings.due.push((crate::floats::settings::Do::Tab(t), f[0])),
             Act::Tab(t) => {
                 match hit.win {
                     Some(Win::Mastery) => self.floats.mastery.go(t),
@@ -798,7 +813,6 @@ impl Play {
             // its list's, or that of what is said beside it
             Win::Find if shown.is_some_and(|s| Self::beside_list(&s, from)) => self.floats.find.read_top = top,
             Win::Find => self.floats.find.top = top,
-            Win::Menu => self.floats.escape.top = top,
             Win::Options => self.floats.settings.top = top,
             w => {
                 if let Some(r) = self.floats.people.get_mut(&w) {
@@ -944,6 +958,7 @@ impl Play {
             // to the merchant, the bank or the trade beside the bags; Shift asks how many
             Act::Item(i) if self.taker().is_some() => self.hand_over(i, self.shift),
             Act::Ware(i) => self.buy(i, self.shift),
+            Act::Chart(crate::floats::chart::Do::Sheet) => self.chart_right(f),
             Act::Loot(d @ crate::floats::loot::Do::Take(_)) => self.loot_act(d),
             Act::Vault(i) => self.take_out(i, self.shift),
             Act::Drops(crate::floats::drops::Do::Sift(d)) => self.sift_clear(d),
@@ -1041,7 +1056,6 @@ impl Play {
                     self.floats.find.scroll(-by);
                 }
             }
-            Win::Menu => self.floats.escape.scroll(-by),
             Win::Xp => self.floats.xp.scroll(-by),
             Win::Guilds => self.floats.guilds.scroll(-by),
             Win::Quick => self.floats.quick.scroll(-by),
@@ -1156,9 +1170,8 @@ impl Play {
             _ => return false,
         };
         match w {
-            Win::Menu | Win::Options if (down, along) == (0, 0) => return false,
+            Win::Options if (down, along) == (0, 0) => return false,
             Win::Options => self.floats.settings.step(if down != 0 { down } else { along }),
-            Win::Menu => self.floats.escape.step(if down != 0 { down } else { along }),
             Win::Mastery if along != 0 => {
                 let to = (self.floats.mastery.tab as i32 + along).rem_euclid(5);
                 self.floats.mastery.go(to as usize);
@@ -1626,15 +1639,53 @@ impl Play {
         i64::from(self.pc_slot_capacity().unwrap_or_else(|| self.ability_bars() * 5))
     }
 
+    /// Whether what is on the bars may be moved or taken off: said, when they are locked.
+    pub(crate) fn bars_open(&mut self) -> bool {
+        let locked = crate::settings::bars_locked();
+        if locked {
+            self.cues.push(Cue::Ui(8));
+            let line = if crate::settings::pc_mode() {
+                "Your hotbars are locked: you can add or replace gems, but not move or remove them."
+            } else {
+                "Your hotbars are locked: new gems can go on empty slots, but nothing can be moved or removed."
+            };
+            self.add_chat(line.into(), [1.0, 0.25, 0.25, 1.0]);
+        }
+        !locked
+    }
+
+    /// Whether slot `slot` takes ability `id`, or a macro: locked, the bars take what is
+    /// not on them yet, on an empty slot; in Stone in another's place too, which goes on the
+    /// pointer as it does unlocked. In Stone an ability on a row that is not shown
+    /// (`pc_action_rows`) is not on them: the player sees it nowhere.
+    pub(crate) fn bars_take(&mut self, id: Option<i64>, slot: i64) -> bool {
+        let shown = if crate::settings::pc_mode() { self.bar_slots() } else { i64::MAX };
+        let on = id.and_then(|id| self.abilities.get(&id)).filter(|a| a.valid != 0 && a.slot < shown).map(|a| (a.name.clone(), a.slot));
+        let empty = self.gem_in_slot(slot).is_none() && self.macro_gems.get(slot).is_none();
+        if on.is_none() && (empty || crate::settings::pc_mode()) {
+            return true;
+        }
+        if let Some((name, s)) = on && s != slot && crate::settings::pc_mode() && crate::settings::bars_locked() {
+            self.cues.push(Cue::Ui(8));
+            self.add_chat(format!("{name} is already on bar {}, slot {}. Unlock your hotbars to move it.", s / 10 + 1, s % 10 + 1), RED);
+            return false;
+        }
+        self.bars_open()
+    }
+
     /// An ability put on slot `slot`, where another is in its place: one on the
-    /// bars already changes places with it, else that one comes off.
+    /// bars already changes places with it, else that one goes on the pointer.
     fn bind_ability(&mut self, id: i64, slot: i64) {
+        if !self.bars_take(Some(id), slot) {
+            return;
+        }
         let Some(a) = self.abilities.get(&id) else { return };
         let (index, from) = (a.display_index, (a.valid != 0).then_some(a.slot));
         self.cues.push(Cue::Ui(13));
         match from {
             Some(s) if s == slot => {}
             Some(_) => self.move_gem_to(id, slot),
+            None if self.gem_from_book(id, slot) => {}
             None => self.book_actions(vec![crate::spellbook::Out::Send0033(index, slot)]),
         }
     }
@@ -1649,6 +1700,10 @@ impl Play {
                 let Some(a) = self.abilities.get(&id) else { return };
                 let from = a.display_index;
                 match hit.map(|h| h.act) {
+                    // by level: no place of its own to be moved to
+                    Some(Act::Ability(other)) if other != id && self.floats.book.tab == 0 && crate::settings::ability_sort() != crate::abilitysort::Sort::Own => {
+                        self.add_chat("Set the button beside the search back to Sort to move your abilities.".into(), [1.0; 4]);
+                    }
                     // among the others: its place in the list
                     Some(Act::Ability(other)) if other != id && self.floats.book.tab == 0 && !self.floats.book.field.on() => {
                         if let Some(to) = self.abilities.get(&other).map(|o| o.display_index) {
@@ -2015,10 +2070,13 @@ impl Play {
         let (sections, binds, about) = if self.floats.is_open(Win::Options) { (self.settings_shown(vui), self.binds_shown(vui), self.settings_note(vui)) } else { Default::default() };
         let waiting = self.options_wnd.waiting_pop();
         let (me, region) = (self.me(), if self.floats.is_open(Win::Drops) { self.region_here() } else { "" });
-        if self.floats.is_open(Win::Menu) {
+        let menu = if self.floats.is_open(Win::Options) && (self.floats.settings.in_menu || self.floats.settings.field.on()) {
             let rows = self.escape_rows(vui);
-            self.floats.escape.set(rows);
-        }
+            self.floats.settings.set_menu(rows);
+            self.floats.settings.menu_shown()
+        } else {
+            Vec::new()
+        };
         let lent: Vec<u32> = if self.floats.is_open(Win::Trade) { self.npcw.trade_state.mine.iter().map(|o| o.item.inv_index).filter(|&id| crate::inventory::find(&self.npcw.trade_state.inv, id).is_none()).collect() } else { Vec::new() };
         let places: Vec<(String, bool, bool)> = if self.floats.is_open(Win::Map) && self.floats.chart.places { self.chart_places() } else { Vec::new() };
         let filters = self.map.has_quest_list().then(crate::floats::chart::filters);
@@ -2195,12 +2253,8 @@ impl Play {
                         };
                         swap::draw(&mut pane, &said);
                     }
-                    Win::Menu => {
-                        let what = format!("Level {} {}", ctx.level, ctx.class_name);
-                        fl.escape.draw(&mut pane, &crate::floats::escape::Said { name: &ctx.player_name, what: what.trim(), now });
-                    }
                     Win::Options => {
-                        let said = crate::floats::settings::Said { groups: &crate::options::groups(), sections: &sections, changed: self.options_wnd.changed_pop(&self.options), note: &about, binds: &binds, waiting, now };
+                        let said = crate::floats::settings::Said { groups: &crate::options::groups(), sections: &sections, changed: self.options_wnd.changed_pop(&self.options), note: &about, menu: &menu, binds: &binds, waiting, now };
                         fl.settings.draw(&mut pane, &said);
                     }
                     Win::Map => {
@@ -2218,6 +2272,8 @@ impl Play {
                             waypoint: self.map.sheet_world().is_some_and(|(w, _)| self.map.waypoint(w).is_some()),
                             following: self.map.following(),
                             group: self.group.in_group && self.group.count() > 1,
+                            dungeon: self.map.dungeon_offer(),
+                            city: self.map.in_city(),
                         };
                         sheet = Some(fl.chart.draw(&mut pane, &said));
                     }

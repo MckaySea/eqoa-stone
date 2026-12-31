@@ -685,6 +685,9 @@ impl Play {
         }
         // a group member's card
         if let Some(crate::hud::Pick::Member(id)) = self.hud.as_ref().and_then(|h| h.2.pick(f)) {
+            if self.unpin_card(id) {
+                return true;
+            }
             let name = self.group.members.iter().take(self.group.count()).find(|m| m.id == id).map(|m| m.name.clone());
             return name.is_some_and(|n| self.open_player_menu(&n, Some(id), f));
         }

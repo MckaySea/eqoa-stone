@@ -893,6 +893,7 @@ fn shift_in(s: &State, piece: Piece, b: Beyond) -> [f32; 2] {
         Some(n) if s.read_for.is_some_and(|(_, pc)| pc) && s.layout.get(piece).is_none() && piece.chat_tab().is_some_and(|t| t > 0) => {
             place_detached(s, piece, b, n, raw)
         }
+        Some(n) if piece == Piece::Pet && s.read_for.is_some_and(|(_, pc)| pc) => clear_of_bars(s, n, clamp(raw, n, b), b),
         Some(n) => clamp(raw, n, b),
         None => [raw[0].round(), raw[1].round()],
     }
@@ -1092,6 +1093,18 @@ pub fn screen_rect(ui: &Ui, m: &Mark) -> [i32; 4] {
     let s = b.screen();
     let (a, z) = (local_point(m.piece, [s[0], s[1]], b), local_point(m.piece, [s[2], s[3]], b));
     [a[0].ceil() as i32, a[1].ceil() as i32, z[0].floor() as i32, z[1].floor() as i32]
+}
+
+/// The screen, and the other pieces of the last frame a click is not let
+/// through, as the piece of `m` draws.
+pub fn room(ui: &Ui, m: &Mark) -> crate::hudmenu::Room {
+    let b = Beyond { side: ui.side(), top: ui.top() };
+    let local = |r: [f32; 4]| {
+        let (a, z) = (local_point(m.piece, [r[0], r[1]], b), local_point(m.piece, [r[2], r[3]], b));
+        [a[0].floor() as i32, a[1].floor() as i32, z[0].ceil() as i32, z[1].ceil() as i32]
+    };
+    let taken = drawn_all().into_iter().filter(|(p, _)| *p != m.piece && !p.clicks_through()).map(|(_, r)| local(r)).collect();
+    crate::hudmenu::Room { screen: screen_rect(ui, m), taken }
 }
 
 /// The frame rectangle `quads` show: each one's bounds within its cut, a quad

@@ -323,7 +323,8 @@ impl Pregame {
     }
 
     /// The wheel's `lines` or a finger's drag of `dy` frame pixels: the
-    /// window up scrolls (PC Controls or character select).
+    /// window up scrolls (the licence, the update's notes, PC Controls, the
+    /// server list, character select, creation).
     pub fn scroll(&mut self, lines: f32, dy: f32) {
         if self.entering.is_some() { return; }
         match self.stage {
@@ -563,3 +564,12 @@ impl Pregame {
 // Stone UI (hook)
 #[path = "../stone/pregame.rs"]
 mod stone_ui;
+/// The wheel's `lines` (up positive) gathered in `acc`: the whole notches
+/// turned, down positive; a trackpad's part of one is kept for the next.
+pub(crate) fn notches(acc: &mut f32, lines: f32) -> i32 {
+    *acc -= lines;
+    let n = acc.trunc();
+    *acc -= n;
+    n as i32
+}
+

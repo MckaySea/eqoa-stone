@@ -3,7 +3,7 @@
 //! HUD as any other (`hudlayout::Piece::Settings`): moved and sized with it. What
 //! each is, what it does and its key are said over it under the mouse.
 //!
-//! The pictures (`iconbar.png`, thirteen of 96 by 96 in a row) are the client's own.
+//! The pictures (`iconbar.png`, fourteen of 96 by 96 in a row) are the client's own.
 
 use crate::skin::paint::{self, GOLD};
 use crate::skin::shape::Shape;
@@ -17,6 +17,7 @@ pub enum Icon {
     Bags,
     Character,
     Abilities,
+    Quick,
     Mastery,
     Quests,
     Map,
@@ -29,7 +30,7 @@ pub enum Icon {
     Menu,
 }
 
-pub const ICONS: [Icon; 13] = [Icon::Bags, Icon::Character, Icon::Abilities, Icon::Mastery, Icon::Quests, Icon::Map, Icon::Factions, Icon::Friends, Icon::Guild, Icon::Group, Icon::Auction, Icon::Settings, Icon::Menu];
+pub const ICONS: [Icon; 14] = [Icon::Bags, Icon::Character, Icon::Abilities, Icon::Quick, Icon::Mastery, Icon::Quests, Icon::Map, Icon::Factions, Icon::Friends, Icon::Guild, Icon::Group, Icon::Auction, Icon::Settings, Icon::Menu];
 
 const N: usize = ICONS.len();
 const SHEET: &[u8] = include_bytes!("iconbar.png");
@@ -42,6 +43,7 @@ impl Icon {
             Icon::Bags => "Bags",
             Icon::Character => "Character",
             Icon::Abilities => "Abilities",
+            Icon::Quick => "Quick Actions",
             Icon::Mastery => "Class Mastery",
             Icon::Quests => "Quests",
             Icon::Map => "Map",
@@ -61,6 +63,7 @@ impl Icon {
             Icon::Bags => "Everything you carry, and your tunar.",
             Icon::Character => "What you are wearing, and your stats.",
             Icon::Abilities => "Your spells and abilities. Put them on your bars from here.",
+            Icon::Quick => "Things to say and do in one press: emotes, chat lines and commands. Hold its key for the wheel.",
             Icon::Mastery => "Spend your mastery points, and choose how much experience goes to them.",
             Icon::Quests => "Your quests, what is left to do, and which ones show on your screen.",
             Icon::Map => "The world map, with your waypoints and places to find.",
@@ -87,7 +90,7 @@ impl Icon {
             Icon::Auction => 'P',
             Icon::Mastery => crate::play::MASTERY,
             Icon::Factions => crate::play::FACTIONS,
-            Icon::Map | Icon::Settings | Icon::Menu => return None,
+            Icon::Map | Icon::Quick | Icon::Settings | Icon::Menu => return None,
         };
         crate::play::SHORTCUTS.iter().position(|s| s.0 == letter)
     }
@@ -99,6 +102,7 @@ impl Icon {
             Icon::Bags => Win::Bags,
             Icon::Character => Win::Character,
             Icon::Abilities => Win::Abilities,
+            Icon::Quick => Win::Quick,
             Icon::Mastery => Win::Mastery,
             Icon::Quests => Win::Quests,
             Icon::Factions => Win::Factions,
@@ -106,8 +110,7 @@ impl Icon {
             Icon::Guild => Win::Guild,
             Icon::Group => Win::Group,
             Icon::Auction => Win::Auction,
-            Icon::Menu => Win::Menu,
-            Icon::Settings => Win::Options,
+            Icon::Menu | Icon::Settings => Win::Options,
             Icon::Map => return None,
         })
     }
@@ -115,7 +118,10 @@ impl Icon {
     /// Its key as it is said.
     pub fn key(self) -> Option<String> {
         match self {
-            Icon::Map => crate::binds::row_named("map").and_then(|r| crate::settings::with_binds(|b| b.profile_key(r, true).filter(|k| !k.is_empty()).map(crate::binds::display))),
+            Icon::Map | Icon::Quick => {
+                let row = crate::binds::row_named(if self == Icon::Map { "map" } else { "quick_chat" });
+                row.and_then(|r| crate::settings::with_binds(|b| b.profile_key(r, true).filter(|k| !k.is_empty()).map(crate::binds::display)))
+            }
             Icon::Settings => Some("F10".into()),
             Icon::Menu => Some("Esc".into()),
             i => crate::play::window_key_name(i.window()?),
@@ -240,7 +246,7 @@ mod tests {
         assert_eq!((w as usize, h, px.len()), (96 * N, 96, 96 * N * 96 * 4));
         for i in ICONS {
             assert!(!i.title().is_empty() && !i.about().is_empty());
-            assert!(i.window().is_some() != matches!(i, Icon::Map | Icon::Settings | Icon::Menu), "{i:?}");
+            assert!(i.window().is_some() != matches!(i, Icon::Map | Icon::Quick | Icon::Settings | Icon::Menu), "{i:?}");
             assert!(i.key().is_some(), "{i:?} has a key to say");
         }
     }

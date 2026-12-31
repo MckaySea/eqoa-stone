@@ -434,15 +434,16 @@ impl Play {
 
     // ---- the game's menu ----------------------------------------------------
 
-    /// The start menu as a pop-up: true where that is how it comes.
+    /// The start menu as the settings window's other tab: true where that is how it comes.
     pub(super) fn open_escape(&mut self) -> bool {
         if !self.floats_on() || self.start.is_none() {
             return false;
         }
         self.set_mode_zero();
-        self.floats.raise(Win::Menu);
-        self.floats.keyed = Some(Win::Menu);
-        self.cues.push(Cue::Ui(13));
+        self.floats.raise(Win::Options);
+        self.floats.keyed = Some(Win::Options);
+        self.adopt_settings();
+        self.floats.settings.tab(1);
         true
     }
 
@@ -485,7 +486,7 @@ impl Play {
             }
         }
         let Some(top) = menus.list.get(s.menu.main.menu) else { return Vec::new() };
-        top.entries
+        let mut rows: Vec<Row> = top.entries
             .iter()
             .filter_map(|e| {
                 let t = entry(e)?;
@@ -500,23 +501,20 @@ impl Play {
                     _ => Some(Row::Now(t)),
                 }
             })
-            .collect()
+            .collect();
+        // Quick Actions after the last that is done at once (Quest), else at the end
+        let key = super::stone_ui::row_key("quick_chat");
+        let at = rows.iter().rposition(|r| !r.category()).map_or(rows.len(), |i| i + 1);
+        rows.insert(at, Row::Now(Entry { text: Win::Quick.title().into(), dim: false, key, msg: escape::QUICK, id: 0 }));
+        rows
     }
 
     pub(super) fn escape_act(&mut self, d: escape::Do) {
         use escape::Do;
         match d {
             Do::Category(n) => {
-                self.floats.escape.choose(n);
+                self.floats.settings.choose_category(n);
                 self.cues.push(Cue::Ui(11));
-            }
-            Do::Back => {
-                self.close_float(Win::Menu);
-                self.cues.push(Cue::Ui(8));
-            }
-            Do::Options => {
-                self.close_float(Win::Menu);
-                self.open_options();
             }
             Do::Quit => self.escape_send(escape::QUIT, 0),
             Do::Send(msg, id) => self.escape_send(msg, id),
@@ -524,7 +522,17 @@ impl Play {
     }
 
     fn escape_send(&mut self, msg: u32, id: i32) {
-        self.floats.close(Win::Menu);
+        self.close_float(Win::Options);
+        // changes to be kept or not first
+        if self.floats.is_open(Win::Options) {
+            return;
+        }
+        if msg == escape::QUICK {
+            if !self.floats.is_open(Win::Quick) {
+                self.toggle_float(Win::Quick);
+            }
+            return;
+        }
         self.cues.push(Cue::Ui(13));
         // a window with a pop-up of its own is that one
         if let Some(n) = super::SHORTCUTS.iter().position(|s| s.2 == msg) {
