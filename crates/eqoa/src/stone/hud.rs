@@ -62,7 +62,12 @@ impl Hud {
         let x = ((cell[0] + cell[2] - w) / 2.0).min(x1 - 4.0 - w).max(x0 + 4.0);
         let y = if cell[3] + 3.0 + h <= y1 - 4.0 { cell[3] + 3.0 } else { (cell[1] - 3.0 - h).max(y0 + 4.0) };
         let frame = cell[2] - cell[0] > 3.0 * (cell[3] - cell[1]);
-        let (x, y) = if frame {
+        // the pet's card has its buttons beside it and its mover over it: over them
+        let pet = crate::hudlayout::drawn(crate::hudlayout::Piece::Pet).is_some_and(|p| (cell[0] - p[0]).abs() < 3.0 && (cell[1] - p[1]).abs() < 3.0);
+        let (x, y) = if pet {
+            let up = cell[1] - 13.0 - h;
+            (x, if up >= y0 + 4.0 { up } else { cell[3] + 3.0 })
+        } else if frame {
             let after = cell[2] + 4.0;
             let x = if after + w <= x1 - 4.0 { after } else { (cell[0] - 4.0 - w).max(x0 + 4.0) };
             (x, ((cell[1] + cell[3] - h) / 2.0).min(y1 - 4.0 - h).max(y0 + 4.0))

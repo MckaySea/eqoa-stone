@@ -53,6 +53,8 @@ struct Bar {
     gone: Option<i64>,
     /// the buttons as drawn (x0 y0 x1 y1, the frame's own points)
     hits: Vec<[f32; 4]>,
+    /// how wide its card is (`card_is`)
+    card: f32,
 }
 
 thread_local! {
@@ -128,10 +130,20 @@ const GAP: f32 = 1.6;
 const EDGE: f32 = 4.0;
 const SPLIT: f32 = 5.0;
 
-/// How long the strip is, and where the pet's drawing has its left end (`hud::PET_AT`,
-/// the card, a gap).
+/// How long the strip is.
 pub const WIDTH: f32 = 2.0 * EDGE + ORDERS.len() as f32 * SIDE + (ORDERS.len() - 1) as f32 * GAP + SPLIT;
-pub const BESIDE: f32 = 20.0 + 126.0 + 3.0;
+
+/// The pet's card as wide as it was drawn: no less than `CARD`, more for a long name.
+pub fn card_is(w: f32) {
+    with(|b| b.card = w);
+}
+
+pub const CARD: f32 = 126.0;
+
+/// Where the pet's drawing has the strip's left end (`hud::PET_AT`, the card, a gap).
+pub fn beside() -> f32 {
+    20.0 + with(|b| b.card).max(CARD) + 3.0
+}
 
 /// The buttons in a strip `h` high from `x`, `y`: the pet's card's height, beside it.
 pub fn draw(hud: &mut Hud, r: &mut UiRaster, white: usize, [x, y]: [f32; 2], h: f32) {

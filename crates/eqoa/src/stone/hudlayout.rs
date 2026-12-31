@@ -236,12 +236,13 @@ pub(super) fn column(s: &State, piece: Piece, b: Beyond) -> [f32; 2] {
     let factor = |p: Piece| k * f32::from(s.layout.percent[p.index()]) / 100.0;
     if piece == Piece::PetBar {
         // beside the pet's card wherever that is, on its other side where the screen ends
-        use crate::extras::petbar::{BESIDE, WIDTH};
+        use crate::extras::petbar::{WIDTH, beside};
         let (at, pet, own) = (shift_in(s, Piece::Pet, b), factor(Piece::Pet), factor(piece));
         let card = at[0] + CARDS_AT[0] * pet;
-        let after = card + (BESIDE - CARDS_AT[0]) * pet;
+        let beside = beside();
+        let after = card + (beside - CARDS_AT[0]) * pet;
         let x = if after + WIDTH * own > SCREEN_W + 2.0 * b.side { card - 3.0 * pet - WIDTH * own } else { after };
-        return [x - BESIDE * own, at[1] + CARDS_AT[1] * (pet - own)];
+        return [x - beside * own, at[1] + CARDS_AT[1] * (pet - own)];
     }
     if piece == Piece::Compass {
         // on the minimap's corner, or in the player's own frame, wherever that is
@@ -265,6 +266,23 @@ pub(super) fn column(s: &State, piece: Piece, b: Beyond) -> [f32; 2] {
         [at[0] + UNIT[2] * me, under + pet]
     };
     [x - CARDS_AT[0] * own, y - CARDS_AT[1] * own]
+}
+
+/// The pet's card, `n` moved by `at`, over the action bars where it would be behind them:
+/// put close above them, it was covered once another row was shown. Its place is kept, and
+/// it is back there when the row goes.
+pub(super) fn clear_of_bars(s: &State, n: [f32; 4], at: [f32; 2], b: Beyond) -> [f32; 2] {
+    let Some(bars) = s.drawn[Piece::SpellBars.index()] else { return at };
+    // its buttons go with it, beside it, while they are not put elsewhere
+    let with = if s.layout.get(Piece::PetBar).is_none() && crate::settings::client().pet_buttons {
+        s.drawn[Piece::PetBar.index()].map_or(0.0, |r| r[2] - r[0] + CARD_GAP)
+    } else {
+        0.0
+    };
+    let (x0, x1) = (n[0] + at[0], n[2] + at[0] + with);
+    let over = x0 < bars[2] && x1 > bars[0] && n[1] + at[1] < bars[3] && n[3] + at[1] > bars[1];
+    let up = (bars[1] - CARD_GAP - n[3]).round();
+    if over && n[1] + up >= b.screen()[1] { [at[0], up] } else { at }
 }
 
 /// How far under where the game has it the group's piece begins, in its own

@@ -141,6 +141,7 @@ impl Play {
         // whatever its words (Heirloom 3930: Torment Death, "Magical energy
         // assaults undead creatures", read as no kind)
         self.attack.ability_sent = self.abilities.get(&id).filter(|a| crate::settings::attack_abilities() && !self.auto_attack && target == self.target && (kind == Kind::Attack || super::starts_attack(a)) && self.hostile(target)).map(|_| (id, target, self.session.now())).or(self.attack.ability_sent);
+        self.charm_asked(id, target, web_time::Instant::now());
         let mut w = net::stream::Writer::op(0x0032);
         w.u32(self.ability_token).u8(slot as u8).u32(target);
         self.use_skill_tail(&mut w);

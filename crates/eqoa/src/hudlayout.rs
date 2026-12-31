@@ -893,6 +893,7 @@ fn shift_in(s: &State, piece: Piece, b: Beyond) -> [f32; 2] {
         Some(n) if s.read_for.is_some_and(|(_, pc)| pc) && s.layout.get(piece).is_none() && piece.chat_tab().is_some_and(|t| t > 0) => {
             place_detached(s, piece, b, n, raw)
         }
+        Some(n) if piece == Piece::Pet && s.read_for.is_some_and(|(_, pc)| pc) => clear_of_bars(s, n, clamp(raw, n, b), b),
         Some(n) => clamp(raw, n, b),
         None => [raw[0].round(), raw[1].round()],
     }

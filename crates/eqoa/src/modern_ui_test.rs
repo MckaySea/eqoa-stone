@@ -3,6 +3,7 @@
 //! as `offline_hud_test`'s fixtures; `EQOA_ONLY=<name>` takes one.
 
 use super::*;
+
 use crate::extras::{marks, temper::Temper, toast::Kind};
 
 const SIZE: (u32, u32) = (2560, 1369);
@@ -5657,4 +5658,22 @@ fn offline_chat_options_png() {
     }
     crate::chat::style::CLOCK.set(None);
     crate::settings::testing::reset(false);
+}
+
+/// The pet's card by hand: as wide as its name needs, its buttons beside it still.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_pets_card_fits_its_name_by_hand() {
+    use crate::hudlayout::{Piece, drawn};
+    let mut d = Desk::new();
+    (d.p.keyboard, d.p.touched) = (true, false);
+    let mut wide = |name: &str| {
+        d.p.pet_name = name.into();
+        d.frames(3);
+        let (card, bar) = (drawn(Piece::Pet).expect("the card"), drawn(Piece::PetBar).expect("its buttons"));
+        assert!((0.0..6.0).contains(&(bar[0] - card[2])), "{name}: {card:?} {bar:?}");
+        card[2] - card[0]
+    };
+    let (short, long, longest) = (wide("Rat"), wide("Deathfist champion"), wide("An Extraordinarily Long Winded Creature Of Old"));
+    assert!(short < long && long < longest, "{short} {long} {longest}");
 }

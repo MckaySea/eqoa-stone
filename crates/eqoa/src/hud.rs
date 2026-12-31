@@ -180,6 +180,8 @@ pub struct PetState {
     pub effects: Vec<u32>,
     /// Power Bars: its power of 255 where the server sends it.
     pub power: Option<u8>,
+    /// how long its charm still holds (`charmtime`)
+    pub charm: Option<String>,
 }
 
 /// Power Bars (the server owner's of 2026-11-12, "lets add power bars to
