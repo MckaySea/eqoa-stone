@@ -1967,6 +1967,9 @@ pub struct ClientOptions {
     pub inventory_bags: bool,
     /// Bag Sort: the order the Bags grid lays the pack out in (`bags::Sort`).
     pub bag_sort: crate::bags::Sort,
+    /// Ability Sort (our own): the abilities' window's and the spell book's
+    /// order (`abilitysort`).
+    pub ability_sort: crate::abilitysort::Sort,
     /// Bank Sort (petition 3843): the order the bank's Bags grid lays the
     /// bank out in (`bank::Sort`), turned by its own Sort button.
     pub bank_sort: crate::bank::Sort,
@@ -2848,6 +2851,7 @@ impl Default for ClientOptions {
             mouseover_cast: MouseoverCast::Off,
             inventory_bags: false,
             bag_sort: crate::bags::Sort::Pack,
+            ability_sort: crate::abilitysort::Sort::Own,
             bank_sort: crate::bank::Sort::Bank,
             compare_gear: CompareGear::Bags,
             weapon_swap_back: false,
@@ -3204,6 +3208,9 @@ impl ClientOptions {
         }
         if self.bag_sort != crate::bags::Sort::Pack {
             s.push_str(&format!("bag_sort={}\n", self.bag_sort.key()));
+        }
+        if self.ability_sort != crate::abilitysort::Sort::Own {
+            s.push_str(&format!("ability_sort={}\n", self.ability_sort.key()));
         }
         if self.bank_sort != crate::bank::Sort::Bank {
             s.push_str(&format!("bank_sort={}\n", self.bank_sort.key()));
@@ -3857,6 +3864,7 @@ impl ClientOptions {
                 ("inventory_style", "bags") => c.inventory_bags = true,
                 ("inventory_style", "list") => c.inventory_bags = false,
                 ("bag_sort", v) if crate::bags::Sort::from_key(v).is_some() => c.bag_sort = crate::bags::Sort::from_key(v).unwrap_or_default(),
+                ("ability_sort", v) if crate::abilitysort::Sort::from_key(v).is_some() => c.ability_sort = crate::abilitysort::Sort::from_key(v).unwrap_or_default(),
                 ("bank_sort", v) if crate::bank::Sort::from_key(v).is_some() => c.bank_sort = crate::bank::Sort::from_key(v).unwrap_or_default(),
                 ("compare_gear", "bags") => c.compare_gear = CompareGear::Bags,
                 ("compare_gear", "always") => c.compare_gear = CompareGear::Always,
@@ -5084,6 +5092,17 @@ pub fn bag_sort() -> crate::bags::Sort {
 /// Changes keeps it.
 pub fn set_bag_sort(sort: crate::bags::Sort) -> Result<(), String> {
     set_client(ClientOptions { bag_sort: sort, ..client() });
+    save_client()
+}
+
+/// Ability Sort now.
+pub fn ability_sort() -> crate::abilitysort::Sort {
+    client().ability_sort
+}
+
+/// Ability Sort chosen in the abilities' window or the spell book, and kept.
+pub fn set_ability_sort(sort: crate::abilitysort::Sort) -> Result<(), String> {
+    set_client(ClientOptions { ability_sort: sort, ..client() });
     save_client()
 }
 
@@ -7702,6 +7721,10 @@ mod tests {
         }
         let odd = ClientOptions::from_text("inventory_style=heap\nbag_sort=size\ncompare_gear=maybe\nbank_sort=size\n");
         assert!(!odd.inventory_bags && odd.bag_sort == crate::bags::Sort::Pack && odd.compare_gear == CompareGear::Bags);
+        assert!(!text.contains("ability_sort"));
+        for sort in crate::abilitysort::Sort::ALL {
+            assert_eq!(ClientOptions::from_text(&ClientOptions { ability_sort: sort, ..d }.to_text()).ability_sort, sort);
+        }
         // Bank Sort (petition 3843): Bank Order by default and not written,
         // each other written and read back, an unknown word the default
         assert!(d.bank_sort == crate::bank::Sort::Bank && !text.contains("bank_sort") && odd.bank_sort == crate::bank::Sort::Bank);

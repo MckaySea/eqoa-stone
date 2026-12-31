@@ -167,6 +167,7 @@ mod influence;
 mod input;
 mod macropage;
 mod macrogems;
+mod abilitysort;
 mod macroicon;
 mod macrolines;
 mod macros;

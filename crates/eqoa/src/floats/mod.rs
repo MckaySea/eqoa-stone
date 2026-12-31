@@ -367,6 +367,8 @@ pub enum Act {
     Kind(kinds::Kind),
     /// the coin over them: what shops pay said on each thing's card, or not
     Worth,
+    /// the abilities' order (`abilitysort`)
+    SpellOrder,
     /// an equip slot, the item in it if any
     Slot(i64, Option<usize>),
     /// the character's own picture: turned

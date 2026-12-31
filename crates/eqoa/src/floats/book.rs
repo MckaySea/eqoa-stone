@@ -5,6 +5,7 @@
 use super::pane::{LINE, MUTED, Pane, TAB};
 use super::{Act, Carry};
 use crate::extras::field::Field;
+use crate::abilitysort::Sort;
 use crate::skin::paint::{DIM, GOLD, WHITE};
 use crate::skin::shape::Shape;
 use net::dump::Ability;
@@ -21,18 +22,21 @@ pub struct Book {
 
 const TABS: [&str; 2] = ["All", "On My Bars"];
 const ROW: f32 = 28.0;
+/// The order's button, beside the search.
+const SORT: f32 = 74.0;
 /// The tabs, under the search.
 const TOP: f32 = 20.0;
 /// A second column where there is room for one as wide.
 const WIDE: f32 = 186.0;
 
-/// The ones shown, in the list's order (`SpellBook::build`'s).
-pub fn list(all: &BTreeMap<i64, Ability>, tab: usize, field: &Field) -> Vec<i64> {
+/// The ones shown, in the list's order (`SpellBook::build`'s; the bars' own on their tab),
+/// or by level.
+pub fn list(all: &BTreeMap<i64, Ability>, tab: usize, field: &Field, sort: Sort) -> Vec<i64> {
     let mut v: Vec<&Ability> = all.values().filter(|a| a.display_index < 252 && a.p14 != 0 && field.keeps(&a.name) && (tab == 0 || a.valid != 0)).collect();
-    if tab == 1 {
+    if tab == 1 && sort == Sort::Own {
         v.sort_by_key(|a| a.slot);
     } else {
-        v.sort_by_key(|a| (a.display_index == -1, a.display_index));
+        v.sort_by_key(|a| sort.place(a));
     }
     v.into_iter().map(|a| a.id).collect()
 }
@@ -84,8 +88,10 @@ pub fn place(a: &Ability) -> Option<String> {
 
 impl Book {
     pub fn draw(&mut self, p: &mut Pane, all: &BTreeMap<i64, Ability>, level: i64, carry: Option<Carry>, now: i64) {
-        p.field(&mut self.field, [0.0, 0.0, p.w, LINE], "Search your abilities", now);
-        let ids = list(all, self.tab, &self.field);
+        let sort = crate::settings::ability_sort();
+        p.field(&mut self.field, [0.0, 0.0, p.w - SORT - 4.0, LINE], "Search your abilities", now);
+        p.button([p.w - SORT, 0.0, SORT, LINE], sort.name(), false, Act::SpellOrder);
+        let ids = list(all, self.tab, &self.field, sort);
         let on_bars = all.values().filter(|a| a.valid != 0 && a.p14 != 0 && a.display_index < 252).count();
         p.right(p.w - 1.0, TOP + 3.0, 0.52, MUTED, &match (self.field.on(), ids.len()) {
             (true, n) => format!("{n} found"),
@@ -153,10 +159,17 @@ mod tests {
         let a = |id, name: &str, index, slot, on: i64| (id, Ability { id, name: name.into(), display_index: index, slot, valid: on, p14: 1, ..Default::default() });
         let all: BTreeMap<i64, Ability> = [a(1, "Smite", 2, 11, 1), a(2, "Minor Heal", 0, -1, 0), a(3, "Heal", 1, 3, 1), a(4, "Gone", 252, 0, 0)].into();
         let mut f = Field::default();
-        assert_eq!(list(&all, 0, &f), [2, 3, 1]);
-        assert_eq!(list(&all, 1, &f), [3, 1]);
+        assert_eq!(list(&all, 0, &f, Sort::Own), [2, 3, 1]);
+        assert_eq!(list(&all, 1, &f, Sort::Own), [3, 1]);
+        let mut leveled = all.clone();
+        for (id, level) in [(1, 9), (2, 20), (3, 4)] {
+            leveled.get_mut(&id).unwrap().level = level;
+        }
+        assert_eq!(list(&leveled, 0, &f, Sort::Low), [3, 1, 2]);
+        assert_eq!(list(&leveled, 0, &f, Sort::High), [2, 1, 3]);
+        assert_eq!(list(&leveled, 1, &f, Sort::High), [1, 3]);
         f.text = "heal".into();
-        assert_eq!(list(&all, 0, &f), [2, 3]);
+        assert_eq!(list(&all, 0, &f, Sort::Own), [2, 3]);
         assert_eq!(place(&all[&1]).as_deref(), Some("Bar 2 slot 2"));
         assert_eq!(place(&all[&2]), None);
     }

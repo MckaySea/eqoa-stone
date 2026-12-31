@@ -567,6 +567,11 @@ impl Play {
                 crate::floats::worth::turn();
                 tick(self);
             }
+            Act::SpellOrder => {
+                crate::abilitysort::choose(crate::settings::ability_sort().next());
+                self.floats.book.top = 0;
+                tick(self);
+            }
             Act::Tab(t) => {
                 match hit.win {
                     Some(Win::Mastery) => self.floats.mastery.go(t),
@@ -1649,6 +1654,10 @@ impl Play {
                 let Some(a) = self.abilities.get(&id) else { return };
                 let from = a.display_index;
                 match hit.map(|h| h.act) {
+                    // by level: no place of its own to be moved to
+                    Some(Act::Ability(other)) if other != id && self.floats.book.tab == 0 && crate::settings::ability_sort() != crate::abilitysort::Sort::Own => {
+                        self.add_chat("Set the button beside the search back to Sort to move your abilities.".into(), [1.0; 4]);
+                    }
                     // among the others: its place in the list
                     Some(Act::Ability(other)) if other != id && self.floats.book.tab == 0 && !self.floats.book.field.on() => {
                         if let Some(to) = self.abilities.get(&other).map(|o| o.display_index) {

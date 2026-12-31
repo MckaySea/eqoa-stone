@@ -441,6 +441,8 @@ fn row_word(vui: &Vui, word: i32) -> String {
         // Hide Look and Show Look on a worn item (`hidelook`)
         w if crate::extras::marks::word(w).is_some() => crate::extras::marks::word(w).unwrap_or_default().to_string(),
         w if crate::hidelook::word(w).is_some() => crate::hidelook::word(w).unwrap_or_default().to_string(),
+        // the spell book's Ability Sort (`abilitysort`)
+        w if crate::abilitysort::word(w).is_some() => crate::abilitysort::word(w).unwrap_or_default().to_string(),
         _ => vui.words.get(word as u16 as i32, vui.language).to_string(),
     }
 }

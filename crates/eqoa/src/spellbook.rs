@@ -50,12 +50,14 @@ const TARGET_WORDS: [(i32, i64); 5] = [(144, 0), (145, 1), (79, 2), (469, 3), (4
 const WEAPON_WORDS: [(i32, i32); 8] = [(342, 0), (343, 1), (344, 2), (345, 3), (346, 4), (348, 5), (347, 6), (339, 7)];
 
 /// The popup's entries (`Init`'s four, and vanilla's Unmemorize before
-/// Unmemorize All): word and message.
-const POPUP: [(i32, u32); 5] =
-    [(1016, 0x0804_0000), (200, 0x0808_0000), (crate::wndlist::WORD_UNMEMORIZE, UNMEMORIZE_ONE), (1800, 0x0809_0000), (161, 0x0802_0000)];
+/// Unmemorize All, and Ability Sort, our own): word and message.
+const POPUP: [(i32, u32); 6] =
+    [(1016, 0x0804_0000), (200, 0x0808_0000), (crate::wndlist::WORD_UNMEMORIZE, UNMEMORIZE_ONE), (1800, 0x0809_0000), (crate::abilitysort::WORD_SORT, SORT), (161, 0x0802_0000)];
 
 /// Unmemorize's message (ours; the game's popup has none).
 const UNMEMORIZE_ONE: u32 = 0x080A_0000;
+/// Ability Sort's (ours).
+const SORT: u32 = 0x080B_0000;
 
 /// What the book notes where it is drawn, for a pointer: the rows by
 /// index, a tab by its place from the left (`TAB` + place), a slot (`SLOT`
@@ -358,19 +360,26 @@ impl SpellBook {
     /// `BuildSpells` (by display index, -1 last) and `BuildSlots` (the
     /// memorized ones, by slot).
     pub fn build(&mut self, abilities: &BTreeMap<i64, Ability>) {
-        self.rows = abilities
-            .values()
-            .filter(|a| self.shown(a))
+        let sort = crate::settings::ability_sort();
+        let mut shown: Vec<&Ability> = abilities.values().filter(|a| self.shown(a)).collect();
+        // CompareSpells, or by level (`abilitysort`)
+        shown.sort_by_key(|a| sort.place(a));
+        self.rows = shown
+            .into_iter()
             .map(|a| Row { id: a.id, flags: 17, back: a.icon_back, front: a.icon_front, valid: a.valid != 0, index: a.display_index })
             .collect();
-        // CompareSpells
-        self.rows.sort_by(|x, y| match (x.index == -1, y.index == -1) {
-            (true, _) => std::cmp::Ordering::Greater,
-            (_, true) => std::cmp::Ordering::Less,
-            _ => x.index.cmp(&y.index),
-        });
         self.slots = abilities.values().filter(|a| a.valid != 0 && a.display_index < 252).map(|a| (a.id, a.slot, a.display_index)).collect();
         self.slots.sort_by_key(|s| s.1);
+    }
+
+    /// Ability Sort chosen: the same ability stays the selected one.
+    fn sort(&mut self, abilities: &BTreeMap<i64, Ability>, sort: crate::abilitysort::Sort) {
+        let id = self.rows.get(self.sel.max(0) as usize).map(|r| r.id);
+        crate::abilitysort::choose(sort);
+        self.build(abilities);
+        if let Some(i) = self.rows.iter().position(|r| Some(r.id) == id) {
+            self.sel = i as i32;
+        }
     }
 
     /// `BuildText`: the selected one's name and stats, and its description.
@@ -495,7 +504,10 @@ impl SpellBook {
         let row = (self.sel >= 0).then(|| self.rows.get(self.sel as usize).copied()).flatten();
         match msg {
             0x0808_0000 => {
-                // Arrange
+                // Arrange: in the character's own order, which it changes
+                if crate::settings::ability_sort() != crate::abilitysort::Sort::Own {
+                    self.sort(abilities, crate::abilitysort::Sort::Own);
+                }
                 self.hold();
                 self.x3c = false;
                 self.refocus(now);
@@ -529,6 +541,11 @@ impl SpellBook {
                     out.push(Out::Send0033(a.display_index, a.slot));
                     out.push(Out::Sound(13));
                 }
+                self.refocus(now);
+            }
+            SORT => {
+                self.sort(abilities, crate::settings::ability_sort().next());
+                out.push(Out::Sound(13));
                 self.refocus(now);
             }
             0x0809_0000 => {
@@ -1420,6 +1437,27 @@ mod tests {
 
     /// Arrange: hold one, move, X sends 0x003A (held index, target index);
     /// on itself nothing is sent.
+    /// Ability Sort: the rows by level, the selection kept on its ability;
+    /// Arrange goes back to the character's own order, which it changes.
+    #[test]
+    fn the_book_sorts_by_level_and_arrange_goes_back() {
+        use crate::abilitysort::Sort;
+        crate::settings::testing::reset(false);
+        let (mut b, map) = book(&[ability(1, 3, 9, false, -1), ability(2, 4, 2, false, -1), ability(3, 8, 5, false, -1), ability(4, 1, 5, false, -1)]);
+        let ids = |b: &SpellBook| b.rows.iter().map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!(ids(&b), [4, 1, 2, 3]);
+        b.sel = 1;
+        for want in [[2, 4, 3, 1], [1, 4, 3, 2], [4, 1, 2, 3]] {
+            b.popup_message(&map, SORT, 0, 0, &mut Vec::new());
+            assert_eq!((ids(&b), b.rows[b.sel as usize].id), (want.to_vec(), 1));
+        }
+        b.popup_message(&map, SORT, 0, 0, &mut Vec::new());
+        b.popup_message(&map, 0x0808_0000, 0, 0, &mut Vec::new());
+        assert_eq!((crate::settings::ability_sort(), ids(&b)), (Sort::Own, vec![4, 1, 2, 3]));
+        assert_eq!((b.mode, b.held.id, b.held_at), (1, 1, 1));
+        crate::settings::testing::reset(false);
+    }
+
     #[test]
     fn arrange_sends_003a() {
         let (mut b, map) = book(&[ability(1, 3, 1, false, -1), ability(2, 4, 1, false, -1), ability(3, 8, 1, false, -1)]);
