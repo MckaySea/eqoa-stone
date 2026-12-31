@@ -31,6 +31,8 @@ impl Play {
             (s.lit, s.about, s.hearing) = (None, None, false);
             self.options_wnd.begin_pop(&self.options);
         }
+        // the game's menu is the tab Escape turns to, not one the settings come back to
+        s.tab(0);
         let to = |g: Group| crate::options::groups().iter().position(|x| x.1 == g);
         if std::mem::take(&mut self.controls_open) {
             s.choose(to(Group::Controls).unwrap_or(0));
@@ -104,12 +106,17 @@ impl Play {
         if !self.floats.is_open(Win::Options) {
             return;
         }
+        self.options_wnd.controls_pop(self.floats.settings.binds_up());
         let (mut cues, mut ups) = (Vec::new(), Vec::new());
         for (d, x) in std::mem::take(&mut self.floats.settings.due) {
             // a key waited for, and something else pressed: it is no longer
-            let waited = self.options_wnd.controls_pop(self.floats.settings.controls()).capture.take().is_some();
+            let waited = self.options_wnd.controls_pop(self.floats.settings.binds_up()).capture.take().is_some();
             let (w, o) = (&mut self.options_wnd, &mut self.options);
             match d {
+                Do::Tab(n) => {
+                    self.floats.settings.tab(n);
+                    cues.push(11);
+                }
                 Do::Group(n) => {
                     self.floats.settings.choose(n);
                     cues.push(11);
@@ -192,13 +199,18 @@ impl Play {
 
     /// What is said at the foot of the settings.
     pub(super) fn settings_note(&mut self, vui: &vi::ui::Vui) -> String {
-        let about = self.floats.settings.about;
-        if self.floats.settings.controls() {
+        let s = &self.floats.settings;
+        let (searching, about, bind) = (s.field.on(), s.about, s.about_bind);
+        if s.in_menu && !searching {
+            let pl = &self.dump.player;
+            return format!("{}, level {}. {}", pl.name, pl.level, self.floats.settings.place);
+        }
+        if if searching { bind.is_some() || self.options_wnd.waiting_pop().is_some() } else { s.controls() } {
             let c = self.options_wnd.controls_pop(true);
             if let Some(s) = c.said(vui) {
                 return s;
             }
-            return match about.and_then(|r| crate::binds::ROWS.get(r as usize)) {
+            return match bind.and_then(|r| crate::binds::ROWS.get(r)) {
                 Some(row) if !row.help.is_empty() => crate::bindpage::expand(vui, row.help),
                 _ => "Click a key to change it, right-click it to clear it.".into(),
             };
@@ -209,17 +221,17 @@ impl Play {
     /// The settings the window shows now.
     pub(super) fn settings_shown(&self, vui: &vi::ui::Vui) -> Vec<(String, Vec<crate::options::Line>)> {
         let s = &self.floats.settings;
-        if s.controls() {
-            Vec::new()
-        } else if s.field.on() {
+        if s.field.on() {
             self.options_wnd.found(vui, &self.options, &s.field.text)
+        } else if s.controls() || s.in_menu {
+            Vec::new()
         } else {
             self.options_wnd.sections(vui, &self.options, s.group())
         }
     }
 
     pub(super) fn binds_shown(&self, vui: &vi::ui::Vui) -> Vec<pop::Bind> {
-        if self.floats.settings.controls() { pop::rows(vui, &self.floats.settings) } else { Vec::new() }
+        if self.floats.settings.binds_up() { pop::rows(vui, &self.floats.settings) } else { Vec::new() }
     }
 
     // ---- training -----------------------------------------------------------

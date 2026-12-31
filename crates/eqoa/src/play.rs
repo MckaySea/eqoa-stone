@@ -10287,6 +10287,17 @@ impl Play {
         self.target = u32::MAX;
     }
 
+    /// Escape in play with no window up: the target let go, and with none the
+    /// game's menu (the client's own; START opens the menu at once).
+    pub fn escape_key(&mut self) {
+        if self.target == u32::MAX {
+            self.open_start_menu(true);
+        } else {
+            self.clear_target();
+            self.cues.push(crate::sound::Cue::Ui(8));
+        }
+    }
+
     /// `UpdateControls`' opening: the pad lost (its mode from 1 to 0) says
     /// so in red (word 1805) and stops the auto-attack and the autorun.
     pub fn pad_mode(&mut self, mode: i32) {
@@ -18736,6 +18747,21 @@ mod commands {
         crate::settings::set_client(crate::settings::ClientOptions { pc_mode: false, ..crate::settings::client() });
     }
 
+    /// Escape lets the target go and opens nothing; with none, it is the menu's,
+    /// as START is with one or without.
+    #[test]
+    fn escape_lets_the_target_go_before_the_menu() {
+        let kept = crate::settings::client();
+        for pc_mode in [false, true] {
+            crate::settings::set_client(crate::settings::ClientOptions { pc_mode, ..kept.clone() });
+            let mut p = play();
+            p.target = 0x300;
+            p.escape_key();
+            assert_eq!((p.target, p.mode, p.start_open), (u32::MAX, 0, None), "PC {pc_mode}");
+        }
+        crate::settings::set_client(kept);
+    }
+
     /// Start (144, whichever button the Start menu's row is on) opens the
     /// Start menu from play in the PC interface, as in the Controller one and
     /// as Escape does, and never Options (a player's report, 2026-12-27).
@@ -18760,6 +18786,10 @@ mod commands {
             p.hud = Some((crate::ui::Vui::new(Default::default(), Default::default(), Vec::new()), crate::ui::UiAssets::default(), crate::hud::Hud::new()));
             p.set_key(144, true, &mut walker, 16.0 / 9.0);
             assert_eq!((p.mode, p.start_open), (13, Some(true)), "PC {pc_mode}: the Start menu");
+            p.close_start_menu(0);
+            p.start_open = None;
+            p.escape_key();
+            assert_eq!((p.mode, p.start_open), (13, Some(true)), "PC {pc_mode}: Escape with no target");
             p.set_key(144, false, &mut walker, 16.0 / 9.0);
             // the control: Options opens from play, on its own mode
             p.close_start_menu(0);

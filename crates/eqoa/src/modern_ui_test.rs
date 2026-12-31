@@ -3,6 +3,7 @@
 //! as `offline_hud_test`'s fixtures; `EQOA_ONLY=<name>` takes one.
 
 use super::*;
+
 use crate::extras::{marks, temper::Temper, toast::Kind};
 
 const SIZE: (u32, u32) = (2560, 1369);
@@ -275,8 +276,10 @@ fn offline_modern_ui_png() {
             "float-find-item" => p.find_item("Icebear Fetish"),
             "float-find-quest" => (p.floats.find.field.text, p.floats.find.tab) = ("venathorn".into(), 6),
             "float-find-spells" => (p.floats.find.field.text, p.floats.find.tab) = ("wizard fire".into(), 4),
+            "float-escape" | "float-least-4" => p.floats.settings.tab(1),
             "float-escape-find" => {
-                p.floats.escape.field.text = "invite".into();
+                p.floats.settings.tab(1);
+                p.floats.settings.field.text = "invite".into();
             }
             "float-merchant-many" => {
                 p.floats.count = Some(crate::floats::count::Count::new("Healing Potion", icons[2], "Buy", crate::floats::count::What::Buy(5), 6, 20, Some(66)));
@@ -343,14 +346,14 @@ const FLOATS: [(&str, &[Win], Option<[f32; 2]>); 60] = [
     ("float-least-1", &[Win::Mastery, Win::Quests, Win::Guild, Win::Friends], None),
     ("float-least-2", &[Win::Group, Win::Factions, Win::Abilities, Win::Bags], None),
     ("float-slate", &[Win::Quests, Win::Group], None),
-    ("float-escape", &[Win::Menu], Some([420.0, 190.0])),
-    ("float-escape-find", &[Win::Menu], None),
+    ("float-escape", &[Win::Options], Some([420.0, 190.0])),
+    ("float-escape-find", &[Win::Options], None),
     ("float-merchant", &[Win::Merchant], Some([200.0, 200.0])),
     ("float-merchant-many", &[Win::Merchant], Some([300.0, 190.0])),
     ("float-bank", &[Win::Bank], Some([610.0, 205.0])),
     ("float-trade", &[Win::Trade], Some([180.0, 190.0])),
     ("float-slate-shop", &[Win::Merchant], None),
-    ("float-least-4", &[Win::Menu, Win::Merchant], None),
+    ("float-least-4", &[Win::Options, Win::Merchant], None),
     ("float-settings", &[Win::Options], Some([400.0, 232.0])),
     ("float-settings-sound", &[Win::Options], Some([470.0, 160.0])),
     ("float-settings-keys", &[Win::Options], Some([450.0, 200.0])),
@@ -937,7 +940,7 @@ fn icons_menu_shops_and_settings_by_hand() {
     }
     let icon = |d: &Desk, i: Icon| mid(d.p.hud.as_ref().unwrap().2.icon_at(i).unwrap());
     // ---- the icons: each its window up, and away again; what each is, over it
-    for (i, w) in [(Icon::Bags, Win::Bags), (Icon::Character, Win::Character), (Icon::Abilities, Win::Abilities), (Icon::Quests, Win::Quests), (Icon::Friends, Win::Friends), (Icon::Guild, Win::Guild), (Icon::Auction, Win::Auction), (Icon::Settings, Win::Options), (Icon::Menu, Win::Menu)] {
+    for (i, w) in [(Icon::Bags, Win::Bags), (Icon::Character, Win::Character), (Icon::Abilities, Win::Abilities), (Icon::Quests, Win::Quests), (Icon::Friends, Win::Friends), (Icon::Guild, Win::Guild), (Icon::Auction, Win::Auction), (Icon::Settings, Win::Options), (Icon::Menu, Win::Options)] {
         for up in [true, false] {
             let at = icon(&d, i);
             d.click(at, false);
@@ -954,16 +957,41 @@ fn icons_menu_shops_and_settings_by_hand() {
     assert!(!d.key(Typed::Escape), "nothing up: the menu's");
     d.p.open_start_menu(true);
     d.frames(2);
-    assert_eq!((d.p.mode, d.p.floats.open.clone()), (0, vec![Win::Menu]));
-    let pet = d.p.floats.escape.rows.iter().position(|r| matches!(r, escape::Row::Category(n, _) if n == "Pet")).unwrap();
-    let at = find(&d, Some(Win::Menu), &|a| a == Act::Escape(escape::Do::Category(pet)));
+    assert_eq!((d.p.mode, d.p.floats.open.clone()), (0, vec![Win::Options]));
+    assert!(d.p.floats.settings.in_menu);
+    // its categories down the left, the settings on the tab beside it and back
+    let pet = d.p.floats.settings.rows.iter().position(|r| matches!(r, escape::Row::Category(n, _) if n == "Pet")).unwrap();
+    let at = find(&d, Some(Win::Options), &|a| a == Act::Escape(escape::Do::Category(pet)));
     d.click(at, false);
-    assert_eq!(d.p.floats.escape.at, pet);
+    d.frames(2);
+    assert_eq!(d.p.floats.settings.category, pet);
+    for (t, menu) in [(0, false), (1, true)] {
+        let at = find(&d, Some(Win::Options), &|a| a == Act::Tab(t));
+        d.click(at, false);
+        d.frames(2);
+        assert_eq!((d.p.floats.settings.in_menu, d.p.floats.settings.category), (menu, pet));
+        assert_eq!(d.p.floats.hits.iter().any(|h| matches!(h.act, Act::Escape(escape::Do::Category(_)))), menu);
+    }
+    // Quick Actions, with its key, by the menu's own row and by the search
+    for words in ["", "quick actions"] {
+        d.p.floats.settings.field.text = words.into();
+        d.frames(2);
+        let at = find(&d, Some(Win::Options), &|a| a == Act::Escape(escape::Do::Send(escape::QUICK, 0)));
+        d.click(at, false);
+        d.frames(2);
+        assert!(d.p.floats.is_open(Win::Quick) && !d.p.floats.is_open(Win::Options), "{words:?}");
+        d.p.close_float(Win::Quick);
+        d.p.open_start_menu(true);
+        d.frames(2);
+    }
+    assert!(d.p.floats.settings.rows.iter().any(|r| matches!(r, escape::Row::Now(e) if e.msg == escape::QUICK && e.key.as_deref() == Some("Z"))));
     // every entry the old menu led to is somewhere in it
-    let laid: Vec<(u32, i32)> = d.p.floats.escape.rows.iter().flat_map(|r| match r {
+    let hud = d.p.hud.take().unwrap();
+    let laid: Vec<(u32, i32)> = d.p.escape_rows(&hud.0).iter().flat_map(|r| match r {
         escape::Row::Now(e) => vec![(e.msg, e.id)],
         escape::Row::Category(_, s) => s.iter().flat_map(|s| s.entries.iter().map(|e| (e.msg, e.id))).collect(),
     }).chain([(escape::OPTIONS, 0), (escape::QUIT, 0)]).collect();
+    d.p.hud = Some(hud);
     let s = d.p.start.as_ref().unwrap();
     let (mut stack, mut n) = (vec![s.menu.main.menu], 0);
     while let Some(m) = stack.pop() {
@@ -983,9 +1011,9 @@ fn icons_menu_shops_and_settings_by_hand() {
     d.click(at, false);
     d.typed("who");
     d.frames(2);
-    let at = find(&d, Some(Win::Menu), &|a| matches!(a, Act::Escape(escape::Do::Send(0x0B03_0004, _))));
+    let at = find(&d, Some(Win::Options), &|a| matches!(a, Act::Escape(escape::Do::Send(0x0B03_0004, _))));
     d.click(at, false);
-    assert!(d.p.floats.is_open(Win::Who) && !d.p.floats.is_open(Win::Menu) && d.p.mode == 0);
+    assert!(d.p.floats.is_open(Win::Who) && !d.p.floats.is_open(Win::Options) && d.p.mode == 0);
     d.key(Typed::Escape);
     // a page the menu opens comes back to it
     d.p.start_actions(vec![(0x0B0B_0002, 0)]);
@@ -993,7 +1021,7 @@ fn icons_menu_shops_and_settings_by_hand() {
     assert_ne!(d.p.mode, 0, "the mail");
     d.p.open_start_menu(false);
     d.frames(2);
-    assert!(d.p.mode == 0 && d.p.floats.is_open(Win::Menu));
+    assert!(d.p.mode == 0 && d.p.floats.is_open(Win::Options) && d.p.floats.settings.in_menu);
     d.key(Typed::Escape);
     assert!(d.p.floats.open.is_empty());
     // ---- a merchant, beside the bags it brings
@@ -3990,7 +4018,7 @@ fn offline_guilds_png() {
         // the menu's way to it, and an ability's card in the abilities' window
         let mut p = build();
         p.session.guild_list = true;
-        p.floats.raise(Win::Menu);
+        p.open_start_menu(true);
         shot("menu", p);
         let mut p = build();
         for a in p.abilities.values_mut() {
@@ -4860,8 +4888,8 @@ fn offline_official_1229_png() {
         p.session.raid_offer = true;
         (p.group.in_group, p.group.leader) = (true, true);
         p.raid_menu();
-        up(&mut p, &Win::Menu);
-        p.floats.escape.field.text = "loot rules".into();
+        p.open_start_menu(true);
+        p.floats.settings.field.text = "loot rules".into();
         shot("loot-rules", p);
     }
     crate::settings::testing::reset(false);
@@ -4872,7 +4900,7 @@ fn offline_official_1229_png() {
     d.p.raid_menu();
     d.p.open_start_menu(true);
     d.frames(3);
-    let rules: Vec<_> = d.p.floats.escape.rows.iter().flat_map(|r| match r {
+    let rules: Vec<_> = d.p.floats.settings.rows.iter().flat_map(|r| match r {
         crate::floats::escape::Row::Category(_, s) => s.iter().filter(|s| s.title.ends_with("Loot Rules")).cloned().collect(),
         _ => Vec::new(),
     }).collect();
@@ -4972,7 +5000,7 @@ fn one_hand_and_the_menu_keys_by_hand() {
     // the Start menu's button: the Escape menu, and away
     d.p.open_start_menu(true);
     d.frames(3);
-    assert!(d.p.floats.is_open(Win::Menu) && d.p.mode == 0);
+    assert!(d.p.floats.is_open(Win::Options) && d.p.floats.settings.in_menu && d.p.mode == 0);
     d.p.floats.close_all();
     crate::settings::testing::reset(false);
 }
@@ -5656,5 +5684,85 @@ fn offline_chat_options_png() {
         }
     }
     crate::chat::style::CLOCK.set(None);
+    crate::settings::testing::reset(false);
+}
+
+/// The menu opened by hand has no line taken up: keys are the game's.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_menu_opens_with_no_line_by_hand() {
+    let mut d = Desk::new();
+    for again in [false, true] {
+        d.p.open_start_menu(true);
+        d.frames(3);
+        assert!(d.p.floats.is_open(Win::Options) && d.p.floats.settings.in_menu);
+        assert!(!d.p.floats.typing(), "opened again {again}");
+        let f = d.p.floats.hits.iter().find(|h| h.win == Some(Win::Options) && h.act == crate::floats::Act::Field).map(|h| mid(h.rect)).expect("the search");
+        d.click(f, false);
+        assert!(d.p.floats.typing());
+        d.p.close_float(Win::Options);
+        d.frames(2);
+    }
+    d.p.open_start_menu(true);
+    d.frames(2);
+    assert!(!d.p.floats.typing(), "the line it had when it was put away");
+}
+
+/// One line searches the settings, the game's menu and the keys, whichever tab is up;
+/// a key found is changed there, and a tab pressed puts the search away.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn one_search_goes_through_both_tabs_by_hand() {
+    use crate::extras::field::Typed;
+    use crate::floats::{Act, escape, settings::Do};
+    let mut d = Desk::new();
+    let tab_at = |d: &Desk, t: usize| d.p.floats.hits.iter().rev().find(|h| h.act == Act::Tab(t)).map(|h| mid(h.rect)).unwrap();
+    let settings = |d: &Desk| d.p.floats.hits.iter().any(|h| matches!(h.act, Act::Set(Do::Step(..) | Do::Slide(..) | Do::Press(_))));
+    // (the list down the left has rows of its own that do something)
+    let menu = |d: &Desk| {
+        let line = d.p.floats.hits.iter().find(|h| h.act == Act::Field).unwrap().rect[0];
+        d.p.floats.hits.iter().any(|h| matches!(h.act, Act::Escape(escape::Do::Send(..))) && h.rect[0] >= line - 24.0)
+    };
+    let keys = |d: &Desk| d.p.floats.hits.iter().find_map(|h| match h.act {
+        Act::Set(Do::Bind(row, 0)) => Some((row, mid(h.rect))),
+        _ => None,
+    });
+    let look = |d: &mut Desk, words: &str| {
+        d.p.floats.settings.field.text = words.into();
+        d.p.floats.settings.top = 0;
+        d.frames(2);
+    };
+    for tab in [0, 1] {
+        d.p.open_options();
+        d.frames(2);
+        let at = tab_at(&d, tab);
+        d.click(at, false);
+        d.frames(2);
+        assert!(d.p.floats.hits.iter().any(|h| h.act == Act::Field), "the line is up on tab {tab}");
+        look(&mut d, "smooth health bars");
+        assert!(settings(&d) && !menu(&d) && keys(&d).is_none(), "tab {tab}: {} {} {:?}", settings(&d), menu(&d), keys(&d));
+        // "Show" holds it too: from the settings' tab the menu's Who is under those
+        look(&mut d, "who");
+        if tab == 0 {
+            d.p.floats.settings.top = i32::MAX;
+            d.frames(2);
+            assert!(menu(&d) || keys(&d).is_some(), "the end of the list, tab {tab}");
+            look(&mut d, "boot");
+        }
+        assert!(menu(&d), "tab {tab}");
+        look(&mut d, "quick chat");
+        let (row, at) = keys(&d).expect("the keys are found");
+        d.click(at, false);
+        d.frames(2);
+        assert_eq!(d.p.options_wnd.waiting_pop(), Some((row, 0)), "waits for a key, tab {tab}");
+        // a tab pressed: the search is gone, and so is the wait
+        let at = tab_at(&d, tab);
+        d.click(at, false);
+        d.frames(2);
+        assert!(!d.p.floats.settings.field.on() && d.p.options_wnd.waiting_pop().is_none(), "tab {tab}");
+        assert_eq!(d.p.floats.settings.in_menu, tab == 1);
+        d.key(Typed::Escape);
+        d.frames(2);
+    }
     crate::settings::testing::reset(false);
 }

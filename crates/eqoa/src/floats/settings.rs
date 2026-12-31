@@ -1,9 +1,9 @@
-//! The settings: what there is down the left, all of each on the right under its
+//! The settings and, on a tab of its own, the game's menu (`escape`): what there is down the left, all of each on the right under its
 //! pages' names, a line that searches every one. The settings themselves, what a step
 //! does to each and what is kept are the Options window's (`options::WndOptions`).
 
-use super::pane::{BRONZE, FOOT_BUTTON, LINE, MUTED, Pane};
-use super::Act;
+use super::pane::{BRONZE, FOOT_BUTTON, LINE, MUTED, Pane, TAB};
+use super::{Act, escape};
 use crate::binds;
 use crate::extras::field::{Field, keeps};
 use crate::options::{Control, Group, Line};
@@ -12,6 +12,8 @@ use crate::skin::shape::Shape;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Do {
+    /// the settings, or the game's menu
+    Tab(usize),
     Group(usize),
     Step(i32, i32),
     Press(i32),
@@ -41,8 +43,15 @@ pub struct Settings {
     pub hearing: bool,
     /// up, and what it would put back kept
     pub begun: bool,
-    /// the setting last under the pointer
+    /// the game's menu is up: what is in it, and its category laid open
+    pub in_menu: bool,
+    pub rows: Vec<escape::Row>,
+    pub category: usize,
+    /// where the player is, in words (the game menu's foot)
+    pub place: String,
+    /// the setting last under the pointer, or the control
     pub about: Option<i32>,
+    pub about_bind: Option<usize>,
 }
 
 pub struct Said<'a> {
@@ -50,6 +59,8 @@ pub struct Said<'a> {
     pub sections: &'a [(String, Vec<Line>)],
     pub changed: bool,
     pub note: &'a str,
+    /// the game's menu: its category laid open, or what the search finds in it
+    pub menu: &'a [escape::Section],
     /// the controls: each row's words, its key, its button; the one waited for
     pub binds: &'a [Bind],
     pub waiting: Option<(usize, i32)>,
@@ -65,10 +76,14 @@ pub struct Bind {
     pub may: [bool; 2],
 }
 
+/// The two tabs, and what is under them before the rest.
+pub const TABS: f32 = TAB + 5.0;
 const SIDE: f32 = 112.0;
 const ROW: f32 = 17.0;
 const HEAD: f32 = 16.0;
 const NOTE: f32 = 25.0;
+/// What is found, under the name of where it is.
+const CAPTION: f32 = 18.0;
 /// A page's warning, a line of it, and its ink.
 const WARN: f32 = 12.0;
 const RED: [f32; 4] = [1.0, 0.44, 0.38, 1.0];
@@ -139,12 +154,45 @@ impl Settings {
     }
 
     pub fn choose(&mut self, n: usize) {
+        self.tab(0);
         (self.at, self.top, self.lit) = (n, 0, None);
         self.field.clear();
         self.hearing = false;
     }
 
+    /// The settings (0) at the page they were at, or the game's menu (1).
+    pub fn tab(&mut self, n: usize) {
+        if self.in_menu != (n == 1) || self.field.on() {
+            self.in_menu = n == 1;
+            (self.top, self.lit, self.about, self.about_bind, self.hearing) = (0, None, None, None, false);
+            self.field.clear();
+        }
+    }
+
+    /// The game's menu as it is now.
+    pub fn set_menu(&mut self, rows: Vec<escape::Row>) {
+        self.rows = rows;
+        if !self.rows.get(self.category).is_some_and(escape::Row::category) {
+            self.category = self.rows.iter().position(escape::Row::category).unwrap_or(0);
+        }
+    }
+
+    pub fn choose_category(&mut self, n: usize) {
+        (self.category, self.top) = (n, 0);
+        self.field.clear();
+    }
+
+    pub fn menu_shown(&self) -> Vec<escape::Section> {
+        escape::shown(&self.rows, self.category, self.field.on().then_some(self.field.text.as_str()))
+    }
+
+    /// The next page (`d` 1) or the one before, of the tab that is up.
     pub fn step(&mut self, d: i32) {
+        if self.in_menu {
+            let all: Vec<usize> = (0..self.rows.len()).filter(|&i| self.rows[i].category()).collect();
+            let Some(k) = all.iter().position(|&i| i == self.category) else { return };
+            return self.choose_category(all[(k as i32 + d).rem_euclid(all.len() as i32) as usize]);
+        }
         let n = crate::options::groups().len() as i32;
         self.choose((self.at as i32 + d).rem_euclid(n) as usize);
     }
@@ -155,7 +203,12 @@ impl Settings {
 
     /// The controls are shown, and take the keys they wait for.
     pub fn controls(&self) -> bool {
-        self.group() == Group::Controls
+        !self.in_menu && self.group() == Group::Controls
+    }
+
+    /// The controls are among what is shown: on their own page, or with all that is found.
+    pub fn binds_up(&self) -> bool {
+        self.controls() || self.field.on()
     }
 
     /// The controls' rows that the words searched for keep.
@@ -164,14 +217,25 @@ impl Settings {
     }
 
     pub fn draw(&mut self, p: &mut Pane, s: &Said) {
+        let menu = self.in_menu;
+        let wide = p.w;
+        // one line beside them searches both: neither is up while it does
+        let searching = self.field.on();
+        let end = p.tabs(0.0, wide, &["Settings".into(), "Game Menu".into()], if searching { usize::MAX } else { menu as usize });
+        let from = (SIDE + 10.0).max(end + 8.0);
+        p.field(&mut self.field, [from, 0.0, wide - from, LINE], "Search settings, the menu and keys", s.now);
+        p.rule(0.0, TAB, wide);
+        let p = &mut p.part([0.0, TABS, wide, p.h - TABS]);
         let foot = p.h - FOOT_BUTTON;
         let controls = self.controls();
-        let searching = self.field.on() && !controls;
         let h = foot - 8.0;
         p.well([0.0, 0.0, SIDE, h]);
         // as many as there are, closer together where the window is low
-        let step = ((h - 4.0) / s.groups.len().max(1) as f32).min(ROW);
-        for (i, (name, _)) in s.groups.iter().enumerate() {
+        let step = ((h - 4.0) / if menu { self.rows.len() } else { s.groups.len() }.max(1) as f32).min(ROW);
+        if menu {
+            escape::side(p, SIDE, step, &self.rows, (!searching).then_some(self.category));
+        }
+        for (i, (name, _)) in s.groups.iter().enumerate().filter(|_| !menu) {
             let at = [1.0, 2.0 + i as f32 * step, SIDE - 2.0, step];
             let up = i == self.at && !searching;
             p.row(at, i, up);
@@ -180,12 +244,19 @@ impl Settings {
             p.hit(at, Act::Set(Do::Group(i)));
         }
         let (x, w) = (SIDE + 10.0, p.w - SIDE - 10.0);
-        p.field(&mut self.field, [x, 0.0, w, LINE], if controls { "Search the controls" } else { "Search every setting" }, s.now);
-        let y0 = LINE + 5.0;
+        let y0 = 0.0;
         let view = foot - 8.0 - NOTE - y0;
-        if controls && !searching {
+        if searching {
+            self.draw_found(p, [x, y0, w, view], s);
+        } else if controls {
             self.draw_binds(p, [x, y0, w, view], s);
-        } else if self.group() == Group::Macros && !searching {
+        } else if menu {
+            self.bar(p, escape::tall(s.menu, w - 9.0), y0, view);
+            if s.menu.is_empty() {
+                p.empty([x, y0, w, view], "Nothing here");
+            }
+            escape::draw(p, [x, y0, w - 9.0, view], s.menu, self.top as f32);
+        } else if self.group() == Group::Macros {
             let text = "A macro presses a controller's buttons for you, several at once or again and again, from one key or button. They are set up on a page of their own.";
             for (i, l) in p.wrap(0.56, text, w - 8.0).iter().enumerate() {
                 p.text(x + 2.0, y0 + 6.0 + i as f32 * 13.0, 0.56, WHITE, l);
@@ -203,7 +274,10 @@ impl Settings {
         p.rule(0.0, foot - 4.0, p.w);
         let b = |w: &str, first: bool, may: bool, d: Do| (w.to_string(), first, may.then_some(Act::Set(d)));
         let mut left = vec![b("Undo Changes", false, s.changed, Do::Undo)];
-        if controls {
+        if menu && !searching {
+            left = vec![("Quit Game".to_string(), false, Some(Act::Escape(escape::Do::Quit)))];
+        }
+        if controls && !searching {
             left.push(b("Reset All Keys", false, true, Do::Defaults));
         }
         p.buttons(foot, &left, &[b(if s.changed { "Save" } else { "Saved" }, true, s.changed, Do::Save), b("Done", false, true, Do::Done)]);
@@ -215,17 +289,58 @@ impl Settings {
         p.scroll(p.w - 4.0, y0, view, view as i32, view as i32 + self.most, self.top);
     }
 
+    /// All that the words searched for find: the settings, the game's menu and the
+    /// controls, one under another, those of the tab or page that was up first.
+    fn draw_found(&mut self, p: &mut Pane, [x, y0, w, view]: [f32; 4], s: &Said) {
+        let iw = w - 9.0;
+        let mut parts = Vec::new();
+        if !s.sections.is_empty() {
+            parts.push((0, "Settings", self.lines_tall(p, iw, s)));
+        }
+        if !s.menu.is_empty() {
+            parts.push((1, "Game Menu", escape::tall(s.menu, iw)));
+        }
+        if !s.binds.is_empty() {
+            parts.push((2, "Keys and Buttons", s.binds.len() as f32 * ROW));
+        }
+        let first = if self.in_menu { 1 } else if self.controls() { 2 } else { 0 };
+        parts.sort_by_key(|a| a.0 != first);
+        let tall = parts.iter().map(|a| CAPTION + a.2 + 8.0).sum::<f32>() - 8.0;
+        self.bar(p, tall, y0, view);
+        if parts.is_empty() {
+            return p.empty([x, y0, w, view], "Nothing by that name");
+        }
+        let mut from = 0.0;
+        for (what, name, tall) in parts {
+            let y = y0 + from - self.top as f32;
+            if y > y0 - 0.5 && y + CAPTION < y0 + view + 0.5 {
+                p.text(x + 2.0, y, 0.60, GOLD, name);
+                p.rule(x, y + CAPTION - 3.0, iw);
+            }
+            from += CAPTION;
+            let at = [x, y0, iw, view];
+            match what {
+                0 => self.lines(p, at, s, from),
+                1 => escape::draw(p, at, s.menu, self.top as f32 - from),
+                _ => self.bind_rows(p, at, s, from),
+            }
+            from += tall + 8.0;
+        }
+    }
+
+    /// How tall the settings' rows are, `w` wide.
+    fn lines_tall(&self, p: &Pane, w: f32, s: &Said) -> f32 {
+        s.sections.iter().map(|s| HEAD + room(&warned(p, w, &s.1)) + s.1.len() as f32 * ROW + 6.0).sum::<f32>() - 6.0
+    }
+
     fn draw_lines(&mut self, p: &mut Pane, [x, y0, w, view]: [f32; 4], s: &Said) {
         let w = w - 9.0;
-        // what a page warns of, over its rows, and how much room it takes
-        let warned: Vec<Vec<String>> = s.sections.iter().map(|s| crate::options::warning_over(&s.1).map_or_else(Vec::new, |t| p.wrap(0.52, t, w - 12.0))).collect();
-        let room = |k: usize| if warned[k].is_empty() { 0.0 } else { warned[k].len() as f32 * WARN + 6.0 };
-        let tall: f32 = s.sections.iter().enumerate().map(|(k, s)| HEAD + room(k) + s.1.len() as f32 * ROW + 6.0).sum::<f32>() - 6.0;
+        let tall = self.lines_tall(p, w, s);
         // one looked for comes to the middle
         if let Some(item) = self.look.take() {
             let mut y = 0.0;
-            for (n, (_, lines)) in s.sections.iter().enumerate() {
-                y += room(n);
+            for (_, lines) in s.sections {
+                y += room(&warned(p, w, lines));
                 if let Some(k) = lines.iter().position(|l| l.item == item) {
                     self.top = (y + HEAD + k as f32 * ROW - view / 2.0).max(0.0) as i32;
                     self.lit = Some(item);
@@ -235,30 +350,36 @@ impl Settings {
         }
         self.bar(p, tall, y0, view);
         if s.sections.is_empty() {
-            return p.empty([x, y0, w, view], "No setting by that name");
+            return p.empty([x, y0, w, view], "Nothing here");
         }
-        let mut y = y0 - self.top as f32;
+        self.lines(p, [x, y0, w, view], s, 0.0);
+    }
+
+    /// The settings' rows in the view, `from` down what is scrolled there.
+    fn lines(&mut self, p: &mut Pane, [x, y0, w, view]: [f32; 4], s: &Said, from: f32) {
+        let mut y = y0 + from - self.top as f32;
         let fits = |y: f32, h: f32| y > y0 - 0.5 && y + h < y0 + view + 0.5;
         // the names half the way across, the rest what changes them
         let cw = (w * 0.44).clamp(104.0, 170.0);
-        for (k, (name, lines)) in s.sections.iter().enumerate() {
+        for (name, lines) in s.sections {
             if fits(y, HEAD) {
                 p.section(x, y, w, name);
             }
             y += HEAD;
-            for (i, l) in warned[k].iter().enumerate() {
+            let warned = warned(p, w, lines);
+            for (i, l) in warned.iter().enumerate() {
                 let at = y + 2.0 + i as f32 * WARN;
                 if fits(at, WARN) {
                     p.text(x + 6.0, at, 0.52, RED, l);
                 }
             }
-            y += room(k);
+            y += room(&warned);
             for (n, l) in lines.iter().enumerate() {
                 if fits(y, ROW) {
                     let at = [x, y, w, ROW];
                     let on = p.row(at, n, self.lit == Some(l.item));
                     if on {
-                        self.about = Some(l.item);
+                        (self.about, self.about_bind) = (Some(l.item), None);
                     }
                     if matches!(l.control, Control::Tick(_)) {
                         // all of its row turns it
@@ -276,8 +397,7 @@ impl Settings {
 
     fn draw_binds(&mut self, p: &mut Pane, [x, y0, w, view]: [f32; 4], s: &Said) {
         let w = w - 9.0;
-        let (kw, pw) = (92.0_f32.min(w * 0.27), 74.0_f32.min(w * 0.22));
-        let lw = w - kw - pw - 6.0;
+        let [lw, kw, pw] = bind_columns(w);
         p.text(x + 6.0, y0, 0.50, DIM, "What it does");
         p.center(x + lw + kw / 2.0, y0, 0.50, DIM, "Key");
         p.center(x + lw + kw + 3.0 + pw / 2.0, y0, 0.50, DIM, "Controller");
@@ -285,17 +405,23 @@ impl Settings {
         p.rule(x, y1 - 1.5, w);
         self.bar(p, s.binds.len() as f32 * ROW, y1, view);
         if s.binds.is_empty() {
-            p.empty([x, y1, w, view], "Nothing by that name");
+            p.empty([x, y1, w, view], "Nothing here");
         }
+        self.bind_rows(p, [x, y1, w, view], s, 0.0);
+    }
+
+    /// The controls' rows in the view, `from` down what is scrolled there.
+    fn bind_rows(&mut self, p: &mut Pane, [x, y1, w, view]: [f32; 4], s: &Said, from: f32) {
+        let [lw, kw, pw] = bind_columns(w);
         for (n, b) in s.binds.iter().enumerate() {
-            let y = y1 + n as f32 * ROW - self.top as f32;
+            let y = y1 + from + n as f32 * ROW - self.top as f32;
             if y < y1 - 0.5 || y + ROW > y1 + view + 0.5 {
                 continue;
             }
             let waiting = s.waiting.filter(|w| w.0 == b.row).map(|w| w.1);
             let on = p.row([x, y, w, ROW], n, waiting.is_some());
             if on {
-                self.about = Some(b.row as i32);
+                (self.about, self.about_bind) = (None, Some(b.row));
             }
             let label = p.fit(0.54, &b.label, lw - 10.0);
             p.text(x + 6.0, y + ROW / 2.0 - 6.3, 0.54, if on { GOLD } else { WHITE }, &label);
@@ -319,6 +445,21 @@ impl Settings {
             }
         }
     }
+}
+
+/// What a page warns of over its rows, and how much room that takes.
+fn warned(p: &Pane, w: f32, lines: &[Line]) -> Vec<String> {
+    crate::options::warning_over(lines).map_or_else(Vec::new, |t| p.wrap(0.52, t, w - 12.0))
+}
+
+fn room(warned: &[String]) -> f32 {
+    if warned.is_empty() { 0.0 } else { warned.len() as f32 * WARN + 6.0 }
+}
+
+/// How wide the controls' words, keys and buttons are.
+fn bind_columns(w: f32) -> [f32; 3] {
+    let (kw, pw) = (92.0_f32.min(w * 0.27), 74.0_f32.min(w * 0.22));
+    [w - kw - pw - 6.0, kw, pw]
 }
 
 /// The controls as they are now, those the search keeps.

@@ -106,8 +106,7 @@ impl Icon {
             Icon::Guild => Win::Guild,
             Icon::Group => Win::Group,
             Icon::Auction => Win::Auction,
-            Icon::Menu => Win::Menu,
-            Icon::Settings => Win::Options,
+            Icon::Menu | Icon::Settings => Win::Options,
             Icon::Map => return None,
         })
     }

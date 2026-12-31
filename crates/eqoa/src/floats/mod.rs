@@ -64,8 +64,6 @@ pub enum Win {
     Merchant,
     Bank,
     Trade,
-    /// the game's menu, Escape's
-    Menu,
     Options,
     Training,
     Loot,
@@ -82,7 +80,7 @@ pub enum Win {
     Chat,
 }
 
-pub const WINS: [Win; 27] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Menu, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops, Win::Map, Win::Xp, Win::Guilds, Win::Finder, Win::Quick, Win::Chat];
+pub const WINS: [Win; 26] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops, Win::Map, Win::Xp, Win::Guilds, Win::Finder, Win::Quick, Win::Chat];
 
 impl Win {
     fn key(self) -> &'static str {
@@ -102,7 +100,6 @@ impl Win {
             Win::Merchant => "merchant",
             Win::Bank => "bank",
             Win::Trade => "trade",
-            Win::Menu => "menu",
             Win::Options => "settings",
             Win::Training => "training",
             Win::Loot => "loot",
@@ -134,7 +131,6 @@ impl Win {
             Win::Merchant => "Merchant",
             Win::Bank => "Bank",
             Win::Trade => "Trade",
-            Win::Menu => "Menu",
             Win::Options => "Settings",
             Win::Training => "Training",
             Win::Loot => "Loot",
@@ -210,7 +206,7 @@ impl Win {
 
     /// One that has keys of its own while it is in use: Tab, the arrows, Enter.
     pub fn keys(self) -> bool {
-        matches!(self, Win::Group | Win::Factions | Win::Mastery | Win::Auction | Win::Menu | Win::Options | Win::Find | Win::Drops | Win::Guilds | Win::Finder)
+        matches!(self, Win::Group | Win::Factions | Win::Mastery | Win::Auction | Win::Options | Win::Find | Win::Drops | Win::Guilds | Win::Finder)
     }
 
     /// What is under its title, in points, until it is sized: its width and its
@@ -231,8 +227,7 @@ impl Win {
             Win::Merchant => ([316.0, 252.0], true),
             Win::Bank => (vault::room(), true),
             Win::Trade => (swap::ROOM, false),
-            Win::Menu => ([478.0, 312.0], true),
-            Win::Options => ([500.0, 314.0], true),
+            Win::Options => ([500.0, 314.0 + settings::TABS], true),
             Win::Training => (training::ROOM, false),
             Win::Loot => ([206.0, 120.0], false),
             Win::Find => ([478.0, 286.0], true),
@@ -265,8 +260,7 @@ impl Win {
             Win::Finder => [424.0, 236.0],
             Win::Quick => [388.0, 212.0],
             Win::Bank => [262.0, 116.0],
-            Win::Menu => [300.0, 190.0],
-            Win::Options => [370.0, 214.0],
+            Win::Options => [370.0, 214.0 + settings::TABS],
             _ => [180.0, 110.0],
         }
     }
@@ -289,7 +283,7 @@ impl Win {
             Win::Factions => [0.50, 0.36],
             // (beside the bags, while they are up: `lay`)
             Win::Merchant | Win::Bank | Win::Trade => [0.36, 0.40],
-            Win::Menu | Win::Options => [0.50, 0.36],
+            Win::Options => [0.50, 0.36],
             Win::Training => [0.48, 0.30],
             Win::Loot => [0.62, 0.44],
             Win::Find => [0.50, 0.40],
@@ -597,7 +591,6 @@ pub struct Floats {
     pub house: auction::House,
     pub shop: shop::Shop,
     pub vault: vault::Vault,
-    pub escape: escape::Escape,
     pub settings: settings::Settings,
     /// the Options window up as a full page, for its Macros
     pub full_options: bool,
@@ -941,7 +934,6 @@ impl Floats {
             Win::Auction => Some(&mut self.house.field),
             Win::Merchant => Some(&mut self.shop.field),
             Win::Bank => Some(&mut self.vault.field),
-            Win::Menu => Some(&mut self.escape.field),
             Win::Options => Some(&mut self.settings.field),
             Win::Find => Some(&mut self.find.field),
             Win::Drops => {
@@ -967,7 +959,6 @@ impl Floats {
             Win::Auction => self.house.field.active,
             Win::Merchant => self.shop.field.active,
             Win::Bank => self.vault.field.active,
-            Win::Menu => self.escape.field.active,
             Win::Options => self.settings.field.active,
             Win::Find => self.find.field.active,
             Win::Drops => self.drops.sift.field.active || self.drops.sift.num.active,
