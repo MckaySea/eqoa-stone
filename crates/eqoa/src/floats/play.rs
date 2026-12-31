@@ -944,6 +944,7 @@ impl Play {
             // to the merchant, the bank or the trade beside the bags; Shift asks how many
             Act::Item(i) if self.taker().is_some() => self.hand_over(i, self.shift),
             Act::Ware(i) => self.buy(i, self.shift),
+            Act::Chart(crate::floats::chart::Do::Sheet) => self.chart_right(f),
             Act::Loot(d @ crate::floats::loot::Do::Take(_)) => self.loot_act(d),
             Act::Vault(i) => self.take_out(i, self.shift),
             Act::Drops(crate::floats::drops::Do::Sift(d)) => self.sift_clear(d),
@@ -2218,6 +2219,8 @@ impl Play {
                             waypoint: self.map.sheet_world().is_some_and(|(w, _)| self.map.waypoint(w).is_some()),
                             following: self.map.following(),
                             group: self.group.in_group && self.group.count() > 1,
+                            dungeon: self.map.dungeon_offer(),
+                            city: self.map.in_city(),
                         };
                         sheet = Some(fl.chart.draw(&mut pane, &said));
                     }

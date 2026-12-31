@@ -294,6 +294,16 @@ pub fn save_waypoints(w: &[(i32, [f32; 2])]) -> bool {
     }
 }
 
+/// The player's own map markers (`map::mine`), as kept: one file for every window,
+/// character and server. Never sent anywhere.
+pub fn map_marks() -> String {
+    store::read("map-marks.opt").map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+}
+
+pub fn save_map_marks(text: &str) -> Result<(), String> {
+    store::write("map-marks.opt", text.as_bytes())
+}
+
 // ---- the HUD's pieces where the player put them (`hudlayout`) ---------------------------
 
 /// The HUD's layout as this window keeps it (`hud.opt`, window n's
@@ -2243,6 +2253,9 @@ pub struct ClientOptions {
     /// map close in on the town, the world's view a press of M (✕ on a pad)
     /// away; on by default. Off, M opens the world's view as it did.
     pub town_map: bool,
+    /// The map opens on the dungeon the player is in, not the world (`map::dungeon`):
+    /// the map's own World and Dungeon button turns it; on by default.
+    pub map_dungeon: bool,
     /// Quest Helper (the user, 2026-11-09; on by default): the quest marks on
     /// the map and the minimap (a "!" at each giver of a quest the player may
     /// take, a "?" where a step is to be done) and the quest tracker on the
@@ -2906,6 +2919,7 @@ impl Default for ClientOptions {
             map_markers: true,
             map_towns: true,
             town_map: true,
+            map_dungeon: true,
             quest_helper: true,
             quest_markers: true,
             quest_filter: crate::map::quests::Filter::All,
@@ -3469,6 +3483,9 @@ impl ClientOptions {
         if self.foliage_density > 1 {
             s.push_str(&format!("foliage_density={}\n", self.foliage_density.min(vi::flora::DENSITY_MOST)));
         }
+        if !self.map_dungeon {
+            s.push_str("map_dungeon=off\n");
+        }
         if self.foliage_reacts {
             s.push_str("foliage_reacts=on\n");
         }
@@ -4003,6 +4020,8 @@ impl ClientOptions {
                 ("map_markers", "on") => c.map_markers = true,
                 ("map_markers", "off") => c.map_markers = false,
                 ("map_towns", "on") => c.map_towns = true,
+                ("map_dungeon", "on") => c.map_dungeon = true,
+                ("map_dungeon", "off") => c.map_dungeon = false,
                 ("town_map", "on") => c.town_map = true,
                 ("town_map", "off") => c.town_map = false,
                 ("map_towns", "off") => c.map_towns = false,
@@ -5645,6 +5664,19 @@ pub fn town_map() -> bool {
     client().town_map
 }
 
+/// The map opens on the dungeon the player is in (`ClientOptions::map_dungeon`).
+pub fn map_dungeon() -> bool {
+    client().map_dungeon
+}
+
+/// The map's choice of the world or the dungeon, kept at once.
+pub fn set_map_dungeon(on: bool) -> Result<(), String> {
+    let mut c = client();
+    c.map_dungeon = on;
+    set_client(c);
+    save_client()
+}
+
 /// The map's town names turned (its own key), and kept at once.
 pub fn set_map_towns(on: bool) -> Result<(), String> {
     let mut c = client();
@@ -7124,6 +7156,9 @@ mod tests {
         assert!(ClientOptions::from_text(&t) == c, "read back");
         let c = ClientOptions::from_text("foliage_density=2");
         assert_eq!((c.foliage_density, c.foliage_reacts, c.flora), (2, false, 100), "Density alone");
+        let c = ClientOptions { map_dungeon: false, ..Default::default() };
+        assert!(c.to_text().contains("map_dungeon=off\n") && !d.to_text().contains("map_dungeon"), "kept only when off");
+        assert_eq!(ClientOptions::from_text(&c.to_text()), c);
         for bad in ["foliage_density=0", "foliage_density=4", "foliage_density=x", "foliage_reacts=yes"] {
             let c = ClientOptions::from_text(bad);
             assert_eq!((c.foliage_density, c.foliage_reacts), (1, false), "{bad}: the default");

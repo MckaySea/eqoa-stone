@@ -41,6 +41,8 @@ mod bestiaryplay;
 mod raidplay;
 #[path = "mapsuggest.rs"]
 mod mapsuggest;
+#[path = "minemark.rs"]
+mod minemark;
 #[path = "groupmark.rs"]
 mod groupmark;
 #[path = "linkplay.rs"]
@@ -9459,6 +9461,8 @@ impl Play {
             "/at" => self.autotarget_command(&rest),
             // the map's camp level filter (petition 3889), the client's own
             "/camplevel" => self.camp_level_command(&rest),
+            // a map marker of the player's own (`minemark`), the client's own
+            "/marker" => self.marker_command(&rest),
             // macro gems (`macrogems`), the client's own
             "/macrogem" | "/mg" => self.macrogem_command(&rest),
             // line macros' (`macrolines`), the client's own; Assist Target by
@@ -14057,7 +14061,8 @@ impl Play {
     /// ceiling over the player probed in the collision world while the minimap
     /// is up (its state let go while it is not).
     pub fn indoor_probe(&mut self, walker: &mut Walker, dt: f32) {
-        if !(crate::settings::map() && self.minimap_up() && !crate::hideui::hidden()) {
+        // (the big map's too, which can show the dungeon: `map::dungeon`)
+        if !(crate::settings::map() && (self.minimap_up() || self.map.open || self.map.stone.on || self.map.community.mark.is_some()) && !crate::hideui::hidden()) {
             self.map.indoor.idle();
             return;
         }

@@ -3,6 +3,7 @@
 //! as `offline_hud_test`'s fixtures; `EQOA_ONLY=<name>` takes one.
 
 use super::*;
+
 use crate::extras::{marks, temper::Temper, toast::Kind};
 
 const SIZE: (u32, u32) = (2560, 1369);
@@ -2248,6 +2249,254 @@ fn the_map_in_a_window_by_hand() {
     assert!(d.p.map.open && !d.p.floats.is_open(Win::Map));
     crate::settings::testing::reset(false);
     crate::hudlayout::testing_reset();
+}
+
+/// The World and Dungeon buttons in the map's corner: there inside alone, each
+/// turning the map to its own, the choice kept; out of the dungeon, the world again.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_map_of_a_dungeon_by_hand() {
+    use crate::floats::{Act, chart::Do};
+    let mut d = Desk::new();
+    d.p.map.budget = Some(std::time::Duration::from_millis(40));
+    let at = |d: &Desk, a: Do| d.p.floats.hits.iter().find(|h| h.win == Some(Win::Map) && h.act == Act::Chart(a)).map(|h| [(h.rect[0] + h.rect[2]) / 2.0, (h.rect[1] + h.rect[3]) / 2.0]);
+    d.p.map.show();
+    d.maps(4);
+    assert_eq!((at(&d, Do::Dungeon(true)), d.p.map.dungeon_offer()), (None, None), "open sky: nothing to choose");
+    let world = d.p.map.view_for_test();
+    d.p.map.indoor.inside_for_test(true);
+    d.maps(2);
+    assert_eq!((d.p.map.dungeon_offer(), crate::settings::map_dungeon()), (Some(true), true), "on the dungeon by itself");
+    assert!(d.p.map.view_for_test().scale < world.scale, "closer in");
+    let button = at(&d, Do::Dungeon(false)).expect("a World button");
+    d.click(button, false);
+    d.maps(2);
+    assert_eq!((d.p.map.dungeon_offer(), crate::settings::map_dungeon()), (Some(false), false));
+    assert_eq!(d.p.map.view_for_test().scale, world.scale, "the world as it was");
+    let button = at(&d, Do::Dungeon(true)).unwrap();
+    d.click(button, false);
+    d.maps(2);
+    d.p.map.indoor.inside_for_test(false);
+    d.maps(2);
+    assert_eq!((d.p.map.dungeon_offer(), at(&d, Do::Dungeon(true))), (None, None), "outside again");
+    assert_eq!(d.p.map.view_for_test().scale, world.scale);
+    crate::settings::testing::reset(false);
+    crate::hudlayout::testing_reset();
+}
+
+/// In a town's street, under the open sky, the map opens on the city. World turns it to the
+/// world, opened again too, and City back; what is kept for dungeons is as it was. Out of
+/// the town and in again, it opens on the city once more.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn the_map_of_a_city_by_hand() {
+    use crate::floats::{Act, chart::Do};
+    let mut d = Desk::new();
+    d.p.map.budget = Some(std::time::Duration::from_millis(40));
+    let at = |d: &Desk, a: Do| d.p.floats.hits.iter().find(|h| h.win == Some(Win::Map) && h.act == Act::Chart(a)).map(|h| [(h.rect[0] + h.rect[2]) / 2.0, (h.rect[1] + h.rect[3]) / 2.0]);
+    let again = |d: &mut Desk| {
+        d.p.close_float(Win::Map);
+        d.maps(2);
+        d.p.map.show();
+        d.maps(4);
+    };
+    let freeport = [25296.0, 15755.0];
+    d.p.map.indoor.place(0, freeport);
+    d.p.map.indoor.street_for_test(54.0);
+    d.p.map.show();
+    d.maps(4);
+    assert_eq!((d.p.map.dungeon_offer(), d.p.map.in_city()), (Some(true), true), "the city by itself");
+    let city = d.p.map.view_for_test();
+    let button = at(&d, Do::Dungeon(false)).expect("a World button");
+    d.click(button, false);
+    d.maps(2);
+    assert_eq!((d.p.map.dungeon_offer(), crate::settings::map_dungeon()), (Some(false), true), "not kept for dungeons");
+    assert!(city.scale < d.p.map.view_for_test().scale, "the city is closer in");
+    again(&mut d);
+    assert_eq!(d.p.map.dungeon_offer(), Some(false), "World holds while in the city");
+    let button = at(&d, Do::Dungeon(true)).expect("a City button");
+    d.click(button, false);
+    d.maps(2);
+    assert_eq!(d.p.map.dungeon_offer(), Some(true));
+    let button = at(&d, Do::Dungeon(false)).unwrap();
+    d.click(button, false);
+    d.maps(2);
+    assert_eq!(d.p.map.dungeon_offer(), Some(false));
+    d.p.map.indoor.place(0, [0.0, 0.0]);
+    d.p.map.indoor.place(0, freeport);
+    again(&mut d);
+    assert_eq!(d.p.map.dungeon_offer(), Some(true), "in again: the city");
+    crate::settings::testing::reset(false);
+    crate::hudlayout::testing_reset();
+}
+
+/// A marker of the player's own out of the map's window: the right button puts one and the
+/// map is back; on it, renames and deletes it; Add Marker and `/marker` use the target.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn own_markers_by_hand() {
+    use crate::floats::{Act, chart::Do};
+    let mut d = Desk::new();
+    d.p.map.budget = Some(std::time::Duration::from_millis(40));
+    let at = |d: &Desk, a: Do| -> [f32; 2] {
+        let h = d.p.floats.hits.iter().find(|h| h.win == Some(Win::Map) && h.act == Act::Chart(a)).unwrap_or_else(|| panic!("{a:?} is not there"));
+        [(h.rect[0] + h.rect[2]) / 2.0, (h.rect[1] + h.rect[3]) / 2.0]
+    };
+    let names = |d: &Desk| d.p.map.community.mine().map(|m| (m.name.clone(), m.note.clone())).collect::<Vec<_>>();
+    let enter = |d: &mut Desk, purpose: u32, text: &str| {
+        assert_eq!((d.p.mode, d.p.edit.purpose), (2, purpose));
+        d.p.edit.text = crate::ui::wide(text);
+        assert!(d.p.map_edit_done(purpose, true));
+    };
+    use crate::map::mine::{NAME_PURPOSE as NAME, NOTE_PURPOSE as NOTE};
+    d.p.map.show();
+    d.maps(4);
+    let mid = at(&d, Do::Sheet);
+    d.drag(mid, [mid[0] + 40.0, mid[1] + 10.0]);
+    d.maps(2);
+    let was = d.p.map.view_for_test();
+    let spot = [mid[0] + 50.0, mid[1] + 30.0];
+    d.click(spot, true);
+    assert!(!d.p.floats.is_open(Win::Map));
+    enter(&mut d, NAME, "Boss Boltug");
+    enter(&mut d, NOTE, "bottom floor");
+    d.maps(4);
+    assert!(d.p.floats.is_open(Win::Map), "the map is back");
+    assert_eq!(d.p.map.view_for_test(), was, "where it was");
+    assert_eq!(at(&d, Do::Sheet), mid);
+    assert_eq!(names(&d), [("Boss Boltug".to_string(), "bottom floor".to_string())]);
+    let world = d.p.map.sheet_world().unwrap().0;
+    assert_eq!(d.p.map.waypoint(world), None, "no waypoint of it");
+    // renamed, then deleted: its pin's head is a little over its place
+    for (name, left) in [("Boltug", 1), ("", 0)] {
+        let head = (0..20).map(|k| [spot[0], spot[1] - k as f32]).find(|&f| d.p.map.stone.pixel(f).and_then(|s| d.p.map.mark_under(s)).is_some_and(|m| m.1.is_some())).unwrap_or_else(|| panic!("its pin: at {spot:?} {:?}, marks {:?}, view {:?}, world {:?}", d.p.map.stone.pixel(spot).and_then(|s| d.p.map.mark_under(s)), d.p.map.community.mine().collect::<Vec<_>>(), d.p.map.view_for_test(), d.p.map.sheet_world()));
+        d.click(head, true);
+        enter(&mut d, NAME, name);
+        if left > 0 {
+            enter(&mut d, NOTE, "");
+        }
+        d.maps(4);
+        assert_eq!(names(&d).len(), left);
+    }
+    // the target's
+    let button = at(&d, Do::Mark);
+    d.click(button, false);
+    let who = d.p.target_name().expect("a target");
+    assert_eq!(String::from_utf16_lossy(&d.p.edit.text), who);
+    assert!(d.p.map_edit_done(NAME, false), "Escape");
+    d.maps(4);
+    assert!(names(&d).is_empty() && d.p.floats.is_open(Win::Map));
+    d.p.marker_command("");
+    d.p.marker_command("Camp here");
+    assert_eq!(names(&d).iter().map(|n| n.0.as_str()).collect::<Vec<_>>(), [who.as_str(), "Camp here"]);
+    // with no target, where the player has walked to
+    d.p.target = u32::MAX;
+    d.walk(150.0);
+    d.maps(2);
+    let p = d.w.cam.walk.phys.position;
+    d.p.marker_command("Here");
+    let m = d.p.map.community.mine().find(|m| m.name == "Here").expect("kept");
+    assert!((m.at[0] - p.x.0).hypot(m.at[1] - p.z.0) < 1.0, "{:?} where the player is, {:?}", m.at, [p.x.0, p.z.0]);
+    crate::settings::testing::reset(false);
+    crate::hudlayout::testing_reset();
+}
+
+/// Find's waypoint, with markers of the player's own there or just typed, the map up or
+/// not, in the open or in a dungeon: each time it is put, and the map shows it.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn finds_waypoint_by_hand() {
+    use crate::extras::field::Typed;
+    use crate::floats::{Act, chart, find};
+    use crate::map::mine::{NAME_PURPOSE as NAME, NOTE_PURPOSE as NOTE};
+    let mut wrong = Vec::new();
+    for n in 0..64 {
+        let on = |b: i32| n & (1 << b) != 0;
+        let (marker, typed, map, dungeon, chosen, enter) = (on(0), on(1), on(2), on(3), on(4), on(5));
+        let mut d = Desk::new();
+        d.p.map.budget = Some(std::time::Duration::from_millis(40));
+        crate::settings::set_map_dungeon(chosen).unwrap();
+        // (the player stands in Freeport, whose own map would come up first)
+        let mut c = crate::settings::client();
+        c.town_map = false;
+        crate::settings::set_client(c);
+        d.maps(3);
+        if dungeon {
+            d.p.map.indoor.dungeon_for_test();
+        }
+        if marker {
+            d.p.marker_command("Camp here");
+        }
+        let sheet = |d: &Desk| mid(d.p.floats.hits.iter().find(|h| h.win == Some(Win::Map) && h.act == Act::Chart(chart::Do::Sheet)).expect("the map").rect);
+        if typed {
+            d.p.map.show();
+            d.maps(4);
+            let at = sheet(&d);
+            d.click([at[0] + 50.0, at[1] + 30.0], true);
+            for (purpose, words) in [(NAME, "Typed"), (NOTE, "")] {
+                d.p.edit.text = crate::ui::wide(words);
+                assert!(d.p.map_edit_done(purpose, true));
+            }
+            d.maps(4);
+        }
+        if d.p.floats.is_open(Win::Map) != map {
+            d.p.map.show();
+            d.maps(4);
+        }
+        let what = format!("marker {marker}, one typed {typed}, map up {map}, in a dungeon {dungeon}, Dungeon chosen {chosen}, by Enter {enter}");
+        if d.p.floats.is_open(Win::Map) != map {
+            wrong.push(format!("the map's window: {what}"));
+        }
+        if map {
+            assert_eq!(d.p.map.dungeon_offer() == Some(true), dungeon && chosen, "the control: {what}");
+        }
+        let took = d.p.finder_key('f');
+        d.maps(2);
+        if !took || !d.p.floats.is_open(Win::Find) {
+            wrong.push(format!("Find did not open: {what}"));
+            continue;
+        }
+        d.typed("merchant yulia");
+        d.maps(2);
+        if enter {
+            d.key(Typed::Enter);
+        } else {
+            match d.p.floats.hits.iter().rev().find(|h| h.act == Act::Find(find::Do::Waypoint)).map(|h| mid(h.rect)) {
+                Some(b) => d.click(b, false),
+                None => wrong.push(format!("no Set Waypoint button: {what}")),
+            }
+        }
+        d.maps(2);
+        let Some(at) = d.p.map.waypoint(0) else {
+            wrong.push(format!("no waypoint: {what}"));
+            continue;
+        };
+        d.key(Typed::Escape);
+        if d.p.floats.is_open(Win::Find) {
+            d.p.close_float(Win::Find);
+        }
+        if !map {
+            d.p.map.show();
+        }
+        d.maps(4);
+        // (put away, the map opens on the player, as ever: on the world, where the waypoint is)
+        let (v, size) = (d.p.map.view_for_test(), d.p.map.stone.at.map_or((1, 1), |a| a.1));
+        let p = v.to_window(size, at);
+        let seen = p[0] >= 0.0 && p[1] >= 0.0 && p[0] <= size.0 as f32 && p[1] <= size.1 as f32;
+        if d.p.map.dungeon_offer() == Some(true) || (map && !seen) {
+            wrong.push(format!("put, and the map does not show it: {what}; the dungeon's {:?}", d.p.map.dungeon_offer()));
+        }
+        for _ in 0..2 {
+            d.p.map.show();
+            d.maps(4);
+        }
+        if (d.p.map.dungeon_offer() == Some(true)) != (dungeon && chosen) {
+            wrong.push(format!("opened again, the choice is not kept: {what}; the dungeon's {:?}", d.p.map.dungeon_offer()));
+        }
+    }
+    crate::settings::testing::reset(false);
+    crate::hudlayout::testing_reset();
+    assert!(wrong.is_empty(), "{} of 64:\n{}", wrong.len(), wrong.join("\n"));
 }
 
 /// What the target's face says is its kind's: the others of its name and level have it,

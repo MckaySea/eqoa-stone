@@ -135,7 +135,9 @@ impl Map {
     /// that world's map is up.
     pub fn put_waypoint(&mut self, world: i32, at: [f32; 2]) {
         self.set_waypoint(world, Some(at));
+        self.world_next = !(self.open || self.stone.on);
         if (self.open || self.stone.on) && self.world.as_ref().is_some_and(|w| w.index == world) {
+            self.leave_dungeon();
             self.follow = false;
             let v = self.view.get_or_insert(View { center: at, scale: places::TOWN_SCALE });
             v.center = at;

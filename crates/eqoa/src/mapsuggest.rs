@@ -99,6 +99,10 @@ impl Play {
     /// The edit box went down for a suggestion's name or note (`done`: Done
     /// with its text, else cancelled): true when it was one of theirs.
     pub(super) fn map_edit_done(&mut self, purpose: u32, done: bool) -> bool {
+        // the player's own markers (`minemark`)
+        if self.mark_edit_done(purpose, done) {
+            return true;
+        }
         if purpose == LEVEL_PURPOSE {
             let text = String::from_utf16_lossy(&std::mem::take(&mut self.edit.text));
             self.edit.title.clear();
