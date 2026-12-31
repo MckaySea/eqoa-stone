@@ -7574,7 +7574,7 @@ mod tests {
             };
             let mut hud = vec![
                 ("HUD Layout", vec!["Move HUD", "Save HUD Layout", "Load HUD Layout", "Reset HUD Layout"]),
-                ("Size & Sharpness", if pc { vec!["HUD Size", "Hover Card Size", "HUD Art Filter", "Text Filter"] } else { vec!["HUD Size", "HUD Art Filter", "Text Filter"] }),
+                ("Size & Sharpness", if pc { vec!["HUD Size", "Hover Card Size", "Spell Icon Size", "HUD Art Filter", "Text Filter"] } else { vec!["HUD Size", "HUD Art Filter", "Text Filter"] }),
                 ("Action Bars", bars),
                 ("Status Windows", if pc { vec!["Buff Window", "Buff Timers", "Blood Count", "Stat Window", "Stat Maximums", "Point Popups", "XP Tracker", "Faction Tracker", "Faction Tracker Style"] } else { vec!["Buff Window", "Buff Timers", "Blood Count", "Stat Window", "Stat Maximums", "Point Popups", "Faction Tracker", "Faction Tracker Style", "Bar Counts"] }),
                 ("Group & Raid", if pc { vec!["Power Bars", "Health Numbers", "Group Buffs", "Pet Buffs", "Pet Buttons", "Raid List"] } else { vec!["Power Bars", "Health Numbers", "Group Buffs", "Pet Buffs", "Raid List"] }),

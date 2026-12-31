@@ -241,6 +241,13 @@ fn draw_stacked_icon(vui: &Vui, r: &mut dyn Raster, e: Entry, [x, y]: [i32; 2], 
         r.stretch_blit(e.icon_back as u32, 0, at, size, [0, 0], [46, 34], 3, 1.0);
         icon = [at[0] + 13 * size[0] / 46, at[1] + 6 * size[1] / 34];
         icon_size = [22 * size[0] / 46, 22 * size[1] / 34];
+        // the picture as large as Spell Icon Size says, about its own middle, and inside the gem
+        let scale = crate::settings::client().spell_icons.scale();
+        let big = icon_size.map(|v| (v as f32 * scale).round() as i32);
+        for k in 0..2 {
+            icon[k] = (icon[k] - (big[k] - icon_size[k]) / 2).clamp(at[k], (at[k] + size[k] - big[k]).max(at[k]));
+        }
+        icon_size = big;
     }
     if e.icon2 != -1 {
         r.stretch_blit(e.icon2 as u32, 0, icon, icon_size, [0, 0], [22, 22], 3, 1.0);
