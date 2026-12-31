@@ -259,6 +259,8 @@ struct Puppet {
     /// Made with nothing worn, a were form (`bare_were`): Were Form Armor
     /// turned on or off makes it anew.
     bare: bool,
+    /// The body whose robe's skirt it is made in, by Robe Length (`longrobe::lender`).
+    robe_of: Option<u32>,
     /// Feet on Slopes' fit of its legs to the ground (`feet`).
     plant: crate::feet::Plant,
     /// Whether it treads the ground as it was last posed, near the eye and its
@@ -2274,7 +2276,7 @@ fn build_puppet_in(lib: &Library, g: &mut Gpu, e: &net::entity::Entity, look: Op
                     if !trims.is_empty() {
                         g.renderer.set_trims(g.device, g.queue, &mut gpu, &model, &trims, &textures);
                     }
-                    let mut p = Puppet { id: e.id, model: e.drawn_model, look: given, sprite, anims, rand, gpu, fp_body_requested: body_wanted, fp_body, attached, held, projectile, name_at: None, boxed: false, slot4_at: None, actor_m: Matrix44::identity(), centre: Matrix44::identity(), weapons, trail: Default::default(), first: true, shown: false, era, textures: crate::texpack::generation(), device: crate::gpulost::device(), bare: were, cape: None, lights: None, race_look, tint, petdye, pet_particles, aura, pieces, wisp, wisp_rig, prop, player, plant: Default::default(), treads: false };
+                    let mut p = Puppet { id: e.id, model: e.drawn_model, look: given, sprite, anims, rand, gpu, fp_body_requested: body_wanted, fp_body, attached, held, projectile, name_at: None, boxed: false, slot4_at: None, actor_m: Matrix44::identity(), centre: Matrix44::identity(), weapons, trail: Default::default(), first: true, shown: false, era, textures: crate::texpack::generation(), device: crate::gpulost::device(), bare: were, robe_of: crate::longrobe::lender(e.drawn_model, look.as_ref()), cape: None, lights: None, race_look, tint, petdye, pet_particles, aura, pieces, wisp, wisp_rig, prop, player, plant: Default::default(), treads: false };
                     p.set_casts();
                     Some(p)
                 })
@@ -2595,6 +2597,8 @@ fn apply_view(lib: &Library, g: &mut Gpu, p: &mut Option<Puppet>, e: &net::entit
     let r = match p.as_ref() {
         // or Were Form Armor turned on or off (`bare_were`)
         Some(p) if r != Redo::Build && (p.tint != tint_of(e) || p.petdye != petdye_of(e) || p.pieces != pieces_of(e) || p.player != player || p.bare != bare_were(e, player, races)) => Redo::Build,
+        // or Robe Length (`longrobe`)
+        Some(p) if r != Redo::Build && !p.bare && p.robe_of != crate::longrobe::lender(e.drawn_model, look.as_ref()) => Redo::Build,
         _ => r,
     };
     // Spread rebuilds that only change the texture pack across frames.
@@ -2755,6 +2759,8 @@ pub fn place_body(body: &mut GpuModel, walker: &Walker, matrix: [[f32; 4]; 4]) -
 /// user, 2026-11-08: "Players only").
 pub(crate) fn dress_look(lib: &Library, id: i32, model: &mut esf::Model, cs: &CSprite<Ee>, look: &vi::cust::Look, helm_worn: bool, t: &vi::cust::Tables, player: bool) {
     let has = |id: u32| lib.surface(id as i32).is_some();
+    // a robe longer or shorter (`longrobe`), an NPC's too
+    crate::longrobe::put_on(lib, id as u32, model, cs, look, t);
     dress(model, &vi::cust::apply_look_with(cs, look, helm_worn, has, t));
     if player {
         crate::slotless::dress(lib, id, model, cs, look, helm_worn, has, t);

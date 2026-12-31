@@ -29,6 +29,7 @@
 //! item in its own colour, as the live look's held-item colours draw it
 //! (`aura`: its glow in the colour's hue, the rest lightly tinted);
 //! `night=1` draws it under a night's dim light, where a glow shows.
+//! `robelen=long` or `short`: Robe Length (`longrobe`).
 //! `trim=RRGGBB` draws the trim of the armour, robe and helm (every texture
 //! whose art has trim, `vi::cust::TRIMMED`, `render::trimart`) in that colour
 //! on every slot, as go-eqoa-server's trim dyes do
@@ -183,6 +184,8 @@ pub fn parse(words: &[String]) -> Result<Words, String> {
                 look.item_color.get_or_insert([[255; 4]; 3])[slot] = [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255];
             }
             "night" => night = v != "0",
+            // Robe Length (`longrobe`), for this drawing alone
+            "robelen" => crate::settings::set_client(crate::settings::ClientOptions { robe_length: crate::longrobe::Length::from_key(v).unwrap_or_default(), ..crate::settings::client() }),
             "walk" => walk = Some(v.parse().map_err(|e| format!("{w}: {e}"))?),
             "beside" => {
                 let p: Vec<&str> = v.split(',').collect();

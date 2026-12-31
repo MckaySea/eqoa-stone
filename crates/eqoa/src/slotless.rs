@@ -1524,7 +1524,7 @@ impl HelmFit {
 /// vertex skinned to them on one sits on the other's bones as it did). The
 /// skeleton's differs from HumanMale's in one node only, the top of its
 /// skull, 3 cm higher, which no armour is skinned to.
-fn same_skeleton(a: &CSprite<Ee>, b: &CSprite<Ee>, mut used: impl Iterator<Item = usize>) -> bool {
+pub(crate) fn same_skeleton(a: &CSprite<Ee>, b: &CSprite<Ee>, mut used: impl Iterator<Item = usize>) -> bool {
     let (a, b) = (&a.h.nodes, &b.h.nodes);
     a.len() == b.len()
         && a.iter().zip(b).all(|(x, y)| x.parent == y.parent)
@@ -1532,6 +1532,12 @@ fn same_skeleton(a: &CSprite<Ee>, b: &CSprite<Ee>, mut used: impl Iterator<Item 
             let (p, q) = (a.get(i).map(|n| n.inv_bind_world.to_cols()), b.get(i).map(|n| n.inv_bind_world.to_cols()));
             p.zip(q).is_some_and(|(p, q)| p.iter().flatten().zip(q.iter().flatten()).all(|(u, v)| (u - v).abs() < 1e-4))
         })
+}
+
+/// Body `id` as built, and its sprite (`longrobe`).
+pub(crate) fn body(lib: &Library, id: u32) -> Option<(esf::Model, CSprite<Ee>)> {
+    let h = Human::load_id(lib, id)?;
+    Some((h.model, h.cs))
 }
 
 impl Shell {

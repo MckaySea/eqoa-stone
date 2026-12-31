@@ -3,6 +3,7 @@
 //! as `offline_hud_test`'s fixtures; `EQOA_ONLY=<name>` takes one.
 
 use super::*;
+
 use crate::extras::{marks, temper::Temper, toast::Kind};
 
 const SIZE: (u32, u32) = (2560, 1369);
@@ -5656,5 +5657,52 @@ fn offline_chat_options_png() {
         }
     }
     crate::chat::style::CLOCK.set(None);
+    crate::settings::testing::reset(false);
+}
+
+/// Every race in a robe, as made, long and short (`longrobe`), side by side in the world.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_robes_png() {
+    use crate::longrobe::Length;
+    let (mut lib, src, out) = offline_assets();
+    if lib.file_named("CHAR.ESF").is_none() {
+        lib.add("CHAR.ESF", esf::Container::open(crate::disc(None).unwrap().read("CHAR.ESF").unwrap()).unwrap());
+    }
+    let scene = src.scene(&lib);
+    let (w, _, _) = src.walker(&mut lib, &scene).expect("offline world walker");
+    let (at, eye) = (glam::Vec3::from(w.cam.walk.phys.position.to_array()), glam::Vec3::from(w.eye_position()));
+    let fwd = glam::Vec3::new(at.x - eye.x, 0.0, at.z - eye.z).normalize();
+    let side = fwd.cross(glam::Vec3::Y);
+    // looking back at the eye
+    let hpr = [fwd.x.atan2(fwd.z) + std::f32::consts::PI, 0.0, 0.0];
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    for length in [Length::Made, Length::Long, Length::Short] {
+        for (kin, sex) in [(0, "Female"), (0, "Male"), (1, "Female"), (1, "Male")] {
+            crate::settings::set_client(crate::settings::ClientOptions { robe_length: length, ..kept.clone() });
+            let mut p = build();
+            p.group.in_group = false;
+            p.group.members.clear();
+            p.pet_id = u32::MAX;
+            p.target = u32::MAX;
+            for s in 1..5 {
+                p.entities.slots[s] = None;
+            }
+            for (i, race) in ["Human", "Elf", "DarkElf", "Barbarian", "Erudite", "Gnome", "Dwarf", "Troll", "Halfling", "Ogre"].into_iter().skip(5 * kin).take(5).enumerate() {
+                let model = vi::hash::hash_resource_id(&format!("{race}{sex}"));
+                let pos = (at + side * [-3.9, -2.7, -1.5, 1.6, 3.3][i] + fwd * 1.0).to_array();
+                let c = net::entity::Creature { name: if race == "DarkElf" { "Dark Elf".into() } else { race.into() }, robe: 0, floor: at.y, p256: 2, ..Default::default() };
+                p.entities.slots[1 + i] = Some(net::entity::Entity {
+                    id: 0x500 + i as u32, kind: net::entity::TYPE_CREATURE, p18: 1, p19: 255, model, drawn_model: model, scale: 1.0, pos, actor_pos: pos,
+                    hpr, actor_hpr: hpr, creature: Some(c), ..Default::default()
+                });
+            }
+            crate::hideui::show();
+            crate::hideui::toggle();
+            take(&mut lib, &src, &out, &format!("robes-{}-{sex}-{kin}", length.key()), 1500, p);
+        }
+    }
     crate::settings::testing::reset(false);
 }

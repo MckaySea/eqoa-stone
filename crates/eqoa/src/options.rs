@@ -1516,6 +1516,8 @@ impl WndOptions {
                     // Were Form Armor: each were form made anew at once
                     // (`play::bare_were`)
                     WERE_FORM_ARMOR => c.were_form_armor = !c.were_form_armor,
+                    // Robe Length: each in a robe made anew at once (`longrobe`)
+                    ROBE_LENGTH => c.robe_length = c.robe_length.step(d.signum()),
                     // Footprints: laid from the next frame, or all let go
                     // (`viewer`, `footprints`)
                     FOOTPRINTS => c.footprints = !c.footprints,
@@ -3432,6 +3434,7 @@ const THEIR_ITEMS: &[(i32, &str)] = &[
     (FEET_ON_SLOPES, "Feet on Slopes"),
     (FOOTPRINTS, "Footprints"),
     (WERE_FORM_ARMOR, "Were Form Armor"),
+    (ROBE_LENGTH, "Robe Length"),
     (FIELD_OF_VIEW, "Field of View"),
     (MAX_BRIGHTNESS, "Max Brightness"),
     (SATURATION, "Saturation"),
@@ -3764,6 +3767,9 @@ pub(crate) const FEET_ON_SLOPES: i32 = 343;
 /// snow (`footprints`), under Feet on Slopes. 500, past every other.
 pub(crate) const FOOTPRINTS: i32 = 500;
 const WERE_FORM_ARMOR: i32 = 507;
+/// Robe Length's (our own, as made by default; `longrobe`), under Were Form
+/// Armor. 580, clear of the official client's newest.
+const ROBE_LENGTH: i32 = 580;
 /// Hold to Scroll's (Heirloom petition 4830, off by default): a direction held
 /// on a controller keeps walking the ability bar, on HUD's Action Bars page.
 pub(crate) const HOLD_SCROLL: i32 = 501;
@@ -4077,7 +4083,7 @@ const ALL_CATEGORIES: [Category; 51] = [
     // shows the farther ground
     Category { name: "World", items: &[20, WORLD_DISTANCE, IMPROVED_WATER, CHARACTER_REFLECTIONS, IMPROVED_SKY, 25, TERRAIN_BLENDING, WET_SURFACES], note: Note::World, folder: F_GRAPHICS },
     Category { name: "Foliage", items: &[36, FOLIAGE_DENSITY, FOLIAGE_DISTANCE, FOLIAGE_REACTS, PROCEDURAL_GRASS], note: Note::None, folder: F_GRAPHICS },
-    Category { name: "Characters", items: &[23, 24, 12, 46, FEET_ON_SLOPES, FOOTPRINTS, WERE_FORM_ARMOR], note: Note::Server, folder: F_GRAPHICS },
+    Category { name: "Characters", items: &[23, 24, 12, 46, FEET_ON_SLOPES, FOOTPRINTS, WERE_FORM_ARMOR, ROBE_LENGTH], note: Note::Server, folder: F_GRAPHICS },
     Category { name: "Texture Packs", items: TEXTURES, note: Note::Textures, folder: F_GRAPHICS },
     // HUD: its layout, its size and sharpness, the spell and utility bars,
     // the windows of the player's own state, the group's and raid's bars, the
@@ -4647,6 +4653,7 @@ fn value_text(vui: &Vui, item: i32) -> Option<Vec<u16>> {
         46 => on_off(c.shadows),
         FEET_ON_SLOPES => on_off(c.feet_on_slopes),
         WERE_FORM_ARMOR => on_off(c.were_form_armor),
+        ROBE_LENGTH => wide(c.robe_length.name()),
         FOOTPRINTS => on_off(c.footprints),
         IMPROVED_WATER => on_off(c.improved_water),
         CHARACTER_REFLECTIONS => on_off(c.character_reflections),
@@ -7562,7 +7569,7 @@ mod tests {
                     ("Effects", vec!["Spell Effect Limit", "Particle Style", "Ambient Effects", "Ground Fog Style", "Weather", "Advanced Weather"]),
                     ("World", vec!["Fog", "World Distance", "Improved Water", "Character Reflections", "Improved Sky", "World Art", "Terrain Blending", "Wet Surfaces"]),
                     ("Foliage", vec!["Foliage Shown", "Foliage Density", "Foliage Distance", "Foliage Reacts", "Procedural Grass"]),
-                    ("Characters", vec!["Characters Shown", "Draw Distance", "Level of Detail", "Round Shadows", "Feet on Slopes", "Footprints", "Were Form Armor"]),
+                    ("Characters", vec!["Characters Shown", "Draw Distance", "Level of Detail", "Round Shadows", "Feet on Slopes", "Footprints", "Were Form Armor", "Robe Length"]),
                     ("Texture Packs", textures.clone()),
                 ],
                 "Graphics: how the world is drawn, every row Dynamic Lighting carries on its page, under it"

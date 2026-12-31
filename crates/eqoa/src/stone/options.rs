@@ -780,6 +780,15 @@ mod pop_tests {
         assert!(page.contains(&STAT_WINDOW) && !page.contains(&STAT_MAXES));
     }
 
+    /// Robe Length is a row of the standard window's page and of the PC interface's, under
+    /// one name.
+    #[test]
+    fn robe_length_is_in_both_menus() {
+        assert!(page_of("Characters").contains(&ROBE_LENGTH) && THEIR_ITEMS.contains(&(ROBE_LENGTH, "Robe Length")));
+        assert!(CATEGORIES.iter().any(|c| c.name == "Characters" && c.items.contains(&ROBE_LENGTH)) && official_row_shown(ROBE_LENGTH));
+        assert!(shown_page("Characters").is_none_or(|p| p.contains(&ROBE_LENGTH)));
+    }
+
     /// Advanced Weather is one of three, its On no tick; the Group Finder's button is one.
     /// The texture packs' page alone has a warning over it.
     #[test]

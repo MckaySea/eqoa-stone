@@ -200,6 +200,7 @@ mod duel;
 mod duelwnd;
 mod lights;
 mod loading;
+mod longrobe;
 mod lod;
 mod loot;
 mod map;
