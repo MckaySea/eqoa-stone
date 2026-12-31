@@ -59,6 +59,8 @@ pub(crate) const TELL_ALERT: i32 = 926;
 
 /// Pet Buttons (`extras::petbar`).
 pub(crate) const PET_BUTTONS: i32 = 927;
+/// Class Emblems (`settings::Emblems`).
+pub(crate) const CLASS_EMBLEMS: i32 = 928;
 
 /// Channel Tabs' item, the PC interface's (`chat::CHANNEL_TABS`).
 pub(crate) const CHANNEL_TABS: i32 = 917;
@@ -526,6 +528,7 @@ const STONE_ITEMS: &[(i32, &str)] = &[
     (ALLY_TARGET, "Ally Target"),
     (SELF_CAST, "Self Cast"),
     (PET_BUTTONS, "Pet Buttons"),
+    (CLASS_EMBLEMS, "Class Emblems"),
 ];
 
 /// The PC interface's look and its warnings (`extras`): a page of its own, after
@@ -538,8 +541,8 @@ const SIZES: &[i32] = &{ const N: usize = page_of("Size & Sharpness").len() + 1;
 /// Status Windows' rows with the experience tracker's.
 const STATUS: &[i32] = &{ const N: usize = page_of("Status Windows").len() + 1; with::<N>(page_of("Status Windows"), FACTION_TRACK, &[XP_TRACKER]) };
 
-/// Group & Raid's rows with the pet's buttons' after its buffs'.
-const GROUP: &[i32] = &{ const N: usize = page_of("Group & Raid").len() + 1; with::<N>(page_of("Group & Raid"), 49, &[PET_BUTTONS]) };
+/// Group & Raid's rows with the pet's buttons' after its buffs', and the emblems'.
+const GROUP: &[i32] = &{ const N: usize = page_of("Group & Raid").len() + 2; with::<N>(page_of("Group & Raid"), 49, &[PET_BUTTONS, CLASS_EMBLEMS]) };
 
 /// Casting & Targeting's rows with its two.
 const AUTO_CAST_STONE: &[i32] = &{ const N: usize = AUTO_CAST_PAGE.len() + 2; with::<N>(AUTO_CAST_PAGE, MOUSEOVER_CAST, &[ALLY_TARGET, SELF_CAST]) };
@@ -700,6 +703,7 @@ pub(super) fn stone_step(item: i32, d: i32, c: &mut crate::settings::ClientOptio
         ALLY_TARGET => c.ally_target = !c.ally_target,
         SELF_CAST => c.self_cast = !c.self_cast,
         PET_BUTTONS => c.pet_buttons = !c.pet_buttons,
+        CLASS_EMBLEMS => c.emblems = c.emblems.step(d),
         _ => return false,
     }
     true
@@ -740,6 +744,7 @@ pub(super) fn stone_value(vui: &Vui, item: i32) -> Option<Vec<u16>> {
         ALLY_TARGET => on_off(c.ally_target),
         SELF_CAST => on_off(c.self_cast),
         PET_BUTTONS => on_off(c.pet_buttons),
+        CLASS_EMBLEMS => wide(c.emblems.name()),
         _ => return None,
     })
 }

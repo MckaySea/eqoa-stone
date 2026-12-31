@@ -136,6 +136,8 @@ pub(super) struct StoneState {
     /// The pet's bar has been up since the group's cards were: their place under
     /// it is kept while it is away, so they do not move in the middle of a fight.
     pub(super) pet_seen: bool,
+    /// The player's frame is drawn with no emblem or compass left of it (`skin::unit::player`).
+    pub(super) bare: bool,
     /// The piece under the mouse in play, since when, and its handles as drawn
     /// (`draw_handles`).
     pub(super) under: Option<(Piece, i64)>,
@@ -259,12 +261,17 @@ pub(super) fn column(s: &State, piece: Piece, b: Beyond) -> [f32; 2] {
     // the frame's own corner is the screen's, as the cards' is
     let under = at[1] + UNIT[1] * me + CARD_GAP * k;
     let [x, y] = if piece == Piece::Pet {
-        [at[0] + UNIT[0] * me, under]
+        [at[0] + if s.stone.bare { UNIT[2] } else { UNIT[0] } * me, under]
     } else {
         let pet = if s.stone.pet_seen && s.layout.get(Piece::Pet).is_none() { PET_CARD * factor(Piece::Pet) + CARD_GAP * k } else { 0.0 };
         [at[0] + UNIT[2] * me, under + pet]
     };
     [x - CARDS_AT[0] * own, y - CARDS_AT[1] * own]
+}
+
+/// Class Emblems off: the player's bars stand where the emblem was, the pet's card under them.
+pub fn set_bare(on: bool) {
+    with(|s| s.stone.bare = on);
 }
 
 /// How far under where the game has it the group's piece begins, in its own

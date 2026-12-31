@@ -60,16 +60,20 @@ pub fn player(hud: &mut Hud, r: &mut UiRaster, s: &HudState) -> bool {
         return false;
     }
     let Some((font, white, _)) = fonts(r) else { return false };
-    hud.note(r, [10, 13, 202, 83], Pick::Me);
     // the class's emblem is in the compass's place while that is elsewhere
-    // (`skin::compass`)
-    if compass_in_frame(s) {
+    // (`skin::compass`), and with no emblem the bars are
+    let in_frame = compass_in_frame(s);
+    let bare = !in_frame && crate::settings::client().emblems == crate::settings::Emblems::Off;
+    crate::hudlayout::set_bare(bare);
+    let x = if bare { 12.0 } else { 62.0 };
+    hud.note(r, [10, 13, x as i32 + 140, 83], Pick::Me);
+    if in_frame {
         crate::hudlayout::compass_rides(None);
         compass(hud, r, s, white, false);
-    } else {
+    } else if !bare {
         emblem(r, white, s.self_class);
     }
-    let (x, y, w, h) = (62.0, 14.0, 138.0, PLAYER_H);
+    let (y, w, h) = (14.0, 138.0, PLAYER_H);
     panel(r, white, x, y, w, h);
     if s.ally.is_some() && s.ally == s.self_id {
         rim(r, white, x, y, w, h, super::paint::FRIEND);
@@ -675,7 +679,7 @@ pub fn group(hud: &mut Hud, r: &mut UiRaster, s: &HudState, at: [i32; 2]) -> boo
         let face = name_face(r, font);
         // their class's emblem at the left, the name and the bars beside it
         let known = crate::extras::party::of(m.id);
-        let from = 6.0 + if known.as_ref().is_some_and(|k| badge(r, white, [x + 4.5, y + 3.6], k.class, dead)) { BADGE[0] + 2.0 } else { 0.0 };
+        let from = 6.0 + if known.as_ref().filter(|_| crate::settings::client().emblems == crate::settings::Emblems::Everyone).is_some_and(|k| badge(r, white, [x + 4.5, y + 3.6], k.class, dead)) { BADGE[0] + 2.0 } else { 0.0 };
         let name = fit(&r.ui, face, 0.70, &m.name, (PARTY_W - 6.0 - from - pw - 5.0).max(20.0));
         let head = [x, y, PARTY_W, PARTY_HEAD - 1.4];
         if let Some(k) = known.filter(|_| pointed(hud, r, head)) {

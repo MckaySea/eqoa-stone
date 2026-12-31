@@ -121,6 +121,37 @@ pub struct StoneOptions {
     pub chat_me: bool,
     pub chat_ping: bool,
     pub chat_words: crate::chat::style::Words,
+    /// Class Emblems: whose are on the player's and the group's cards.
+    pub emblems: Emblems,
+}
+
+/// Whose class emblems are shown: beside the player's own bars, and on the group's cards.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Emblems {
+    #[default]
+    Everyone,
+    Mine,
+    Off,
+}
+
+impl Emblems {
+    const ALL: [(Emblems, &str, &str); 3] = [(Emblems::Everyone, "everyone", "Everyone"), (Emblems::Mine, "mine", "Mine Only"), (Emblems::Off, "off", "Off")];
+
+    pub fn step(self, d: i32) -> Emblems {
+        Self::ALL[(self as i32 + d.signum()).rem_euclid(3) as usize].0
+    }
+
+    pub fn key(self) -> &'static str {
+        Self::ALL[self as usize].1
+    }
+
+    pub fn name(self) -> &'static str {
+        Self::ALL[self as usize].2
+    }
+
+    pub fn from_key(k: &str) -> Option<Emblems> {
+        Self::ALL.iter().find(|e| e.1 == k).map(|e| e.0)
+    }
 }
 
 impl Default for StoneOptions {
@@ -152,6 +183,7 @@ impl Default for StoneOptions {
             chat_me: false,
             chat_ping: false,
             chat_words: Default::default(),
+            emblems: Emblems::Everyone,
         }
     }
 }
@@ -264,6 +296,9 @@ impl StoneOptions {
         if self.theme != d.theme {
             s.push_str(&format!("theme={}\n", self.theme.key()));
         }
+        if self.emblems != d.emblems {
+            s.push_str(&format!("class_emblems={}\n", self.emblems.key()));
+        }
         if self.accent != d.accent {
             s.push_str(&format!("accent={}\n", self.accent.key()));
         }
@@ -334,6 +369,10 @@ impl StoneOptions {
             }
             "chat_look" => {
                 self.chat_look = ChatStyle::from_text(v).unwrap_or(self.chat_look);
+                return true;
+            }
+            "class_emblems" => {
+                self.emblems = Emblems::from_key(v).unwrap_or(self.emblems);
                 return true;
             }
             "theme" => {
@@ -443,7 +482,7 @@ mod tests {
         let all = StoneOptions {
             chat_channels: false, hud_handles: false, popups: false, loot_at_mouse: false, accent: crate::extras::look::Accent::default().step(1),
             theme: crate::skin::stone::Theme::Slate, notices: false, loot_notices: false, low_health: crate::extras::vitals::step(30, 1), low_health_sound: true, spell_cues: false,
-            smooth_bars: false, hover_card: 145, xp_tracker: false, xp_small: true, tell_alert: crate::chat::TellAlert::Off, ally_target: false, self_cast: false, pet_buttons: false, shop_prices: true,
+            smooth_bars: false, hover_card: 145, xp_tracker: false, xp_small: true, tell_alert: crate::chat::TellAlert::Off, ally_target: false, self_cast: false, pet_buttons: false, emblems: Emblems::Mine, shop_prices: true,
             chat_look: ChatStyle { gap: 2, stamps: Stamps::Full, ..Default::default() },
             chat_looks: std::array::from_fn(|t| (t % 2 == 0).then(|| ChatStyle { gap: (t % 4) as u8, strip: Some(false), text: 20 + t as u8, ..Default::default() })),
             chat_inks: std::array::from_fn(|k| k as u8), chat_me: true, chat_ping: true, chat_words: Words::of("dragon, LFG cleric = 35")
