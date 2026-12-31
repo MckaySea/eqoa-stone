@@ -2116,7 +2116,8 @@ fn offline_marks_under_menus_png() {
     let stone = crate::settings::client();
     for theme in [crate::skin::stone::Theme::Stone, crate::skin::stone::Theme::Slate] {
         crate::settings::set_client(stone.clone().stone_with(|s| s.theme = theme));
-        for name in ["play", "recipes", "experiment", "record", "bestiary", "bags"] {
+        for name in ["play", "play-nobox", "recipes", "experiment", "record", "bestiary", "bags"] {
+            crate::settings::set_client(crate::settings::client().stone_with(|s| s.target_box = name != "play-nobox"));
             let mut p = build();
             p.session.conn = fixture_play().session.conn;
             p.entities.slots[1] = Some(net::entity::Entity { id: 0x200, kind: net::entity::TYPE_CREATURE, p18: 1, p19: 255, model: 0x30F8_E15A, drawn_model: 0x30F8_E15A, scale: 1.0, pos, actor_pos: pos, creature: Some(net::entity::Creature { name: "goblin novice".into(), level: 34, ..Default::default() }), ..Default::default() });

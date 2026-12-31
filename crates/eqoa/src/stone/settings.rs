@@ -107,6 +107,8 @@ pub struct StoneOptions {
     pub self_cast: bool,
     /// Pet Buttons (`extras::petbar`): the pet's orders beside its card.
     pub pet_buttons: bool,
+    /// Target Box: the gold brackets round the target in the world. Its health bar stays.
+    pub target_box: bool,
     /// Shop Prices (`floats::worth`): what a merchant pays, on a thing's card wherever it
     /// is pointed at; the coin over the bags and the bank turns it.
     pub shop_prices: bool,
@@ -213,6 +215,7 @@ impl Default for StoneOptions {
             ally_target: true,
             self_cast: true,
             pet_buttons: true,
+            target_box: true,
             shop_prices: false,
             chat_look: Default::default(),
             chat_looks: [None; crate::chat::PANES + 1],
@@ -323,6 +326,7 @@ impl StoneOptions {
             ("self_cast", self.self_cast, d.self_cast),
             ("ally_target", self.ally_target, d.ally_target),
             ("pet_buttons", self.pet_buttons, d.pet_buttons),
+            ("target_box", self.target_box, d.target_box),
             ("shop_prices", self.shop_prices, d.shop_prices),
             ("chat_light_name", self.chat_me, d.chat_me),
             ("chat_light_sound", self.chat_ping, d.chat_ping),
@@ -401,6 +405,7 @@ impl StoneOptions {
             "self_cast" => &mut self.self_cast,
             "ally_target" => &mut self.ally_target,
             "pet_buttons" => &mut self.pet_buttons,
+            "target_box" => &mut self.target_box,
             "shop_prices" => &mut self.shop_prices,
             "chat_light_name" => &mut self.chat_me,
             "chat_light_sound" => &mut self.chat_ping,
@@ -527,7 +532,7 @@ mod tests {
         let all = StoneOptions {
             chat_channels: false, hud_handles: false, popups: false, loot_at_mouse: false, accent: crate::extras::look::Accent::default().step(1),
             theme: crate::skin::stone::Theme::Slate, notices: false, loot_notices: false, low_health: crate::extras::vitals::step(30, 1), low_health_sound: true, spell_cues: false,
-            smooth_bars: false, hover_card: 145, xp_tracker: false, xp_small: true, tell_alert: crate::chat::TellAlert::Off, ally_target: false, self_cast: false, pet_buttons: false, emblems: Emblems::Mine, spell_icons: SpellIcons::Medium, shop_prices: true,
+            smooth_bars: false, hover_card: 145, xp_tracker: false, xp_small: true, tell_alert: crate::chat::TellAlert::Off, ally_target: false, self_cast: false, pet_buttons: false, target_box: false, emblems: Emblems::Mine, spell_icons: SpellIcons::Medium, shop_prices: true,
             chat_look: ChatStyle { gap: 2, stamps: Stamps::Full, ..Default::default() },
             chat_looks: std::array::from_fn(|t| (t % 2 == 0).then(|| ChatStyle { gap: (t % 4) as u8, strip: Some(false), text: 20 + t as u8, ..Default::default() })),
             chat_inks: std::array::from_fn(|k| k as u8), chat_me: true, chat_ping: true, chat_words: Words::of("dragon, LFG cleric = 35")

@@ -149,7 +149,9 @@ pub fn world(play: &mut Play, walker: &Walker, ui: &mut Ui, view_proj: Mat4, siz
     let mut out: Vec<render::ui::Quad> = Vec::new();
     if let Some(e) = target {
         if let Some(r) = bracket_rect(view_proj, size, e.actor_pos) {
-            raw::brackets(&mut out, white, r, 6.0, 1.6, paint::GOLD);
+            if crate::settings::client().target_box {
+                raw::brackets(&mut out, white, r, 6.0, 1.6, paint::GOLD);
+            }
             let cx = (r[0] + r[2]) * 0.5;
             let (bw, bh) = (46.0, 4.0);
             raw::bar(&mut out, white, cx - bw / 2.0, r[1] - 7.0, bw, bh, e.p19 as f32 / 255.0, if e.p19 == 0 { paint::DIM } else { paint::FOE });

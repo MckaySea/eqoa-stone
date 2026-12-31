@@ -65,6 +65,9 @@ pub(crate) const CLASS_EMBLEMS: i32 = 928;
 /// Spell Icon Size (`settings::SpellIcons`).
 pub(crate) const SPELL_ICONS: i32 = 929;
 
+/// Target Box (`skin::world`): the gold brackets round the target.
+pub(crate) const TARGET_BOX: i32 = 930;
+
 /// Channel Tabs' item, the PC interface's (`chat::CHANNEL_TABS`).
 pub(crate) const CHANNEL_TABS: i32 = 917;
 
@@ -533,6 +536,7 @@ const STONE_ITEMS: &[(i32, &str)] = &[
     (PET_BUTTONS, "Pet Buttons"),
     (SPELL_ICONS, "Spell Icon Size"),
     (CLASS_EMBLEMS, "Class Emblems"),
+    (TARGET_BOX, "Target Box"),
 ];
 
 /// The PC interface's look and its warnings (`extras`): a page of its own, after
@@ -547,6 +551,9 @@ const STATUS: &[i32] = &{ const N: usize = page_of("Status Windows").len() + 1; 
 
 /// Group & Raid's rows with the pet's buttons' after its buffs', and the emblems'.
 const GROUP: &[i32] = &{ const N: usize = page_of("Group & Raid").len() + 2; with::<N>(page_of("Group & Raid"), 49, &[PET_BUTTONS, CLASS_EMBLEMS]) };
+
+/// Target's rows, the box round it first.
+const TARGET: &[i32] = &{ const N: usize = page_of("Target").len() + 1; with::<N>(page_of("Target"), TARGET_OF_TARGET, &[TARGET_BOX]) };
 
 /// Casting & Targeting's rows with its two.
 const AUTO_CAST_STONE: &[i32] = &{ const N: usize = AUTO_CAST_PAGE.len() + 2; with::<N>(AUTO_CAST_PAGE, MOUSEOVER_CAST, &[ALLY_TARGET, SELF_CAST]) };
@@ -576,6 +583,8 @@ pub(super) const STONE_CATEGORIES: [Category; ALL_CATEGORIES.len() + 1] = {
             c.items = STATUS;
         } else if same(c.name, "Group & Raid") {
             c.items = GROUP;
+        } else if same(c.name, "Target") {
+            c.items = TARGET;
         } else if same(c.name, "Casting & Targeting") {
             c.items = AUTO_CAST_STONE;
         } else if same(c.name, "Chat Tabs") {
@@ -649,6 +658,7 @@ pub(super) fn stone_page(name: &str, pc: bool) -> Option<&'static [i32]> {
         "Loot & Inventory" if !pc => LOOT_INVENTORY_PAD,
         "Size & Sharpness" if !pc => page_of("Size & Sharpness"),
         "Group & Raid" if !pc => page_of("Group & Raid"),
+        "Target" if !pc => page_of("Target"),
         "Chat Tabs" if !pc => page_of("Chat Tabs"),
         _ if pc && !cfg!(test) => return shown_page(name),
         _ => return None,
@@ -709,6 +719,7 @@ pub(super) fn stone_step(item: i32, d: i32, c: &mut crate::settings::ClientOptio
         PET_BUTTONS => c.pet_buttons = !c.pet_buttons,
         SPELL_ICONS => c.spell_icons = c.spell_icons.step(d),
         CLASS_EMBLEMS => c.emblems = c.emblems.step(d),
+        TARGET_BOX => c.target_box = !c.target_box,
         _ => return false,
     }
     true
@@ -751,6 +762,7 @@ pub(super) fn stone_value(vui: &Vui, item: i32) -> Option<Vec<u16>> {
         PET_BUTTONS => on_off(c.pet_buttons),
         SPELL_ICONS => wide(c.spell_icons.name()),
         CLASS_EMBLEMS => wide(c.emblems.name()),
+        TARGET_BOX => on_off(c.target_box),
         _ => return None,
     })
 }

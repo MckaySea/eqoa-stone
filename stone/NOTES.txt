@@ -2,6 +2,11 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-31 · Target box
+
+- Target Box, in Settings, HUD, Target, turns off the gold box around your target. The health bar
+  over its head stays.
+
 ## 2026-12-31 · Hotbars
 
 - Drag an ability to move it, with no wait. Drag it off the bars and let go to take it off. Let go

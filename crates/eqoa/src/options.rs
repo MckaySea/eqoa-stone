@@ -7585,7 +7585,7 @@ mod tests {
                 ("Action Bars", bars),
                 ("Status Windows", if pc { vec!["Buff Window", "Buff Timers", "Blood Count", "Stat Window", "Stat Maximums", "Point Popups", "XP Tracker", "Faction Tracker", "Faction Tracker Style"] } else { vec!["Buff Window", "Buff Timers", "Blood Count", "Stat Window", "Stat Maximums", "Point Popups", "Faction Tracker", "Faction Tracker Style", "Bar Counts"] }),
                 ("Group & Raid", if pc { vec!["Power Bars", "Health Numbers", "Group Buffs", "Pet Buffs", "Pet Buttons", "Class Emblems", "Raid List"] } else { vec!["Power Bars", "Health Numbers", "Group Buffs", "Pet Buffs", "Raid List"] }),
-                ("Target", vec!["Target of Target", "Target Level", "Debuff Icons"]),
+                ("Target", if pc { vec!["Target Box", "Target of Target", "Target Level", "Debuff Icons"] } else { vec!["Target of Target", "Target Level", "Debuff Icons"] }),
                 ("Name Plates", vec!["Name Distance", "Name Plate Size", "Overlapping Names", "Own Name Plate"]),
             ];
             if pc {
