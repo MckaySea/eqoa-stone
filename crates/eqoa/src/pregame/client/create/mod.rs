@@ -450,6 +450,18 @@ impl Create {
         }
     }
 
+    /// The wheel, `n` notches down (up negative): the choice moves as the up
+    /// and down keys move it, and its list with it: the races, the classes,
+    /// the attributes, the appearance's rows. The name and the review have no
+    /// list.
+    pub fn scroll(&mut self, n: i32) {
+        if matches!(self.page, Page::Race | Page::Class | Page::Misc) {
+            for _ in 0..n.unsigned_abs() {
+                self.key(if n > 0 { 20 } else { 19 }, true);
+            }
+        }
+    }
+
     /// A pointer at frame point `p`: the keys the page under it asks for.
     pub fn point(&mut self, p: [f32; 2]) -> Vec<i32> {
         if !self.open {
@@ -654,6 +666,32 @@ mod tests {
         assert_eq!(c.form, blank_form(), "BackToLogin resets the form");
         // the control: a wrong order would not land on the name page after the stats
         assert_ne!(Page::Misc, Page::Name);
+    }
+
+    /// The wheel is the up and down keys on the pages with a list, and
+    /// nothing on the name, the review or with creation closed.
+    #[test]
+    fn the_wheel_moves_the_choice() {
+        let mut c = Create::new();
+        c.scroll(1);
+        assert!(c.keys.is_empty(), "closed");
+        c.open();
+        for p in [Page::Race, Page::Class, Page::Misc] {
+            c.page = p;
+            c.keys.clear();
+            c.scroll(2);
+            c.scroll(-1);
+            assert_eq!(c.keys, vec![(20, true), (20, true), (19, true)]);
+        }
+        for p in [Page::Name, Page::Review] {
+            c.page = p;
+            c.keys.clear();
+            c.scroll(2);
+            assert!(c.keys.is_empty(), "the control: no list");
+        }
+        let mut part = 0.0;
+        assert_eq!((crate::pregame::notches(&mut part, -0.6), crate::pregame::notches(&mut part, -0.6)), (0, 1), "a trackpad's parts add up");
+        assert_eq!(crate::pregame::notches(&mut 0.0, 2.0), -2, "up");
     }
 
     /// Create sends the form as 0x002B and hands it over; a refusal later

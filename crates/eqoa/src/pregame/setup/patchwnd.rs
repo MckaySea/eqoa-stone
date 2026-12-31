@@ -165,6 +165,14 @@ impl PatchWnd {
         }
     }
 
+    /// The wheel: the update's notes, when they are up, `rows` on (down
+    /// positive).
+    pub fn scroll(&mut self, rows: i32) {
+        if self.has == Has::Notes {
+            self.notes.scroll(rows);
+        }
+    }
+
     fn own_key(&mut self, vui: &Vui, r: &mut dyn Raster, k: i32, now: i64, cues: &mut Vec<i32>) -> Option<Up> {
         use crate::patcher::state::*;
         let notes = !self.notes.text.is_empty();
@@ -347,6 +355,11 @@ impl Notes {
         self.dirty = true;
     }
 
+    /// The wheel: the text `rows` on, stopping at its ends with no sound.
+    pub fn scroll(&mut self, rows: i32) {
+        self.top = (self.top + rows).clamp(0, (self.rows - 7).max(0));
+    }
+
     /// `OnKeyDown`: up and down scroll; Escape or △ goes back (true).
     pub fn key(&mut self, k: i32, cues: &mut Vec<i32>) -> bool {
         match k {
@@ -461,6 +474,27 @@ mod tests {
         w.draw(&v, &mut NullRaster, &mut cues);
         assert_eq!(w.sel, 1, "no notes: Play");
         assert_eq!(w.key(&v, &mut NullRaster, key::CROSS, 0, &mut cues), Some(Up::Play));
+    }
+
+    /// The wheel scrolls the notes while they are up, to their ends.
+    #[test]
+    fn the_wheel_scrolls_the_notes() {
+        let (mut w, v) = wnd();
+        let mut cues = Vec::new();
+        w.state = state::DONE;
+        w.append_message(&wide(&"a line\n".repeat(20)));
+        w.scroll(3);
+        assert_eq!(w.notes.top, 0, "the control: the notes are not up");
+        w.key(&v, &mut NullRaster, key::CROSS, 0, &mut cues);
+        w.draw(&v, &mut NullRaster, &mut cues);
+        let end = w.notes.rows - 7;
+        assert!(end > 3);
+        w.scroll(3);
+        assert_eq!(w.notes.top, 3);
+        w.scroll(100);
+        assert_eq!(w.notes.top, end);
+        w.scroll(-100);
+        assert_eq!(w.notes.top, 0);
     }
 
     /// △ at Done asks first, on No; Yes cancels (back to the title); No

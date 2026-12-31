@@ -122,6 +122,8 @@ pub struct Setup {
     keyboard: bool,
     /// the edit box's face was set by this window
     face_set: bool,
+    /// the wheel's turn not yet a whole notch
+    wheel: f32,
     now: i64,
 }
 
@@ -169,6 +171,7 @@ impl Setup {
             leaving: false,
             keyboard: true,
             face_set: false,
+            wheel: 0.0,
             now: 0,
         }
     }
@@ -205,7 +208,17 @@ impl Setup {
         self.keys.push((key, down));
     }
 
+    /// The wheel (`lines` up positive): the licence and the update's notes
+    /// three rows a notch, PC Controls its own way.
     pub fn scroll(&mut self, lines: f32) {
+        if matches!(self.focus, Some(Focus::Eula | Focus::Patcher)) {
+            let rows = super::notches(&mut self.wheel, lines) * 3;
+            if self.focus == Some(Focus::Eula) {
+                self.eula.scroll(rows);
+            } else {
+                self.patch_wnd.scroll(rows);
+            }
+        }
         if self.focus == Some(Focus::Options) && crate::settings::pc_mode() {
             self.options_wnd.scroll_controls(lines);
         }

@@ -132,6 +132,14 @@ impl Eula {
         self.sel = 0;
     }
 
+    /// The wheel: the text `rows` on (down positive), stopping at its ends
+    /// with no sound; not under the decline box.
+    pub fn scroll(&mut self, rows: i32) {
+        if !self.asking {
+            self.top = (self.top + rows).clamp(0, self.last_top().max(0));
+        }
+    }
+
     fn last_top(&self) -> i32 {
         self.rows.len() as i32 - 17
     }
@@ -371,6 +379,27 @@ mod tests {
         e.top = 0;
         e.key(&v, &mut r, 19, 0, &mut c);
         assert_eq!((e.top, c), (0, vec![9]));
+    }
+
+    /// The wheel moves the text, stops at both ends, and leaves it under the
+    /// decline box.
+    #[test]
+    fn the_wheel_scrolls_the_licence() {
+        let (mut e, v, mut r) = eula(30);
+        e.scroll(3);
+        assert_eq!(e.top, 3);
+        e.scroll(100);
+        assert_eq!(e.top, 13, "the end");
+        e.scroll(-100);
+        assert_eq!(e.top, 0, "the start");
+        e.key(&v, &mut r, key::CROSS, 0, &mut Vec::new());
+        assert!(e.asking);
+        e.scroll(3);
+        assert_eq!(e.top, 0, "the control: the box is up");
+        // a text shorter than the page stays
+        let (mut e, ..) = eula(5);
+        e.scroll(3);
+        assert_eq!(e.top, 0);
     }
 
     /// Declining asks and keeps the licence; Enter again closes the box;
