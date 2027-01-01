@@ -341,4 +341,90 @@ impl Play {
         crate::settings::pc_mode() && crate::settings::client().hud_handles && matches!(self.mode, 0 | 33) && !self.search.open && !self.map.open
             && !crate::hideui::hidden() && !self.loading.up() && !self.is_dead() && !self.extras_over() && !crate::hudlayout::unlocked()
     }
+
+    /// A mastery or training point is a card among the notices, not the game's window
+    /// that waits for a key: the PC interface, played with a keyboard.
+    pub(super) fn point_cards(&self) -> bool {
+        crate::settings::pc_mode() && self.keyboard && !self.touched
+    }
+
+    /// `n` more points of a `kind`, and the game's words for it, which the chat keeps
+    /// beside the card. With Point Popups off the chat has them alone.
+    pub(super) fn point_come(&mut self, kind: &str, n: i64, text: String) {
+        if !self.point_cards() {
+            return self.point_notice(text);
+        }
+        if n > 0 && crate::settings::point_popups() {
+            self.notice(crate::extras::toast::Kind::Point, "You have earned", &format!("{n} {kind} point{}", if n == 1 { "" } else { "s" }));
+        }
+        self.add_chat(text, [1.0; 4]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::commands;
+    use crate::settings::{self, testing};
+
+    /// A mastery point and training points in the PC interface: a card and the chat's
+    /// line, play going on, a window or the manual camera left as it is; the same again
+    /// is counted on the card. Point Popups off, or Pop-up Notices: the line alone. The
+    /// controls: the classic interface and a controller have the game's window.
+    #[test]
+    fn a_point_is_a_card_in_the_pc_interface() {
+        testing::reset(false);
+        settings::set_ui_mode(true).unwrap();
+        let mastery = |total: u32| [&[3u8][..], &total.to_le_bytes(), &0u32.to_le_bytes()].concat();
+        let vui = crate::pointer::testing::vui();
+        let mut r = crate::pointer::testing::NullRaster;
+        let sevens = |p: &Play| p.cues.iter().filter(|c| matches!(c, crate::sound::Cue::Ui(7))).count();
+        let (mut cam, mut room) = (WalkCamera::<Ee>::default(), crate::camreach::testing::Room { t: 0, wall: f32::INFINITY });
+        let training = |p: &mut Play, cam: &mut WalkCamera<Ee>, room: &mut crate::camreach::testing::Room, total: i64| {
+            let mut w = net::stream::Writer::op(0x0036);
+            w.u8(1).signed(total);
+            p.msg_0036(&w.data[2..], cam, room);
+        };
+        let card = |s: &str, n: i64| (s.to_string(), n);
+        let mut p = Box::new(commands::play());
+        for total in 1..=3 {
+            p.cm_msgs.push(mastery(total));
+            p.run_class_mastery(&vui, &mut r);
+        }
+        assert_eq!((p.mode, p.dialogs.len(), sevens(&p), p.chat_pending.len()), (0, 0, 3, 3), "nothing to close");
+        assert_eq!(p.extras.toasts.shown(), [card("1 mastery point", 3)]);
+        p.cm_msgs.push(mastery(5));
+        p.run_class_mastery(&vui, &mut r);
+        // the manual camera stays, and a window the player has up
+        for (mode, total) in [(38, 4), (12, 5)] {
+            p.mode = mode;
+            p.dump.player.p40 = 0;
+            training(&mut p, &mut cam, &mut room, total);
+            assert_eq!((p.mode, p.dialogs.len()), (mode, 0));
+        }
+        assert_eq!(p.extras.toasts.shown()[1..], [card("2 mastery points", 1), card("4 training points", 1), card("5 training points", 1)]);
+        // fewer: no card of it
+        training(&mut p, &mut cam, &mut room, 1);
+        assert_eq!(p.extras.toasts.shown().len(), 4);
+        // turned off: the chat's line alone
+        let on = settings::client();
+        for off in [settings::ClientOptions { point_popups: false, ..on.clone() }, on.clone().stone_with(|s| s.notices = false)] {
+            settings::set_client(off);
+            let mut p = Box::new(commands::play());
+            p.cm_msgs.push(mastery(1));
+            p.run_class_mastery(&vui, &mut r);
+            assert_eq!((p.mode, p.extras.toasts.shown().len(), sevens(&p), p.chat_pending.len()), (0, 0, 1, 1));
+        }
+        settings::set_client(on);
+        // the controls
+        for pad in [true, false] {
+            settings::set_ui_mode(pad).unwrap();
+            let mut p = Box::new(commands::play());
+            p.keyboard = !pad;
+            p.cm_msgs.push(mastery(1));
+            p.run_class_mastery(&vui, &mut r);
+            assert_eq!((p.mode, p.extras.toasts.shown().len(), p.chat_pending.len()), (9, 0, 0), "the game's window");
+        }
+        testing::reset(false);
+    }
 }

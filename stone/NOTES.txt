@@ -2,6 +2,15 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2027-01-01 · Points without the pop-up
+
+PC interface only.
+
+- Earning a mastery point or training points no longer opens a window you have to close. It is a
+  card at the top of the screen, as new mail is, and a line in the chat.
+- Point Popups in Settings (HUD, Status Windows) turns the cards off. The chat line stays.
+- On a controller the game's own window is as it was.
+
 ## 2026-12-31 · Crafting, made over
 
 PC interface only. Press Shift+T, type /craft, or click the anvil on the Icon Bar.

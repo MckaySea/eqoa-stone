@@ -12,6 +12,8 @@ pub enum Kind {
     /// an item's icon
     Item(i32),
     Level,
+    /// a mastery or training point
+    Point,
     Mail,
     Quest,
     Done,
@@ -65,6 +67,18 @@ fn place(screen: [f32; 4], taken: Option<[f32; 4]>) -> [f32; 2] {
     } else {
         [x, t[3] + 6.0]
     }
+}
+
+/// A five-pointed star, `r` from its middle `m` to a tip: a kite for each tip.
+fn star(m: [f32; 2], r: f32) -> [[[f32; 2]; 4]; 5] {
+    let at = |turn: f32, r: f32| {
+        let (s, c) = (turn * std::f32::consts::TAU / 10.0).sin_cos();
+        [m[0] + s * r, m[1] - c * r]
+    };
+    std::array::from_fn(|k| {
+        let t = k as f32 * 2.0;
+        [m, at(t - 1.0, r * 0.42), at(t, r), at(t + 1.0, r * 0.42)]
+    })
 }
 
 impl Toasts {
@@ -138,7 +152,7 @@ impl Toasts {
             let (x, y) = (left, top + t.y - (1.0 - come) * 12.0);
             let tint = match t.kind {
                 Kind::Item(_) => [0.42, 0.62, 0.95, 1.0],
-                Kind::Level => GOLD,
+                Kind::Level | Kind::Point => GOLD,
                 Kind::Mail => [0.62, 0.52, 0.95, 1.0],
                 Kind::Quest => [0.95, 0.66, 0.28, 1.0],
                 Kind::Done => [0.40, 0.80, 0.50, 1.0],
@@ -166,7 +180,7 @@ impl Toasts {
                 Kind::Mail => Some("@"),
                 Kind::Quest => Some("!"),
                 Kind::Done => Some("?"),
-                Kind::Place | Kind::Group => Some(""),
+                Kind::Place | Kind::Group | Kind::Point => Some(""),
             };
             if let Some(s) = badge {
                 c.shape(Shape::Round, [x + 12.0, y + 6.0, 22.0, 22.0], 11.0, [tint[0] * 0.30, tint[1] * 0.30, tint[2] * 0.30, 1.0]);
@@ -176,6 +190,10 @@ impl Toasts {
                     let (cx, cy) = (x + 23.0, y + 17.0);
                     c.poly([[cx - 5.0, cy + 1.0], [cx, cy - 5.5], [cx + 5.0, cy + 1.0], [cx, cy + 1.0]], tint);
                     c.rect([cx - 1.6, cy, 3.2, 5.5], tint);
+                } else if t.kind == Kind::Point {
+                    for p in star([x + 23.0, y + 17.0], 7.2) {
+                        c.poly(p, tint);
+                    }
                 } else if t.kind == Kind::Group {
                     crate::skin::finder::people([x + 14.6, y + 10.2, 16.8, 13.0], &mut |s, at, round, ink| c.shape(s, at, round, ink), [tint, [tint[0] * 0.72, tint[1] * 0.72, tint[2] * 0.72, 1.0], [0.0, 0.0, 0.0, 0.9]]);
                 } else if t.kind == Kind::Place {

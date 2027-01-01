@@ -1604,11 +1604,11 @@ impl Play {
             if flag != 0 {
                 self.cues.push(crate::sound::Cue::Ui(7));
             }
-            if self.mode == 38 && crate::settings::point_popups() {
+            if self.mode == 38 && crate::settings::point_popups() && !self.point_cards() {
                 self.reset_view_on(cam, scene);
             }
             let text = self.words.as_ref().map_or_else(|| "(word 625)".to_string(), |w| w.get(625, 0).to_string());
-            self.point_notice(text);
+            self.point_come("training", points - old, text);
             self.trainer_refresh = true;
         }
     }
@@ -11808,7 +11808,7 @@ impl Play {
                 Some(crate::classmastery::PartUp::Points(d)) => {
                     let text = self.words.as_ref().map_or_else(String::new, |w| if d > 1 { w.get(1627, 0).replace("%d", &d.to_string()) } else { w.get(1628, 0).to_string() });
                     cues.push(7);
-                    self.point_notice(text);
+                    self.point_come("mastery", d as i64, text);
                 }
                 // ShowNode < 0: the node cleared
                 Some(crate::classmastery::PartUp::Node) if !floating && !self.cm_wnd.show_node(vui, r, &self.cm, self.mode == 40) => self.cm.node = None,

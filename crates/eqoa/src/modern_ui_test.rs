@@ -144,6 +144,18 @@ fn offline_modern_ui_png() {
     p.notice(Kind::Mail, "Mail", "You have new mail");
     p.notice(Kind::Quest, "New quest", "Froglok Scalps");
     shot("notices", 900, p);
+    // a mastery point and training points, among them
+    for look in [crate::skin::stone::Theme::Stone, crate::skin::stone::Theme::Slate] {
+        let kept = crate::settings::client();
+        crate::settings::set_client(kept.clone().stone_with(|s| s.theme = look));
+        let mut p = build();
+        for _ in 0..2 {
+            p.point_come("mastery", 1, "You have earned 1 mastery point.".into());
+        }
+        p.point_come("training", 5, "You have received more training points!".into());
+        shot(if look == crate::skin::stone::Theme::Slate { "points-slate" } else { "points" }, 900, p);
+        crate::settings::set_client(kept);
+    }
     let mut p = build();
     p.open_player_menu("Vaelstor", Some(0x300), [120.0, 150.0]);
     shot("player", 1500, p);
