@@ -812,6 +812,27 @@ mod pop_tests {
         assert!(shown_page("Characters").is_none_or(|p| p.contains(&ROBE_LENGTH)));
     }
 
+    /// The Original look is put on as the others are, Item Art is one of three; and of VR,
+    /// which goes out of the Stone UI, no page and no row is left.
+    #[test]
+    fn original_and_item_art_are_there_and_vr_is_not() {
+        crate::settings::testing::reset(false);
+        crate::settings::set_ui_mode(true).unwrap();
+        let (vui, mut o, mut w) = (vui(), GameOptions::default(), WndOptions::default());
+        w.begin_pop(&o);
+        let all: Vec<Line> = groups().iter().flat_map(|g| w.sections(&vui, &o, g.1)).flat_map(|s| s.1).collect();
+        let line = |i: i32| all.iter().find(|l| l.item == i).unwrap_or_else(|| panic!("{i} is not there")).control.clone();
+        assert_eq!(line(PRESET_ORIGINAL), line(PRESET_ULTRA));
+        assert_eq!(line(ITEM_ART), Control::Step("Match World".into(), None));
+        let (mut cues, mut ups) = (Vec::new(), Vec::new());
+        w.step_pop(&mut o, ITEM_ART, 1, &mut cues, &mut ups);
+        assert_eq!(w.line_of(&vui, &o, ITEM_ART).control, Control::Step("Frontiers".into(), None));
+        let vr = [VR_HEADSET, SNAP_TURN, VR_HAND, VR_FILL, VR_LOCK, VR_VOICE, VR_RING, VR_TURN];
+        assert!(cfg!(feature = "vr") || !all.iter().any(|l| vr.contains(&l.item)));
+        assert!(cfg!(feature = "vr") || (0..CATEGORIES.len()).filter(|&c| page_shown(c)).all(|c| !CATEGORIES[c].name.starts_with("VR")));
+        crate::settings::testing::reset(false);
+    }
+
     /// Advanced Weather is one of three, its On no tick; the Group Finder's button is one.
     /// The texture packs' page alone has a warning over it.
     #[test]

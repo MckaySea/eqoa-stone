@@ -288,6 +288,21 @@ impl<'a, 'b> Pane<'a, 'b> {
         self.c.alpha = a;
     }
 
+    /// The chess piece `q` (1 to 12, `chess::PIECES`' own order).
+    pub fn man(&mut self, q: u8, at: [f32; 4], alpha: f32) {
+        const CELL: f32 = 96.0;
+        let Some(i) = q.checked_sub(1).filter(|i| *i < 12) else { return };
+        let at = self.m(at);
+        self.c.cut_out(crate::chess::PIECES, [f32::from(i % 6) * CELL, f32::from(i / 6) * CELL, CELL, CELL], at, alpha);
+    }
+
+    /// Lines round the inside of `at`, `t` wide: `hi` over it and at its left, `lo` under
+    /// it and at its right.
+    pub fn edge(&mut self, at: [f32; 4], t: f32, hi: [f32; 4], lo: [f32; 4]) {
+        let m = self.m(at);
+        lines(self.c, m, t * self.k, hi, lo);
+    }
+
     /// A class's emblem in the middle of `at`.
     pub fn crest(&mut self, class: i32, at: [f32; 4]) {
         let at = self.m(at);

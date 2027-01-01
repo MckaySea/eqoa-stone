@@ -106,6 +106,12 @@ pub fn start() {
             return;
         }
         let thread = std::thread::current().name().unwrap_or("unnamed").to_string();
+        // the system closed the game by taking its display away: its end, no
+        // crash to keep (`crashfile::is_display_gone`)
+        if crate::crashfile::is_display_gone(&info.to_string()) {
+            last_lines(&["the window's display is gone: the system closed the game".into()]);
+            return;
+        }
         // after the graphics device was lost (an upload in the frame that
         // lost it): the game starts again in this one's place (`gpulost`)
         if crate::gpulost::lost() && crate::gpulost::settled() {
@@ -201,12 +207,11 @@ fn keep_crash(info: &std::panic::PanicHookInfo, thread: &str, bt: &std::backtrac
     }
 }
 
-/// A freeze (`freeze`) kept as a crash's report is: `what` its panic's line,
-/// `more` its own facts, `stack` the calls the game's thread is in, once they
-/// are read; written over `again`, its file from before. Its file. Nothing
-/// here waits on what the game may hold: the log is written only when it is
-/// free, and never through the pipe.
-pub fn keep_freeze(what: &str, more: &[(&'static str, String)], stack: &str, again: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+/// A stop with no panic, kept as a crash's report is: `kind` "freeze"
+/// (`freeze`) or "end" (`lastwords`), `what` its panic's line, `more` its own
+/// facts, `stack` the calls the thread is in, once they are read; written over
+/// `again`, its file from before. Its file.
+pub fn keep_stop(kind: &str, what: &str, more: &[(&'static str, String)], stack: &str, again: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
     let now = SystemTime::now();
     let when = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let window = WINDOW.load(Ordering::Relaxed);
@@ -216,15 +221,21 @@ pub fn keep_freeze(what: &str, more: &[(&'static str, String)], stack: &str, aga
     }
     facts.extend(more.iter().cloned());
     let text = crate::crashfile::compose(&facts, what, stack);
-    let file = match again {
+    match again {
         Some(f) => std::fs::write(f, &text).ok().map(|()| f.to_path_buf()),
         None => {
             let place = if window > 1 { format!("-w{window}") } else { String::new() };
-            crate::crashfile::write(&format!("{}{place}-{when}-freeze", stamp(now)), &text)
+            crate::crashfile::write(&format!("{}{place}-{when}-{kind}", stamp(now)), &text)
         }
-    };
+    }
+}
+
+/// `keep_stop`'s report into the log. Waits on nothing the game may hold: the
+/// log is written only when it is free, and never through the pipe.
+pub fn say_stop(kind: &str, what: &str, more: &[(&'static str, String)], stack: &str) {
     if let Ok(mut l) = LOG.try_lock() {
-        push_line(&mut l, &format!("[eqoa] freeze: {what} ({})", more.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join("; ")));
+        let facts = more.iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join("; ");
+        push_line(&mut l, &if facts.is_empty() { format!("[eqoa] {kind}: {what}") } else { format!("[eqoa] {kind}: {what} ({facts})") });
         for line in stack.lines() {
             push_line(&mut l, line);
         }
@@ -232,7 +243,6 @@ pub fn keep_freeze(what: &str, more: &[(&'static str, String)], stack: &str, aga
             let _ = f.flush();
         }
     }
-    file
 }
 
 /// The panic hook of a run without the log (`eqoa play`, the scripts' way

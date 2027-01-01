@@ -19,8 +19,8 @@
 //! says how long it stood: the stall's line says the rest.
 //!
 //! [`GONE`] looks in, on Windows, a game that stands for good
-//! ([`Stands::for_good`]: its thread in the graphics driver, or waiting in the
-//! same calls all the while, at the same thing) is started again in its place
+//! ([`Stands::for_good`]: its thread in the graphics driver at every look, or
+//! waiting in the same calls all the while, at the same thing) is started again in its place
 //! (`gpulost::relaunch`), this thread ending the program: a graphics driver
 //! that stops answers no call, the one that makes the graphics again after a
 //! loss among them, and both windows a player had open stood dead until they
@@ -245,17 +245,20 @@ pub fn in_world() {
         IN_WORLD.store(true, Ordering::Relaxed);
     }
     #[cfg(not(target_arch = "wasm32"))]
-    stand_test();
+    {
+        stand_test();
+        crate::lastwords::end_test();
+    }
 }
 
 /// When the watch began, and the first frame of the world.
 #[cfg(not(target_arch = "wasm32"))]
-mod since {
+pub mod since {
     use std::sync::OnceLock;
     use std::time::Instant;
 
-    pub static START: OnceLock<Instant> = OnceLock::new();
-    pub static WORLD: OnceLock<Instant> = OnceLock::new();
+    pub(super) static START: OnceLock<Instant> = OnceLock::new();
+    pub(super) static WORLD: OnceLock<Instant> = OnceLock::new();
 
     /// How long the game has run, and the world been up.
     pub fn line() -> String {
@@ -339,7 +342,12 @@ impl Looks {
 
 /// The report's words after "panic: ": what a player and a GM read first.
 fn words(p: &Place, looks: u32) -> String {
-    let mut s = format!("the game stood still {looks} s in {}", if p.call.is_empty() { "a call" } else { p.call });
+    format!("the game stood still {looks} s in {}", within_call(p))
+}
+
+/// The call the game's thread is in, the phase before and what it is at.
+fn within_call(p: &Place) -> String {
+    let mut s = if p.call.is_empty() { "a call" } else { p.call }.to_string();
     if !p.passed.is_empty() {
         s += &format!(", after its frame's {:?}", p.passed);
     }
@@ -347,6 +355,30 @@ fn words(p: &Place, looks: u32) -> String {
         s += &format!(", at {}{}", p.doing, p.of);
     }
     s
+}
+
+/// Where the game's thread is now, for the report of a program that ends
+/// (`lastwords`): "in a frame, after its frame's "flora"". None where it is
+/// being written this moment.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn place_now() -> Option<String> {
+    Some(place_words(&*PLACE.try_lock().ok()?, CALLS.load(Ordering::Relaxed) & 1 == 1))
+}
+
+/// `under_way`: whether the call `p` names is, or the next is waited for.
+#[cfg(not(target_arch = "wasm32"))]
+fn place_words(p: &Place, under_way: bool) -> String {
+    match (under_way, p.call) {
+        (true, _) => format!("in {}", within_call(p)),
+        (false, "") => "before the game's first call".to_string(),
+        (false, last) => format!("between two calls, the last {last}"),
+    }
+}
+
+/// Whether `t` is the game's thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn is_the_games(t: stackof::Thread) -> bool {
+    t.0 == THREAD.load(Ordering::Relaxed)
 }
 
 /// The sound's driver at a look: whether the game's thread waits for it, how
@@ -380,8 +412,8 @@ struct Stands {
     /// its calls, a line each
     stack: String,
     calls: Vec<stackof::Call>,
-    /// it will not come back: it stands in the graphics driver, or waits in
-    /// the calls it was in at the report before
+    /// it will not come back: it stands in the graphics driver, at both looks
+    /// and at the report before, or waits in the calls it was in then
     for_good: bool,
 }
 
@@ -396,6 +428,13 @@ const GRAPHICS: [&str; 16] =
 fn graphics(module: &str) -> bool {
     let m = module.to_ascii_lowercase();
     GRAPHICS.iter().any(|g| m.starts_with(g))
+}
+
+/// A thread's calls as a report lists them, a line each.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn calls_said(calls: &[stackof::Call]) -> String {
+    let said = calls.iter().enumerate().filter(|(k, c)| c.sure || *k < LEFT_SAID || c.module == stackof::SELF);
+    said.take(CALLS_SAID).map(|(k, c)| format!("{k:4}: {c}\n")).collect()
 }
 
 /// What two looks at the game's thread, [`BETWEEN`] apart, say of it, and
@@ -414,24 +453,25 @@ fn stands(first: stackof::Seen, now: stackof::Seen, before: Option<&[stackof::Ca
     if let Some(s) = &now.state {
         line += &format!(" (state {s})");
     }
-    let list = |calls: &[stackof::Call]| {
-        let said = calls.iter().enumerate().filter(|(k, c)| c.sure || *k < LEFT_SAID || c.module == stackof::SELF);
-        said.take(CALLS_SAID).map(|(k, c)| format!("{k:4}: {c}\n")).collect::<String>()
-    };
     let mut stack = String::new();
     let mut for_good = false;
     if !now.calls.is_empty() {
         let same = first.calls == now.calls;
         let runs = matches!((first.cpu, now.cpu), (Some(a), Some(b)) if b.saturating_sub(a) * 2 >= BETWEEN);
-        for_good = now.calls.iter().any(|c| c.sure && graphics(&c.module)) || (same && !runs && before == Some(&now.calls[..]));
+        // one that was elsewhere at any of them is working through something: a
+        // world being freed was in the driver at the last look alone, and was
+        // ended for it (Live petition 8415)
+        let driver = |calls: &[stackof::Call]| calls.iter().any(|c| c.sure && graphics(&c.module));
+        let all_along = driver(&first.calls) && driver(&now.calls) && before.is_none_or(|b| b.is_empty() || driver(b));
+        for_good = all_along || (same && !runs && before == Some(&now.calls[..]));
         line += if same { ", in the same calls both times" } else { ", in other calls the second time" };
         if let Some(b) = before.filter(|b| !b.is_empty()) {
             line += if b == now.calls { ", the first report's too" } else { ", not the first report's" };
         }
         if !same {
-            stack += &format!("first:\n{}{} ms on:\n", list(&first.calls), BETWEEN.as_millis());
+            stack += &format!("first:\n{}{} ms on:\n", calls_said(&first.calls), BETWEEN.as_millis());
         }
-        stack += &list(&now.calls);
+        stack += &calls_said(&now.calls);
     }
     Stands { line, stack, calls: now.calls, for_good }
 }
@@ -448,7 +488,7 @@ fn look_at_the_game(before: Option<&[stackof::Call]>) -> Option<Stands> {
 /// What `f` finds on a thread of its own; None where it did not come back
 /// within `most`.
 #[cfg(not(target_arch = "wasm32"))]
-fn within<T: Send + 'static>(most: Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+pub fn within<T: Send + 'static>(most: Duration, f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (to, from) = std::sync::mpsc::channel();
     std::thread::Builder::new().name("freeze look".into()).spawn(move || drop(to.send(f()))).ok()?;
     from.recv_timeout(most).ok()
@@ -524,7 +564,8 @@ fn watch() {
                 // the first is written before the game's thread is looked at:
                 // whatever comes of that, this much is kept
                 if file.is_none() {
-                    file = crate::logfile::keep_freeze(&said, &facts, "", None);
+                    file = crate::logfile::keep_stop("freeze", &said, &facts, "", None);
+                    crate::logfile::say_stop("freeze", &said, &facts, "");
                 }
                 // the settings are read behind locks of their own, so they
                 // are asked for where the game's thread is: not waited for
@@ -553,7 +594,8 @@ fn watch() {
                 if again {
                     facts.push(("after this", "the game started again by itself".into()));
                 }
-                file = crate::logfile::keep_freeze(&said, &facts, &stack, file.as_deref());
+                file = crate::logfile::keep_stop("freeze", &said, &facts, &stack, file.as_deref());
+                crate::logfile::say_stop("freeze", &said, &facts, &stack);
                 if again {
                     start_again(&said);
                 }
@@ -680,6 +722,10 @@ mod tests {
         let made = Place { call: "a frame", passed: "walk", doing: "a creature made, model", of: Of::Number(0x70D898C6) };
         assert_eq!(words(&made, 8), "the game stood still 8 s in a frame, after its frame's \"walk\", at a creature made, model 0x70d898c6");
         assert_eq!(words(&Place { call: "a key", ..Default::default() }, 30), "the game stood still 30 s in a key");
+        // and as a program that ends says it
+        assert_eq!(place_words(&p, true), "in a frame, after its frame's \"flora\", at the window's next picture");
+        assert_eq!(place_words(&p, false), "between two calls, the last a frame");
+        assert_eq!(place_words(&Place::default(), false), "before the game's first call");
     }
 
     /// A message is its opcode where it has one, else its name, with nothing
@@ -712,12 +758,19 @@ mod tests {
         let again = stands(seen(950, &[1, 2]), seen(950, &[1, 2]), Some(&s.calls));
         assert_eq!(again.line, "waits, 0 ms on the processor in 500, in the same calls both times, the first report's too");
         // for good: waiting in the calls of the report before, or anywhere in
-        // the graphics driver; not at the first report, nor moving on, nor with
-        // the driver's name only left on the stack
+        // the graphics driver at every look; not at the first report, nor moving
+        // on, nor with the driver's name only left on the stack
         assert_eq!((s.for_good, r.for_good, again.for_good), (false, false, true));
         let driver = |sure| stackof::Seen { calls: vec![call(3), stackof::Call { module: "nvoglv64.dll".into(), sure, ..call(4) }], ..seen(0, &[]) };
         let busy = |sure| stands(driver(sure), stackof::Seen { cpu: Some(BETWEEN), ..driver(sure) }, None);
         assert_eq!((busy(true).for_good, busy(false).for_good), (true, false));
+        // nor in the driver at one look and elsewhere at another, the report
+        // before's among them (a report that could not look says nothing)
+        let moved = |first, now, before: Option<&[stackof::Call]>| stands(first, stackof::Seen { cpu: Some(BETWEEN), ..now }, before).for_good;
+        let (there, else_where) = (driver(true).calls, seen(0, &[1, 2]).calls);
+        assert!(!moved(seen(0, &[1, 2]), driver(true), None) && !moved(driver(true), seen(0, &[1, 2]), None));
+        assert!(!moved(driver(true), driver(true), Some(&else_where)));
+        assert!(moved(driver(true), driver(true), Some(&there)) && moved(driver(true), driver(true), Some(&[])));
         assert!(["NVOGLV64.DLL", "amdvlk64.dll", "igvk64.dll", "vulkan-1.dll", "D3D12Core.dll", "dxgi.dll"].iter().all(|m| graphics(m)));
         assert!(["ntdll.dll", "win32u.dll", "self", "igoproxy64.dll"].iter().all(|m| !graphics(m)));
         // of what is left on the stack, not sure to be under way, the first

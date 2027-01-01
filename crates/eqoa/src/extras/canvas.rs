@@ -186,6 +186,16 @@ impl<'a> Canvas<'a> {
         self.ui.push_whole(Quad { tex, blend: 3, pos: [[x, y], [x + cw, y], [x + cw, y + ch], [x, y + ch]], uv: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], color: [1.0, 1.0, 1.0, self.alpha], clip: Some(WHOLE) });
     }
 
+    /// The part `from` (its corner and size, in texels) of surface `id` over `at`.
+    pub fn cut_out(&mut self, id: u32, from: [f32; 4], [x, y, w, h]: [f32; 4], alpha: f32) {
+        let Some(tex) = self.assets.surface(id) else { return };
+        let (tw, th) = self.ui.texture_size(tex);
+        // (half a texel in, so that nothing of what is beside it shows)
+        let [u0, u1] = [from[0] + 0.5, from[0] + from[2] - 0.5].map(|v| v / tw as f32);
+        let [v0, v1] = [from[1] + 0.5, from[1] + from[3] - 0.5].map(|v| v / th as f32);
+        self.ui.push_whole(Quad { tex, blend: 3, pos: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], uv: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], color: [1.0, 1.0, 1.0, alpha * self.alpha], clip: Some(WHOLE) });
+    }
+
     /// Surface `id`'s first `texels` over `at`; false when it is not here.
     pub fn icon(&mut self, id: i32, at: [f32; 4], texels: [f32; 2]) -> bool {
         let Some(tex) = (id > 0 || id < -1).then(|| self.assets.surface(id as u32)).flatten() else { return false };

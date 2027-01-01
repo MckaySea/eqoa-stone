@@ -218,6 +218,18 @@ fn offline_touch_layout_editor_png() {
         crate::viewer::shot_with(&mut lib, &src, None, Some(script), size, output.join(name).to_str().unwrap(), Some(fixture_play())).expect("touch editor capture");
         crate::touch::set_editing(false);
     }
+    // the arrows and the left stick placed on an upright phone: sideways, one
+    // layout for both (as an older client.opt's is), then one of its own
+    let old = crate::settings::ClientOptions::from_text("touch_pos.left_stick=1150,9550\ntouch_pos.up=1940,6610\ntouch_pos.down=1940,7740\ntouch_pos.left=790,7175\ntouch_pos.right=3100,7175\n");
+    let own = old.with_touch_opts(false, &crate::touch::reset_opts(old.touch_opts(false)));
+    for (c, size, name) in [(old, (844, 390), "one-layout-sideways.png"), (own, (844, 390), "own-layout-sideways.png"), (own, (390, 844), "own-layout-upright.png")] {
+        crate::settings::set_client(c);
+        crate::touch::set_editing(true);
+        let script = crate::viewer::Script { ms: 512, controls: Default::default() };
+        crate::viewer::shot_with(&mut lib, &src, None, Some(script), size, output.join(name).to_str().unwrap(), Some(fixture_play())).expect("touch layout capture");
+        crate::touch::set_editing(false);
+    }
+    crate::settings::testing::reset(false);
 }
 
 /// The PC skin's unit frame, party rows, buff rows and hover card together,
@@ -818,6 +830,33 @@ fn offline_quest_journal_png() {
     let script = crate::viewer::Script { ms: 1000, controls: Default::default() };
     let path = output.join("offline-quest-journal.png");
     crate::viewer::shot_with(&mut lib, &src, None, Some(script), (960, 540), path.to_str().unwrap(), Some(p)).expect("journal capture");
+}
+
+/// Support's form as F3 opens it, its AI notice under Submit.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_support_form_png() {
+    let (lib, source, out) = offline_assets();
+    let mut p = fixture_play();
+    p.session.conn = None;
+    p.session.bug_reports = true;
+    let mut world = resized_hud_test::World::new(lib, &source, &mut p);
+    let size = (1280, 960);
+    for (name, reports) in [("support-form", true), ("support-form-other-server", false)] {
+        p.mode = 0;
+        p.session.bug_reports = true;
+        assert!(p.open_bug_report());
+        p.session.bug_reports = reports;
+        for _ in 0..20 {
+            world.frame(&mut p, size);
+        }
+        // the lists never come here: the form alone, not the wait's window
+        p.support.cs.state = 0;
+        for _ in 0..20 {
+            world.frame(&mut p, size);
+        }
+        crate::texpack::write_png(&out.join(format!("{name}.png")), size.0, size.1, &world.pixels(&mut p, size)).unwrap();
+    }
 }
 
 /// The player's cast bar above the PC ability bars (the offline fixture):

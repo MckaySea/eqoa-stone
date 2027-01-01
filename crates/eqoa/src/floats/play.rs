@@ -85,6 +85,7 @@ impl Play {
                 self.bank.auction.clear_saved();
             }
             Win::Character => self.floats.portrait.rest(),
+            Win::Chess => self.chess_closed(),
             Win::Bags => self.floats.bags_for = None,
             Win::Merchant => {
                 self.extras.sale.stop();
@@ -694,6 +695,7 @@ impl Play {
             Act::Xp(d) => self.xp_act(d),
             Act::Guild(d) => self.guilds_act(d),
             Act::Finder(d) => self.grouper_act(d),
+            Act::Chess(d) => self.chess_act(d),
             // (one of them as the button is let go: it may be dragged)
             Act::Quick(d) if !matches!(d, crate::floats::quick::Do::Use(_)) => self.quick_act(d),
             Act::Shop(d) => self.shop_act(d),
@@ -810,6 +812,7 @@ impl Play {
             Win::Guilds => self.floats.guilds.top = top,
             Win::Finder => self.floats.grouper.scroll_to(top),
             Win::Quick => self.floats.quick.top = top,
+            Win::Chess => self.floats.chess.top = top,
             // its list's, or that of what is said beside it
             Win::Find if shown.is_some_and(|s| Self::beside_list(&s, from)) => self.floats.find.read_top = top,
             Win::Find => self.floats.find.top = top,
@@ -874,6 +877,10 @@ impl Play {
         let at = self.floats.pointer.unwrap_or(h.from);
         if let Some(c) = self.floats.carry.take() {
             self.put_down(c, at);
+            return true;
+        }
+        if let Act::Chess(d) = h.act {
+            self.chess_let_go(d, at, h.moved);
             return true;
         }
         if h.moved {
@@ -971,6 +978,9 @@ impl Play {
             Act::Item(i) | Act::Slot(_, Some(i)) => self.use_carried(i),
             Act::Quick(crate::floats::quick::Do::Use(n)) => self.quick_edit(n),
             Act::Quick(crate::floats::quick::Do::Channel) => self.chat_channel_step(-1),
+            Act::Chess(_) => {
+                self.chess_back();
+            }
             Act::Ability(id) => self.toggle_memorized(id),
             Act::House(house::Do::Lot(id)) => {
                 self.floats.house.choose(id);
@@ -1059,6 +1069,7 @@ impl Play {
             Win::Xp => self.floats.xp.scroll(-by),
             Win::Guilds => self.floats.guilds.scroll(-by),
             Win::Quick => self.floats.quick.scroll(-by),
+            Win::Chess => self.floats.chess.scroll(-by),
             // over a level it turns that; under a seat's list nothing goes
             Win::Finder => match self.floats.hit(f).map(|h| h.act) {
                 Some(Act::Finder(crate::floats::grouper::Do::Level(n) | crate::floats::grouper::Do::Step(n, _))) => self.grouper_act(crate::floats::grouper::Do::Step(n, by)),
@@ -1131,6 +1142,10 @@ impl Play {
             return true;
         }
         if w == Win::Quick && (self.floats.quick.edit.take().is_some() || std::mem::take(&mut self.floats.quick.setup)) {
+            self.cues.push(Cue::Ui(8));
+            return true;
+        }
+        if w == Win::Chess && self.chess_back() {
             self.cues.push(Cue::Ui(8));
             return true;
         }
@@ -2160,6 +2175,8 @@ impl Play {
                     Win::Trade => format!("Trade with {}", self.trade_name()),
                     Win::Loot if !fl.loot.name.is_empty() => fl.loot.name.clone(),
                     Win::Drops => self.mobwnd.said().map_or_else(String::new, |s| s.0.to_string()),
+                    Win::Chess if self.chess.wnd.ranked().is_some() => "Chess Leaderboard".to_string(),
+                    Win::Chess if !self.chess.wnd.table.name.trim().is_empty() => self.chess.wnd.table.name.trim().to_string(),
                     Win::Map if !self.map.stone.said.title.is_empty() => self.map.stone.said.title.clone(),
                     w => w.title().to_string(),
                 };
@@ -2310,6 +2327,12 @@ impl Play {
                     Win::Chat => {
                         let said = crate::floats::chatopts::Said { name: &chat.0, line: &|r| chat.1[r as usize].clone(), inks: crate::settings::client().chat_inks, may_reset: chat.2, now: clock };
                         fl.chat.draw(&mut pane, &said);
+                    }
+                    Win::Chess => {
+                        let dragged = fl.hold.is_some_and(|h| h.moved && matches!(h.act, Act::Chess(crate::floats::chess::Do::Square(_))));
+                        let o = s.inner();
+                        let drag = fl.pointer.filter(|_| dragged).map(|f| [(f[0] - o[0]) / s.k, (f[1] - o[1]) / s.k]);
+                        fl.chess.draw(&mut pane, &crate::floats::chess::Said { wnd: &self.chess.wnd, purse: i64::from(pl.p34), now: vui.time, drag });
                     }
                     Win::Xp => fl.xp.draw(&mut pane, &self.extras.xp, clock, crate::settings::client().xp_tracker),
                     Win::Factions => fl.standings.draw(&mut pane, self.faction_follow.name(), now),

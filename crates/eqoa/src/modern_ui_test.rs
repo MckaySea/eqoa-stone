@@ -6507,3 +6507,269 @@ fn offline_pins_png() {
     }
     crate::settings::testing::reset(false);
 }
+
+/// How a chess table stands, as a server sends it.
+fn chess_wire(t: &crate::chess::Table, open: bool) -> Vec<u8> {
+    use crate::chess::Phase;
+    fn text(b: &mut Vec<u8>, s: &str) {
+        b.extend((s.len() as u32).to_le_bytes());
+        b.extend(s.as_bytes());
+    }
+    let mut b = vec![1, 1, open as u8 | (t.rated as u8) << 1 | (t.check as u8) << 2 | (t.off as u8) << 3 | (t.held as u8) << 4];
+    text(&mut b, &t.name);
+    b.push(match t.phase {
+        Phase::Free => 0,
+        Phase::Waiting => 1,
+        Phase::Playing => 2,
+        Phase::Over => 3,
+        Phase::Shut => 4,
+    });
+    b.push(if t.waiting { 3 } else { t.side.map_or(0, |s| s + 1) });
+    for n in [t.most, t.bet, t.offer] {
+        b.extend(n.to_le_bytes());
+    }
+    for s in &t.sides {
+        text(&mut b, &s.name);
+        b.extend(s.rating.to_le_bytes());
+        b.extend(s.moved.to_le_bytes());
+        b.extend(s.ms.to_le_bytes());
+    }
+    b.extend([t.turn, t.draw.map_or(0, |d| d + 1)]);
+    b.extend(t.board);
+    b.extend(t.last);
+    b.extend(t.made.to_le_bytes());
+    text(&mut b, &t.moves.join(" "));
+    text(&mut b, &t.result);
+    b.push(t.legal.len() as u8);
+    b.extend(t.legal.iter().flatten());
+    b
+}
+
+/// A board from a line of its ranks, the eighth first.
+fn chess_board(s: &str) -> [u8; 64] {
+    let mut b = [0; 64];
+    for (r, rank) in s.split('/').enumerate() {
+        let mut f = 0;
+        for c in rank.chars() {
+            match c.to_digit(10) {
+                Some(n) => f += n as usize,
+                None => {
+                    let k = "pnbrqk".find(c.to_ascii_lowercase()).unwrap() as u8 + 1;
+                    b[(7 - r) * 8 + f] = if c.is_uppercase() { k } else { k + 6 };
+                    f += 1;
+                }
+            }
+        }
+    }
+    b
+}
+
+/// A game some moves old, White's to play: the player White.
+fn chess_game() -> crate::chess::Table {
+    use crate::chess::{Phase, Side, Table};
+    let sq = |s: &str| s.as_bytes()[0] - b'a' + 8 * (s.as_bytes()[1] - b'1');
+    let to = |from: &str, all: &[&str]| all.iter().map(|t| [sq(from), sq(t), 0]).collect::<Vec<_>>();
+    Table {
+        name: "Chess Table One".into(),
+        phase: Phase::Playing,
+        side: Some(0),
+        most: 100_000,
+        bet: 25_000,
+        sides: [Side { name: "Tarin".into(), rating: 1264, moved: 0, ms: 402_000 }, Side { name: "Vaelstor".into(), rating: 1318, moved: 0, ms: 371_000 }],
+        board: chess_board("r1bq1rk1/ppp2ppp/2n2n2/3p4/1b1P4/2NBPN2/PP3PPP/R1BQK2R"),
+        last: [sq("f8"), sq("b4")],
+        made: 16,
+        moves: "e4 e5 Nf3 Nc6 d4 exd4 c3 d5 exd5 Qxd5 cxd4 Nf6 Nc3 Qd8 Bd3 Bb4".split(' ').map(str::to_string).collect(),
+        legal: [to("d3", &["c2", "b1", "e2", "f1", "e4", "f5", "g6", "h7", "c4", "b5", "a6"]), to("f3", &["e5", "g5", "d2", "h4", "g1"]), to("e1", &["g1", "e2", "f1", "d2"]), to("a2", &["a3", "a4"]), to("h2", &["h3", "h4"])].concat(),
+        ..Table::default()
+    }
+}
+
+/// The chess tables by hand: the board comes up as a window and play goes on; a piece is
+/// clicked and then where it goes, or dragged there; a pawn is asked what it becomes; a
+/// step back with Escape; resigning asks twice; the bet, the leaderboard, a game that goes
+/// on with the window closed, and the page without the pop-ups.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn chess_by_hand() {
+    use crate::chess::{ChessUp, Does, Leader, Phase, Table, ask_close};
+    use crate::floats::{Act, chess::Do};
+    let mut d = Desk::new();
+    let there = |d: &Desk, a: Do| d.p.floats.hits.iter().any(|h| h.win == Some(Win::Chess) && h.act == Act::Chess(a));
+    let at = |d: &Desk, a: Do| -> [f32; 2] { mid(d.p.floats.hits.iter().rev().find(|h| h.win == Some(Win::Chess) && h.act == Act::Chess(a)).unwrap_or_else(|| panic!("{a:?} is not there")).rect) };
+    let sent = |d: &Desk| d.p.session.record.as_deref().and_then(|r| r.last()).map(|(_, m)| m.clone());
+    let count = |d: &Desk| d.p.session.record.as_deref().map_or(0, |r| r.len());
+    let press = |d: &mut Desk, a: Do| {
+        let p = at(d, a);
+        d.click(p, false);
+        d.frames(2);
+    };
+    d.p.session.conn = fixture_play().session.conn;
+    d.p.session.record = Some(Vec::new());
+    let game = chess_game();
+    d.p.chess_data(&chess_wire(&game, true));
+    d.frames(3);
+    assert!(d.p.floats.is_open(Win::Chess) && d.p.mode == 0, "a window, and play goes on");
+    // a click and a click: the bishop to h7
+    press(&mut d, Do::Square(19));
+    assert_eq!((d.p.chess.wnd.held(), count(&d)), (Some(19), 0));
+    press(&mut d, Do::Square(55));
+    assert_eq!(sent(&d), ChessUp::Move([19, 55, 0], 16).ask());
+    d.p.chess_data(&chess_wire(&game, false));
+    d.frames(2);
+    // clicked again it is put down; a square it can not reach puts it down too
+    press(&mut d, Do::Square(19));
+    press(&mut d, Do::Square(19));
+    assert_eq!((d.p.chess.wnd.held(), count(&d)), (None, 1));
+    // dragged: the knight to e5, and one let go where it can not go
+    let (from, to, no) = (at(&d, Do::Square(21)), at(&d, Do::Square(36)), at(&d, Do::Square(40)));
+    d.drag(from, no);
+    assert_eq!((d.p.chess.wnd.held(), count(&d)), (None, 1));
+    d.drag(from, to);
+    assert_eq!((sent(&d), count(&d)), (ChessUp::Move([21, 36, 0], 16).ask(), 2));
+    d.p.chess_data(&chess_wire(&game, false));
+    d.frames(2);
+    // one picked up already is dragged as well
+    press(&mut d, Do::Square(21));
+    d.drag(from, to);
+    assert_eq!(count(&d), 3);
+    d.p.chess_data(&chess_wire(&game, false));
+    d.frames(2);
+    // Escape: the piece, then the window
+    press(&mut d, Do::Square(19));
+    assert!(d.p.floats_escape() && d.p.floats.is_open(Win::Chess) && d.p.chess.wnd.held().is_none());
+    // resigning asks twice
+    press(&mut d, Do::Deed(Does::Resign));
+    assert_eq!(count(&d), 3);
+    press(&mut d, Do::Deed(Does::Resign));
+    assert_eq!(sent(&d), ChessUp::Resign.ask());
+    // a pawn's last step
+    let pawn = Table { board: chess_board("6k1/3P4/8/8/8/8/8/4K3"), legal: [5, 4, 3, 2].map(|k| [51, 59, k]).to_vec(), ..chess_game() };
+    d.p.chess_data(&chess_wire(&pawn, false));
+    d.frames(2);
+    press(&mut d, Do::Square(51));
+    press(&mut d, Do::Square(59));
+    assert!(there(&d, Do::Become(5)) && !there(&d, Do::Square(51)) && count(&d) == 4);
+    press(&mut d, Do::Become(2));
+    assert_eq!(sent(&d), ChessUp::Move([51, 59, 2], 16).ask());
+    // the window closed and the game going on: said, and the turn when it comes
+    let theirs = Table { turn: 1, legal: Vec::new(), ..chess_game() };
+    d.p.chess_data(&chess_wire(&theirs, false));
+    d.frames(2);
+    assert!(!there(&d, Do::Square(0)), "nothing to press on their turn");
+    let last = |d: &Desk| d.p.chat.back().map_or(String::new(), |l| l.0.clone());
+    assert!(d.p.floats_escape() && !d.p.floats.is_open(Win::Chess));
+    d.frames(2);
+    assert!(last(&d).starts_with("Chess: your game goes on") && count(&d) == 5, "its table is not let go of: {}", last(&d));
+    d.p.chess_data(&chess_wire(&game, false));
+    d.frames(2);
+    assert!(last(&d) == "Chess: it's your move." && !d.p.floats.is_open(Win::Chess));
+    d.p.chess_data(&chess_wire(&game, true));
+    d.frames(2);
+    assert!(d.p.floats.is_open(Win::Chess));
+    // over: the bet by its steps, and the same again
+    let over = Table { phase: Phase::Over, legal: Vec::new(), result: "Tarin wins by checkmate.".into(), bet: 0, ..chess_game() };
+    d.p.chess_data(&chess_wire(&over, false));
+    d.wait(700);
+    d.now += 700;
+    d.frames(2);
+    for more in [true, true, true, false] {
+        press(&mut d, Do::Bet(more));
+    }
+    press(&mut d, Do::Deed(Does::Sit));
+    assert_eq!(sent(&d), ChessUp::Sit(250).ask());
+    // the leaderboard, its list by the wheel, and back
+    press(&mut d, Do::Deed(Does::Leaders));
+    assert_eq!(sent(&d), ChessUp::Leaders.ask());
+    let top = (0..40).map(|k| Leader { name: format!("Player {k}"), rating: 1600 - k, won: 9, lost: 3, drawn: 1 }).collect();
+    d.p.chess.wnd.take_leaders(crate::chess::Leaders { games: 5, top, place: 0, mine: Leader { rating: 1200, ..Default::default() } });
+    d.frames(2);
+    let here = mid(d.p.floats.shown.iter().find(|s| s.win == Win::Chess).unwrap().rect);
+    assert!(d.p.floats_wheel(here, -3.0, false) && d.p.floats.chess.top == 3);
+    press(&mut d, Do::Back);
+    assert!(there(&d, Do::Deed(Does::Leaders)) && d.p.floats.is_open(Win::Chess));
+    // walked off from a table one has no part in: closed, and the server told
+    d.walk(60.0);
+    d.frames(2);
+    assert!(!d.p.floats.is_open(Win::Chess));
+    d.frames(2);
+    assert_eq!(sent(&d), Some(ask_close("Chess Table One")));
+    d.walk(-60.0);
+    // the page, without the pop-ups
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.popups = false));
+    d.p.chess_data(&chess_wire(&game, true));
+    d.frames(3);
+    assert!(d.p.chess_owns() && !d.p.floats.is_open(Win::Chess));
+    // and a page that was up as they are turned on
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.popups = true));
+    d.frames(3);
+    assert!(!d.p.chess_owns() && d.p.floats.is_open(Win::Chess));
+    crate::settings::testing::reset(false);
+}
+
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_chess_png() {
+    use crate::chess::{Leader, Leaders, Phase, Side, Table};
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    let base = |t: Table| {
+        let mut p = build();
+        p.floats.raise(Win::Chess);
+        p.floats.place(Win::Chess);
+        p.chess.wnd.take(t, 0);
+        p
+    };
+    for (name, theme) in [("", kept.theme), ("-slate", crate::skin::stone::Theme::Slate)] {
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        let mut shot = |n: &str, p: Play| take(&mut lib, &src, &out, &format!("chess-{n}{name}"), 1500, p);
+        shot("play", base(chess_game()));
+        let mut p = base(chess_game());
+        p.chess.wnd.press_at(19, &mut Vec::new());
+        shot("held", p);
+        shot("black", base(Table { side: Some(1), turn: 1, check: true, draw: Some(0), legal: Vec::new(), board: chess_board("r1b2rk1/ppp2ppB/2n2n2/6N1/1b1q4/2N5/PP3PPP/R1BQK2R"), last: [19, 55], made: 23, bet: 0, rated: false, ..chess_game() }));
+        let mut p = base(Table { board: chess_board("6k1/3P4/8/8/8/5q2/8/4K3"), legal: [5, 4, 3, 2].map(|k| [51, 59, k]).to_vec(), sides: [Side { name: "Tarin".into(), rating: 1264, moved: 0, ms: 38_000 }, Side { name: "Vaelstor the Unyielding".into(), rating: 1318, moved: 0, ms: 371_000 }], ..chess_game() });
+        p.chess.wnd.press_at(51, &mut Vec::new());
+        p.chess.wnd.press_at(59, &mut Vec::new());
+        shot("become", p);
+        shot("over", base(Table { phase: Phase::Over, legal: Vec::new(), result: "Tarin wins by checkmate and takes 50,000 tunar.".into(), sides: [Side { name: "Tarin".into(), rating: 1281, moved: 17, ms: 122_000 }, Side { name: "Vaelstor".into(), rating: 1301, moved: -17, ms: 71_000 }], ..chess_game() }));
+        let start = Table { board: chess_board("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR"), last: [255; 2], made: 0, moves: Vec::new(), legal: Vec::new(), ..chess_game() };
+        shot("free", base(Table { phase: Phase::Free, side: None, ..start.clone() }));
+        shot("theirs", base(Table { phase: Phase::Waiting, side: None, sides: [Side { name: "Vaelstor".into(), rating: 1318, ..Default::default() }, Side::default()], ..start.clone() }));
+        shot("mine", base(Table { phase: Phase::Waiting, side: None, waiting: true, ..start }));
+        let mut p = base(chess_game());
+        let names = ["Vaelstor", "Isolde", "Edrulian", "Mirelda", "Tarin", "Aelwyn", "Brogan", "Cythera", "Dorn", "Elspeth", "Faldor", "Gwynna", "Hask", "Ilmar", "Jorah", "Kessa"];
+        let top = names.iter().enumerate().map(|(k, n)| Leader { name: n.to_string(), rating: 1622 - 23 * k as u16, won: 41 - 2 * k as u16, lost: 9 + k as u16, drawn: k as u16 % 4 }).collect::<Vec<_>>();
+        p.chess.wnd.show_leaders(Some(Leaders { games: 5, mine: top[4].clone(), top, place: 5 }));
+        shot("leaders", p);
+        let mut p = base(chess_game());
+        p.floats.places.insert(Win::Chess, crate::floats::Place { at: [0.5, 0.2], percent: 70, size: None });
+        shot("small", p);
+    }
+    crate::settings::testing::reset(false);
+}
+
+/// What the official update of 2026-12-31 put in Settings, for the eye: the Original look
+/// and Item Art.
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_official_1231_png() {
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    let groups = crate::options::groups();
+    for (name, theme) in [("", kept.theme), ("-slate", crate::skin::stone::Theme::Slate)] {
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        for (n, item) in [("original", 595), ("item-art", 570)] {
+            let mut p = build();
+            up(&mut p, &Win::Options);
+            p.floats.settings.choose(groups.iter().position(|g| g.0 == "Graphics").unwrap());
+            p.floats.settings.look = Some(item);
+            take(&mut lib, &src, &out, &format!("1231-{n}{name}"), 1500, p);
+        }
+    }
+    crate::settings::testing::reset(false);
+}

@@ -65,6 +65,7 @@
 23 Characters Shown
 24 Draw Distance
 25 World Art
+570 Item Art (ALPHA)
 26 VSync
 27 Name Distance
 29 Update Notices
@@ -248,6 +249,7 @@
 411 Medium
 412 High
 413 Ultra
+595 Original
 408 World Distance
 397 Texture Filtering
 398 Edge Smoothing
@@ -288,7 +290,9 @@
 295 Stick Dead Zone
 530 VR Headset
 531 Snap Turn
+553 Turn Direction
 532 Motion Controllers
+552 Spell Ring
 550 View Lock
 551 Voice Commands
 533 Fill Window

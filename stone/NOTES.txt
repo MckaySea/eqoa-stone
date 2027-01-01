@@ -2,6 +2,43 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-31 · Chess in our look
+
+PC interface only. On servers that have the chess tables in Muniel's Tea Garden in Freeport.
+
+- Talk to a table to play another player, or to watch a game. The board is a window over the game:
+  move it, size it by its corner, and keep chatting while you play.
+- Click a piece and then where it goes, or drag it there. The squares it can reach are marked, and
+  so are the last move and a king in check.
+- Beside the board are both players, their ratings, their clocks and the pieces they have lost, with
+  the moves, the bet and what you can do.
+- Pick a bet before you wait for a player, or play for none. You always see it before you agree.
+- Close the window and your game goes on, and so does your clock. Talk to the table to come back.
+- Leaderboard shows who is ranked, and your own place.
+
+## 2026-12-31 · From the official client
+
+- Craps: you see the dice roll on the table, and your chips on the felt. Only on servers that have it
+  turned on.
+- The game starts again on PCs with older Intel graphics, where it closed by itself at once.
+- Logging out no longer freezes the game on a PC that is short of memory.
+- Older graphics cards, such as the GeForce 400 and 500 and Intel HD up to the 4600, are used again
+  instead of running very slowly.
+- Auto Cast goes on while the mastery or training point window is up, and no longer takes Roaring
+  Mask, Bear Form, Form of the Mauler or Ursus Guise for a pet.
+- Original, in Settings, Graphics, Preset: the game as it looked on the PS2.
+- Item Art (ALPHA), in Settings, Graphics, World: armor, robes, helms and item icons from the 2002
+  disc, if you have added it. Off until you turn it on.
+- Advanced Weather: snow lies evenly, heavy rain no longer greys trees and rocks, puddles are
+  cleaner, and waterspouts can come down over the sea in a storm.
+- No more dark trails behind people running with Traced Light on. Steadier grass, night sky and room
+  corners.
+- The ring under your target, the camera after you die and long names that scroll move smoothly on
+  fast screens.
+- Character select no longer shows your armor plain for a moment, or swings your weapon three times.
+- If the graphics driver crashes, a report is kept and goes to the GMs at your next login, as the
+  others do.
+
 ## 2026-12-31 · Target box
 
 - Target Box, in Settings, HUD, Target, turns off the gold box around your target. The health bar

@@ -5,6 +5,190 @@ in the same push as the changes it describes. The dev release's page shows them
 (`release/notes.sh`, from `.github/workflows/dev.yml`); an edit to this file alone
 is put on the page by `.github/workflows/notes.yml`.
 
+## 2026-12-31 · Starting on older Intel graphics
+
+- **Fixed: on some Windows PCs with Intel graphics, the game closed by itself right as it started.**
+
+## 2026-12-31 · Auto-cast keeps the shaman's forms as buffs
+
+- **Auto-cast no longer takes Roaring Mask, Bear Form, Form of the Mauler or Ursus Guise for a pet summon.** A slot it had changed to a pet slot becomes a buff again by itself.
+
+## 2026-12-31 · Support says AI may read tickets first
+
+- **The Support form (F3, /bug, /feature and replies) now says that tickets may be read by AI first.**
+
+## 2026-12-31 · Chess: small fixes
+
+- Your clock no longer reads short after the board was hidden. The server's time was always right.
+- If you were only watching, "Wait for a player" no longer starts at the last game's bet.
+- A chat line you are typing stays when your game begins, and you are told it's your move when another window is open.
+
+## 2026-12-31 · Craps: the dice are seen on the table
+
+- **At a craps table you now see the throw.** The dice leave the shooter's hand, bounce off the far wall and come to rest
+  on the numbers that were rolled. Everyone near the table sees the same throw.
+- The felt shows every bet and what it pays. Your chips go to your bet, then they are paid or taken, and the puck shows
+  the point: ON at its number, OFF when there is none.
+- This shows only on a server that has a craps table and has turned the throws on. The odds and pays are the same.
+
+## 2026-12-31 · Chess in Muniel's Tea Garden
+
+- **Play chess against another player.** On servers that have them, four chess tables stand in Muniel's Tea Garden in
+  Freeport. Talk to one to sit down, or to watch a game being played there.
+- Each player has 10 minutes for all their moves. If your clock runs out, you lose.
+- You can bet up to 100,000 tunar. Both players bet the same, and the winner gets it all. You always see the bet before
+  you agree to play, and you can play for no bet.
+- Everyone starts with a rating of 1200, which goes up and down as you win and lose. Finish 5 rated games to be on the
+  leaderboard, which you can open at any table.
+- You can chat during a game: Enter, `/`, T or R opens the chat line, or R3 on a controller.
+- Play with the mouse, touch, the keyboard or a controller. You can close the board during a game and come back to it by
+  talking to the table, but your clock keeps running.
+
+## 2026-12-31 · The server list marks the test server
+
+- **The Heirloom Test Server is back**, and the server list shows **Test Server** in red.
+
+## 2026-12-30 · Touch controls: upright and sideways each keep their own layout
+
+- **Fixed: touch controls you had moved with the phone upright were squashed together when you turned it sideways**, the
+  arrows on one another and on the stick. The game now keeps one layout for upright and one for sideways.
+- **Options > Extended > Touch Screen** changes the way you're holding the phone: Move Controls, Stick Size, Button
+  Size, Edge Margin and Reset Touch Layout. Opacity and Button Layout are still for both.
+- If you've moved your controls before, both ways start from that layout. Turn the phone to the side that looks wrong
+  and use **Touch Layout > Reset Touch Layout**. The other side stays as it is.
+
+## 2026-12-30 · Android: the app no longer closes by itself
+
+- **Fixed: on Android the game closed by itself after a few minutes, in whatever you were doing.** Android gives every
+  app a fixed number of one kind of memory slot, and the updates of the last days had taken the game past it. It now
+  takes a single one. If yours still closes after this update, please tell us your device and what you were doing.
+- Nothing else changes in this update, on any system.
+
+## 2026-12-30 · Character select waits for your colours
+
+- **Fixed: at the first look at character select, your character showed its armour and undergarment plain for a
+  moment before their colours came.** The figure now appears once, in its colours.
+
+## 2026-12-30 · No leftover copy after an update on Windows
+
+- **Fixed: after an update on Windows, the old program (its name ending in `.old`) stayed beside the game.** It is now
+  removed a few moments after the new one starts. While another window of the game is still running the old version,
+  it stays until a later start.
+
+## 2026-12-30 · Older graphics cards on Windows
+
+- **Fixed: on Windows PCs with an older graphics card, the game ran without the card and was very slow.** Since the end
+  of November this hit cards too old for Vulkan and DirectX 12, such as the GeForce 400 and 500 series and Intel HD
+  Graphics up to the 4600. The game now uses such a card through OpenGL. If it's still slow on yours, press F3 and tell
+  us.
+- On Steam Deck and other handhelds, ending the game from Steam no longer sends a crash report.
+
+## 2026-12-30 · Logging out no longer freezes the game, and cleaner puddles
+
+- **Fixed: on a computer short of memory, the game could stand still for a minute or more when you logged out or lost
+  the connection.** On Windows it then closed and started again. The game now clears the world away in the background,
+  so the server list comes up at once. Closing the window makes it disappear at once, too.
+- On Windows, the game starts itself again only when it is truly stuck, not when it is just slow for a while.
+- **Fixed, with Advanced Weather: what you see mirrored in a puddle had jagged edges**, worst in far puddles under a tree
+  or a wall.
+
+## 2026-12-30 · Graphics: Original
+
+- **New graphics choice: Original**, the game as it looked on the PS2. Find it below Ultra in Options > Extended >
+  Graphics. It keeps the game's own grass and plants, ambient effects, rain and snow, and round shadows, and turns off
+  every graphics effect this client added.
+- **Low has not changed:** it turns everything off for speed, the game's grass included.
+
+## 2026-12-30 · Trees and rocks keep their look in heavy rain, and smoother rings, corners and night skies
+
+- **Fixed, with Advanced Weather: in heavy rain, pines, boulders and the feet of trees turned grey**, as if snow lay on
+  them, and the wet ground showed its triangles. Steep things now keep their own look in the rain, and the wet shine
+  goes smoothly over hills.
+- **Smoother on fast displays:** the ring under your target, the camera above you after a death, and long names and
+  effect rows that scroll by now move on every picture your display shows. They used to move 30 times a second.
+- **Fixed, with Ambient Occlusion: rows of dark dots crawled along the corners of rooms** as you walked.
+- **Fixed, with Improved Sky: the band of far stars had hard edges and was too strong.** It is finer and fainter now.
+- **Fixed: the first character on your character list swung their weapon three times** when the list came up. Once is
+  enough.
+
+## 2026-12-30 · Android: more room for the game
+
+- On Android the game now has the same working space (its stack) as on a PC, four times what it had.
+- **This doesn't stop the Android app from closing by itself.** These notes first said that it might. The cause has been
+  found since, and a fix is being tested. Until that is out, the app can still close.
+- Nothing else changes in this update, on any system.
+
+## 2026-12-30 · No more shadow trails behind running characters, and steady grass
+
+- **Fixed: with Traced Light on (Ultra has it), a running character left dark smears behind them**, on the ground and
+  round their outline. The same goes for the shadows of torches and other fixed lights.
+- **Fixed: with Ray Tracing and Traced Light on, the little golden grass flickered as you turned the camera.** Each blade
+  went dark when you saw it from behind. Now a blade looks the same from every side.
+
+## 2026-12-30 · VR: a spell ring in your hand
+
+- **New in VR, with motion controllers: the Spell Ring.** Hold your pointing hand's grip and your first ability bar opens as
+  a ring of five at your hand. Tilt that hand's stick toward an ability to pick it, pull the trigger to use it, and let
+  go of the grip to close the ring. You can keep walking with the other stick.
+- **Your other bars are there too.** Hold both grips for bar 2, or press A and B with the ring open to go through your
+  bars, items and weapon sets.
+- **Options > Extended > System > VR Controls > Spell Ring** turns it off, which gives the grip back its old use.
+- **New: Turn Direction**, on the same page. *Right Is Right* is how it was: push the stick right and you turn right in
+  every camera. *As in the Game* turns the way the game does on a screen.
+- **VR Controls is a page of its own now**, with Snap Turn and Motion Controllers. The headset itself, View Lock, Voice
+  Commands and Fill Window are still on VR (Early Alpha).
+
+## 2026-12-30 · Waterspouts
+
+- **New: waterspouts.** In a heavy rainstorm, look out over the sea or a big lake: a funnel may come down out of the
+  clouds, throw up spray and wander with the wind for a minute or two. Everyone nearby sees the same one in the same
+  place. They are only to look at and do no harm.
+- You see them with Advanced Weather on (Options > Extended > Graphics > Effects). Light and medium rain have none.
+
+## 2026-12-30 · Item Art (ALPHA)
+
+- **New, and still in ALPHA: choose which game your gear looks like.** If you have added your pre-Frontiers (2002) disc,
+  **Item Art (ALPHA)** in Options > Extended > Graphics > World draws armor, robes, helms and item icons from either disc,
+  whatever World Art is set to: **Match World** (as before), **Frontiers** or **Pre-Frontiers**.
+- **We have only looked at it in pictures so far**: all eight armor sets with their helms, off a real 2002 disc, on every
+  race. If something doesn't sit right on you, press F3 and tell us your race, your sex and what you were wearing.
+  Match World puts everything back.
+- Weapons and shields should not change: they have the same models on both discs. Items only Frontiers has keep their look.
+
+## 2026-12-30 · Even snow, and Auto Cast through point notices
+
+- **Fixed: light and medium snow lay on the ground in ugly white spots.** With Advanced Weather on, snow now lies as an
+  even cover: light snow is a dusting, medium hides most of the ground, and heavy covers it all in soft drifts.
+- **The regular Badi is golden again on the Live Server, and a Pet Groomer can dye her clothes.** She had been wearing the
+  Badi Elder's body. The groomers know her after the next server update.
+- **Fixed: Auto Cast stopped while the "You have received a mastery point!" window was up.** That window and the training
+  points' one no longer hold Auto Cast or Auto Target. Any other window still does.
+
+## 2026-12-30 · Cancel Cast is out again for now
+
+- **Cancel Cast has been taken out**: the Y key, its place in the Action Menu and `/cancel` do nothing now. We had
+  reports of trouble with cancelling on Android and want to find the cause first. If a cast of yours is still cut off
+  after this update, please tell us with F3 what you were pressing at the time.
+
+## 2026-12-30 · Crash reports for graphics driver crashes, and steadier movement in VR
+
+- **On Windows, the game now keeps a crash report when the graphics driver crashes** or the computer runs out of memory.
+  Until now the window just disappeared and nobody could tell why. The report goes to the GMs by itself at your next
+  login, like the others.
+- **VR: walls, trees and other things close to you should shake less as you move.** Your character now moves by the time
+  the headset shows each picture, not by when the game began drawing it.
+
+## 2026-12-30 · Cancel Cast
+
+- **New: press Y to stop the spell you are casting**, when you picked the wrong one or something more urgent comes up.
+  Typing `/cancel` does the same. It works on servers that have it: the Live Server gets it with its update at 3:00 am
+  Central.
+- What the cast cost stays spent: its power, its reagents and its recast. You can start another spell at once. When the
+  cast time is over the spell is on its way, and it is too late to stop it.
+- Auto Cast waits three seconds after you stop a cast, so your next spell goes first.
+- The key is on the Controls page as **Cancel Cast**, where you can also give it a controller button. If you already use Y
+  for something else, that stays, and Cancel Cast has no key until you give it one.
+
 ## 2026-12-30 · No more purple storms
 
 - **Fixed: a sandstorm at night turned everything purple.** The game's clear night sky is violet, and the storm's haze

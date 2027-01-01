@@ -133,6 +133,12 @@ impl Layout for Cut<'_> {
 }
 
 impl Raster for Cut<'_> {
+    fn drawn(&self) -> usize {
+        self.r.drawn()
+    }
+    fn stepped(&mut self, from: usize, by: [i32; 2]) {
+        self.r.stepped(from, by);
+    }
     fn skin(&mut self, piece: vi::ui::Skin, at: [i32; 2], size: [i32; 2], alpha: f32) -> bool { self.r.skin(piece, at, size, alpha) }
     fn skinned(&self) -> bool { self.r.skinned() }
     fn native_list_scrollbars(&self) -> bool { self.r.native_list_scrollbars() }
@@ -253,6 +259,12 @@ impl Layout for TextScale<'_> {
 }
 
 impl Raster for TextScale<'_> {
+    fn drawn(&self) -> usize {
+        self.r.drawn()
+    }
+    fn stepped(&mut self, from: usize, by: [i32; 2]) {
+        self.r.stepped(from, by);
+    }
     fn skin(&mut self, piece: vi::ui::Skin, at: [i32; 2], size: [i32; 2], alpha: f32) -> bool { self.r.skin(piece, at, size, alpha) }
     fn skinned(&self) -> bool { self.r.skinned() }
     fn native_list_scrollbars(&self) -> bool { self.r.native_list_scrollbars() }
@@ -335,7 +347,7 @@ pub struct UiAssets {
     /// Each theme's faces once made, and the one `font` is (`dress`).
     faces: [Option<crate::skin::font::Faces>; 2],
     /// the disc's own font, whose kind the letters are that the skin's lack
-    disc: Option<std::rc::Rc<esf::font::Font>>,
+    disc: Option<std::sync::Arc<esf::font::Font>>,
     face: Option<bool>,
     /// The Stone theme's pictures, off the first file with them.
     art: Option<Box<crate::skin::stone::Art>>,
@@ -383,6 +395,11 @@ impl UiAssets {
     pub fn add_surfaces_of(&mut self, ui: &mut Ui, device: &wgpu::Device, queue: &wgpu::Queue, lib: &esf::Library, f: usize) {
         let c = lib.file(f);
         if lib.stands_for(f).is_none() {
+            // the icons off the 2002 disc's copy while the rest is Frontiers'
+            // (Item Art, `era::dress`): the copy is not in that view's order
+            if let Some(s) = lib.stand_in_of(f) {
+                self.add_surfaces_of(ui, device, queue, lib, s);
+            }
             return self.add_surfaces(ui, device, queue, c, lib.era_of(f));
         }
         self.take_art(ui, device, queue, c);
@@ -449,6 +466,11 @@ impl UiAssets {
         };
         self.white = Some(ui.add_shapes(device, queue, n, n, &crate::skin::shape::atlas(art)));
         self.icons = crate::iconbar::sheet().map(|(w, h, px)| ui.add_shapes(device, queue, w, h, &px));
+    }
+
+    /// A picture of the client's own (width, height, RGBA) as surface `id`.
+    pub fn add_own(&mut self, ui: &mut Ui, device: &wgpu::Device, queue: &wgpu::Queue, id: u32, (w, h, rgba): (u32, u32, Vec<u8>)) {
+        self.surfaces.insert(id, ui.add_texture(device, queue, w, h, &rgba));
     }
 
     /// The layer texture of a surface DictID (`m_dict->Find`).
@@ -635,6 +657,8 @@ impl Raster for UiRaster<'_> {
     }
     fn skinned(&self) -> bool { self.modern }
     fn native_list_scrollbars(&self) -> bool { self.native_list_scrollbars }
+    fn drawn(&self) -> usize { self.ui.quads.len() }
+    fn stepped(&mut self, from: usize, by: [i32; 2]) { self.ui.gliding(from, [by[0] as f32, by[1] as f32]); }
     fn note_vscroll(&mut self, bar: vi::ui::VBar) { self.bars.push(bar); }
     fn note_caret(&mut self, at: [i32; 4]) {
         let p = |x: i32, y: i32| self.ui.placed([x as f32, y as f32]);
@@ -857,6 +881,62 @@ pub(crate) mod tests {
         ui.viewport = Some([430, 25, 600, 50]);
         ui.begin((1920, 1080));
         assert_eq!(ui.viewport, None);
+    }
+
+    /// Text that scrolls moves on every frame of the display's, not only on
+    /// the game's 30 a second (live petition 8365, the start menu's row of
+    /// effects at 240 Hz): the frames between two steps have it on the way
+    /// from the one to the other, cut to its window as it was; the rest of
+    /// the layer stays, the kept quads are left as made, and a step that is
+    /// no glide (a row gone round to its window's far side, a row that did
+    /// not move) is drawn as made. Needs a graphics adapter; without one it
+    /// says so and passes.
+    #[test]
+    fn a_scrolling_text_moves_on_every_frame_of_the_display() {
+        let _gpu = crate::GPU_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((mut ui, assets)) = layer_with(&[7]) else {
+            eprintln!("SKIP: no graphics adapter");
+            return;
+        };
+        // a row of three pieces moved `by` with this frame, and one that stays
+        let step = |ui: &mut Ui, x: i32, by: i32| {
+            ui.begin((640, 448));
+            let mut r = assets.raster(ui);
+            r.blit(7, 0, [300, 200], [0, 0], [25, 23], 3, 1.0);
+            let from = r.drawn();
+            r.set_viewport([100, 50, 260, 70]);
+            for k in 0..3 {
+                r.blit(7, 0, [x + 40 * k, 2], [0, 0], [32, 16], 3, 1.0);
+            }
+            r.stepped(from, [by, 0]);
+            r.set_viewport([0, 0, 639, 447]);
+            ui.end();
+            ui.keep();
+        };
+        let mut seen = Vec::new();
+        for game in 0..4 {
+            step(&mut ui, -2 * game, -2);
+            for k in 0..8 {
+                if k > 0 {
+                    ui.again();
+                }
+                ui.glide(k as f32 / 8.0);
+                assert_eq!(ui.quads[0].pos[0], [300.0, 200.0], "what does not scroll stays");
+                assert!(ui.quads[1..].iter().all(|q| q.clip == ui.quads[1].clip && q.clip.is_some()), "cut to its window still");
+                assert_eq!(ui.quads[3].pos[0][0] - ui.quads[1].pos[0][0], 80.0, "the row moves as one");
+                seen.push(ui.quads[1].pos[0][0]);
+            }
+        }
+        for w in seen.windows(2) {
+            assert!((w[1] - w[0] + 0.25).abs() < 1e-4, "a quarter pixel a frame, eight frames a step: {seen:?}");
+        }
+        // the control: drawn as made it stands still for seven frames of eight
+        ui.again();
+        assert_eq!(ui.quads[1].pos[0][0], 100.0 - 6.0, "the kept quads are the last step's own");
+        // no glide: a step of none
+        step(&mut ui, -8, 0);
+        ui.glide(0.0);
+        assert_eq!(ui.quads[1].pos[0][0], 100.0 - 8.0);
     }
 
     /// A blit or a fill turned over on one axis is drawn as `VIRFan` draws

@@ -527,6 +527,14 @@ pub const OP_GROUP_FINDER: u16 = 0x7EDA;
 /// Its lists and asks, both ways, a u8 first saying which
 /// (`groupfinder::Finder::recv`, `groupfinder::FinderUp::ask`).
 pub const OP_GROUP_FINDER_DATA: u16 = 0x7EDB;
+/// go-eqoa-server's own, no retail message either: the chess tables (`chess`), a u32
+/// after the opcode. The server offers them (1) once the player is in the world; this
+/// client answers 1 at once and opens the board as the player talks to a table. A PS2
+/// ignores the offer.
+pub const OP_CHESS: u16 = 0x7EE4;
+/// How a table stands and what is asked of it, both ways, a u8 first saying which
+/// (`chess::recv`, `chess::ChessUp::ask`).
+pub const OP_CHESS_DATA: u16 = 0x7EE5;
 /// go-eqoa-server's own, no retail message either: the character's bestiary, the
 /// creatures it met by zone (`bestiary`), a u32 after the opcode, both ways. The
 /// server offers it (1) once the player is in the world, where its quality-of-life
@@ -1337,6 +1345,12 @@ pub const OP_DECOR_LIGHTS: u16 = 0x7E82;
 pub const OP_PARTY: u16 = 0x7EE1;
 /// The show, a firework near, or the player's champagne (`crate::party::read`).
 pub const OP_PARTY_DATA: u16 = 0x7EE2;
+/// go-eqoa-server's own: the craps tables' dice (`crate::craps`), both ways, a u8:
+/// the server's offer, the newest layout of [`OP_CRAPS_DATA`] it sends, and this
+/// client's answer, the layout it reads.
+pub const OP_CRAPS: u16 = 0x7EE6;
+/// The tables, or a roll at one near (`crate::craps::read`).
+pub const OP_CRAPS_DATA: u16 = 0x7EE7;
 /// go-eqoa-server's own: a pet's dyes, two colours on two areas of its body
 /// (the server owner, 2026-11-16; its Pet Groomers put them on: `crate::petdye`).
 /// The offer, server to client once the player is in the world: a u8, the
@@ -2049,6 +2063,9 @@ pub struct Session {
     /// What the New Year's show last said ([`OP_PARTY_DATA`]), until the game
     /// takes it (`newyear`).
     pub party: Vec<crate::party::Party>,
+    /// The craps tables and the rolls last told ([`OP_CRAPS_DATA`]), until the
+    /// game takes them (`craps`).
+    pub craps: Vec<crate::craps::Craps>,
     /// The dyed pets the server last sent ([`OP_PET_DYES`], by the id this
     /// client knows each by), until the game takes them (`petdye`): the empty
     /// set at its offer and at a new connection, this client holding none
@@ -2443,6 +2460,7 @@ impl Session {
             npc_tints_layout: 1,
             decor: None,
             party: Vec::new(),
+            craps: Vec::new(),
             pet_dyes: None,
             dye_picker: false,
             dye_picker_version: 0,
@@ -3643,6 +3661,7 @@ impl Session {
                 // and the decorations (offered again)
                 self.decor = Some(Default::default());
                 self.party = vec![crate::party::Party::Show(None)];
+                self.craps = vec![crate::craps::Craps::Tables(Vec::new())];
                 // and the pets' dyes (the next world entry offers them)
                 self.pet_dyes = Some(Vec::new());
                 // the mercs and the group search's standing (offered again)
@@ -3878,6 +3897,12 @@ impl Session {
                     self.send_op_int(OP_GROUP_FINDER, 1);
                 }
             }
+            // the chess tables offered: taken (`chess`)
+            OP_CHESS => {
+                if r.u32() != 0 && !r.error {
+                    self.send_op_int(OP_CHESS, 1);
+                }
+            }
             // the bestiary offered: taken (`bestiary`, Character > Bestiary)
             OP_BESTIARY => {
                 if r.u32() != 0 && !r.error {
@@ -4104,6 +4129,20 @@ impl Session {
                     self.send(&w.data);
                 }
             }
+            // the craps tables' dice offered: taken (`craps`)
+            OP_CRAPS => {
+                let layout = r.u8().min(crate::craps::LAYOUT);
+                if !r.error && layout > 0 {
+                    let mut w = Writer::op(OP_CRAPS);
+                    w.u8(layout);
+                    self.send(&w.data);
+                }
+            }
+            OP_CRAPS_DATA => match crate::craps::read(&m.data[2.min(m.data.len())..]) {
+                Some(c) if self.craps.len() < 64 => self.craps.push(c),
+                Some(_) => {}
+                None => debug_line(&format!("[net] craps: {} bytes not read", m.data.len())),
+            },
             OP_PARTY_DATA => match crate::party::read(&m.data[2.min(m.data.len())..]) {
                 Some(p) => self.party.push(p),
                 None => debug_line(&format!("[net] party: {} bytes not read", m.data.len())),
@@ -4980,7 +5019,7 @@ pub fn new_char_message(c: &NewChar) -> Vec<u8> {
 /// Whether to take the live game's look when a server offers it: always, but
 /// for a test's `EQOA_LIVE_LOOK=0`, which keeps the disc's (a PS2's view of
 /// the same server).
-fn wants_live_look() -> bool {
+pub fn wants_live_look() -> bool {
     std::env::var("EQOA_LIVE_LOOK").map_or(true, |v| v != "0")
 }
 

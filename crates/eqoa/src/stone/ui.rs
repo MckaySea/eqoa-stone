@@ -29,7 +29,7 @@ impl UiAssets {
     pub fn add_font(&mut self, ui: &mut Ui, device: &wgpu::Device, queue: &wgpu::Queue, font: &esf::font::Font) {
         self.face = Some(crate::skin::stone::sync());
         crate::language::start();
-        self.disc = Some(std::rc::Rc::new(font.clone()));
+        self.disc = Some(std::sync::Arc::new(font.clone()));
         if !self.wear(ui, device, queue) {
             let f = crate::skin::font::disc(ui, device, queue, font);
             (self.font, self.bold, self.gilt) = (Some(f.font), f.bold, f.gilt);

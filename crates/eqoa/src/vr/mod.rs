@@ -6,6 +6,7 @@
 mod blit;
 pub mod eyes;
 pub mod hands;
+pub mod pace;
 // (what these tests do not use of the lab's own)
 #[cfg(all(test, windows, feature = "vr"))]
 #[allow(dead_code)]
@@ -18,6 +19,7 @@ pub mod lock;
 pub mod pair;
 pub mod panel;
 pub mod pointer;
+pub mod ring;
 pub mod snap;
 pub mod standing;
 pub mod voice;

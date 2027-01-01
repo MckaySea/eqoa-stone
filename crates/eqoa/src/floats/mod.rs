@@ -16,6 +16,7 @@ pub mod auction;
 pub mod bags;
 pub mod book;
 pub mod chart;
+pub mod chess;
 pub mod chatopts;
 pub mod count;
 pub mod doll;
@@ -78,9 +79,11 @@ pub enum Win {
     Quick,
     /// the chat's options, its cog's
     Chat,
+    /// a chess table's board
+    Chess,
 }
 
-pub const WINS: [Win; 26] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops, Win::Map, Win::Xp, Win::Guilds, Win::Finder, Win::Quick, Win::Chat];
+pub const WINS: [Win; 27] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops, Win::Map, Win::Xp, Win::Guilds, Win::Finder, Win::Quick, Win::Chat, Win::Chess];
 
 impl Win {
     fn key(self) -> &'static str {
@@ -111,6 +114,7 @@ impl Win {
             Win::Finder => "finder",
             Win::Quick => "quick",
             Win::Chat => "chat",
+            Win::Chess => "chess",
         }
     }
 
@@ -142,6 +146,7 @@ impl Win {
             Win::Finder => crate::groupfinder::TITLE,
             Win::Quick => "Quick Actions",
             Win::Chat => "Chat Options",
+            Win::Chess => "Chess",
         }
     }
 
@@ -238,6 +243,7 @@ impl Win {
             Win::Finder => ([478.0, 262.0], true),
             Win::Quick => ([426.0, 224.0], true),
             Win::Chat => (chatopts::ROOM, false),
+            Win::Chess => (chess::ROOM, false),
         }
     }
 
@@ -297,6 +303,8 @@ impl Win {
             Win::Quick => [0.63, 0.37],
             // over the chat it is seen in
             Win::Chat => [0.02, 0.30],
+            // clear of the pet's buttons, and of the target's frame over it
+            Win::Chess => [0.62, 0.41],
         }
     }
 }
@@ -438,6 +446,8 @@ pub enum Act {
     Quick(quick::Do),
     /// the chat's options'
     Chat(chatopts::Do),
+    /// the chess board's
+    Chess(chess::Do),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -606,6 +616,7 @@ pub struct Floats {
     pub grouper: grouper::Grouper,
     pub quick: quick::Quick,
     pub chat: chatopts::ChatOpts,
+    pub chess: chess::Chess,
     /// what the server has shown of items last looked over
     pub looked: i64,
     /// how many, asked over them

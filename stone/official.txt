@@ -1,1 +1,1 @@
-0cd58afaf9323d051b80d020ed9b62266501fd33 2026-12-30 A storm's air is never violet, and far snow, sand and pools are still
+43effbc24ac4b52fd27c55d5a63e0897d97b62c7 2026-12-31 Start on older Intel graphics: no empty Vulkan descriptor pool
