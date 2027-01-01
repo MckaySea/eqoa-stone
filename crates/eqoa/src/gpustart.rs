@@ -546,6 +546,10 @@ pub fn software(name: &str, cpu: bool) -> bool {
 mod tests {
     use super::*;
 
+    /// Held by each test that begins a start: `DIED` is the whole program's, and the
+    /// tests run side by side.
+    static ALONE: Mutex<()> = Mutex::new(());
+
     #[test]
     fn a_start_that_died_on_vulkan_tries_the_other_api() {
         let both = Backends::VULKAN | Backends::DX12;
@@ -686,6 +690,7 @@ mod tests {
     /// more. The control: OpenGL's death as the start's own API is a death.
     #[test]
     fn opengl_asked_for_the_card_leaves_its_files() {
+        let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("eqoa-gpustart-card-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -773,6 +778,7 @@ mod tests {
     /// keeps its fallback without the word.
     #[test]
     fn a_try_of_vulkan_for_ray_tracing_leaves_its_files() {
+        let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("eqoa-gpustart-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
