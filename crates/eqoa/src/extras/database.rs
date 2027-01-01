@@ -419,9 +419,14 @@ pub fn record(name: &str) -> Option<NetItem> {
     d.by_name.get(&low).map(|&i| d.items[i].net())
 }
 
+/// Its picture where it is known.
+pub fn known_picture(name: &str) -> Option<i64> {
+    record(name).map(|r| crate::inventory::item_icon(&r, net::session::EXPANSION_FLAGS)).or_else(|| icon_of(&bare(name)))
+}
+
 /// Its picture, known or not.
 pub fn picture(name: &str) -> i64 {
-    record(name).map(|r| crate::inventory::item_icon(&r, net::session::EXPANSION_FLAGS)).or_else(|| icon_of(&bare(name))).unwrap_or_else(|| art(name, "", -1, 0))
+    known_picture(name).unwrap_or_else(|| art(name, "", -1, 0))
 }
 
 #[cfg(test)]

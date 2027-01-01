@@ -3,7 +3,7 @@
 //! HUD as any other (`hudlayout::Piece::Settings`): moved and sized with it. What
 //! each is, what it does and its key are said over it under the mouse.
 //!
-//! The pictures (`iconbar.png`, fourteen of 96 by 96 in a row) are the client's own.
+//! The pictures (`iconbar.png`, fifteen of 96 by 96 in a row) are the client's own.
 
 use crate::skin::paint::{self, GOLD};
 use crate::skin::shape::Shape;
@@ -26,11 +26,12 @@ pub enum Icon {
     Guild,
     Group,
     Auction,
+    Craft,
     Settings,
     Menu,
 }
 
-pub const ICONS: [Icon; 14] = [Icon::Bags, Icon::Character, Icon::Abilities, Icon::Quick, Icon::Mastery, Icon::Quests, Icon::Map, Icon::Factions, Icon::Friends, Icon::Guild, Icon::Group, Icon::Auction, Icon::Settings, Icon::Menu];
+pub const ICONS: [Icon; 15] = [Icon::Bags, Icon::Character, Icon::Abilities, Icon::Quick, Icon::Mastery, Icon::Quests, Icon::Map, Icon::Factions, Icon::Friends, Icon::Guild, Icon::Group, Icon::Auction, Icon::Craft, Icon::Settings, Icon::Menu];
 
 const N: usize = ICONS.len();
 const SHEET: &[u8] = include_bytes!("iconbar.png");
@@ -52,6 +53,7 @@ impl Icon {
             Icon::Guild => "Guild",
             Icon::Group => "Group Search",
             Icon::Auction => "Auction House",
+            Icon::Craft => "Crafting",
             Icon::Settings => "Settings",
             Icon::Menu => "Menu",
         }
@@ -72,6 +74,7 @@ impl Icon {
             Icon::Guild => "Your guild and its members.",
             Icon::Group => "Find a group, or find people for yours.",
             Icon::Auction => "Buy from other players, and sell what you don't need.",
+            Icon::Craft => "All your recipes in one place, what you can make right now, and experiments.",
             Icon::Settings => "Graphics, sound, controls and the look of your screen.",
             Icon::Menu => "Everything else: mail, trade skills, training, support and quitting.",
         }
@@ -88,6 +91,7 @@ impl Icon {
             Icon::Guild => 'G',
             Icon::Group => 'K',
             Icon::Auction => 'P',
+            Icon::Craft => crate::play::CRAFTING,
             Icon::Mastery => crate::play::MASTERY,
             Icon::Factions => crate::play::FACTIONS,
             Icon::Map | Icon::Quick | Icon::Settings | Icon::Menu => return None,
@@ -110,6 +114,7 @@ impl Icon {
             Icon::Guild => Win::Guild,
             Icon::Group => Win::Group,
             Icon::Auction => Win::Auction,
+            Icon::Craft => Win::Craft,
             Icon::Menu | Icon::Settings => Win::Options,
             Icon::Map => return None,
         })

@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// What a recipe of trade `skill` is listed under, for the pop-up (`floats::craft`).
+pub(crate) fn material(vui: &Vui, skill: i32, comp: u8) -> String {
+    let w = RecipeWnd { skill, ..Default::default() };
+    String::from_utf16_lossy(&w.component_name(vui, i32::from(comp))).trim_matches(['\0', ' ']).to_string()
+}
+
 impl RecipeWnd {
     /// The pointer over the window (the PC interface's hover, `Play::window_hover`):
     /// what is under it lit and selected, so one click uses it; nothing pressed.

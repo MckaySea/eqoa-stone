@@ -940,7 +940,7 @@ fn icons_menu_shops_and_settings_by_hand() {
     }
     let icon = |d: &Desk, i: Icon| mid(d.p.hud.as_ref().unwrap().2.icon_at(i).unwrap());
     // ---- the icons: each its window up, and away again; what each is, over it
-    for (i, w) in [(Icon::Bags, Win::Bags), (Icon::Character, Win::Character), (Icon::Abilities, Win::Abilities), (Icon::Quick, Win::Quick), (Icon::Quests, Win::Quests), (Icon::Friends, Win::Friends), (Icon::Guild, Win::Guild), (Icon::Auction, Win::Auction), (Icon::Settings, Win::Options), (Icon::Menu, Win::Options)] {
+    for (i, w) in [(Icon::Bags, Win::Bags), (Icon::Character, Win::Character), (Icon::Abilities, Win::Abilities), (Icon::Quick, Win::Quick), (Icon::Quests, Win::Quests), (Icon::Friends, Win::Friends), (Icon::Guild, Win::Guild), (Icon::Auction, Win::Auction), (Icon::Craft, Win::Craft), (Icon::Settings, Win::Options), (Icon::Menu, Win::Options)] {
         for up in [true, false] {
             let at = icon(&d, i);
             d.click(at, false);
@@ -6746,6 +6746,405 @@ fn offline_chess_png() {
         shot("leaders", p);
         let mut p = base(chess_game());
         p.floats.places.insert(Win::Chess, crate::floats::Place { at: [0.5, 0.2], percent: 70, size: None });
+        shot("small", p);
+    }
+    crate::settings::testing::reset(false);
+}
+
+/// Crafting: what the player carries, knows and has learned. (name, trade, level, its place
+/// among the trade's materials, rarity, where it is worn, what it takes, what it gives)
+type Made = (&'static str, u8, u8, u8, u8, &'static [(&'static str, u16)], &'static [(i32, i32)]);
+const MADE: [Made; 24] = [
+    ("bronze ruby ring", 3, 3, 1, 2, &[("Bronze Bar", 1), ("Ring Wax Mold", 1), ("Ruby", 1)], &[(0, 5), (8, 20)]),
+    ("bronze jade earring", 3, 3, 1, 1, &[("Bronze Bar", 1), ("Earring Wax Mold", 1), ("Jade", 1)], &[(4, 4)]),
+    ("iron ring", 3, 2, 0, 0, &[("Iron Bar", 1), ("Ring Wax Mold", 1)], &[(14, 4)]),
+    ("glass trinket", 3, 1, 10, 0, &[("Glass Shard", 2)], &[]),
+    ("steel opal necklace", 3, 5, 2, 2, &[("Steel Bar", 1), ("Necklace Wax Mold", 1), ("Opal", 1)], &[(5, 9), (10, 40)]),
+    ("heartsblood steel breastplate", 1, 5, 4, 3, &[("Steel Ore", 1), ("Plate Breastplate Mold", 1), ("Heartsblood Alloy", 1)], &[(14, 118), (1, 12), (8, 60), (27, 8), (12, 2)]),
+    ("lazulite steel helm", 1, 5, 4, 1, &[("Steel Ore", 1), ("Plate Helm Mold", 1), ("Lazulite", 1)], &[(14, 61), (4, 7), (24, 5)]),
+    ("steel gauntlets", 1, 5, 4, 0, &[("Steel Ore", 1), ("Plate Gauntlets Mold", 1)], &[(14, 55)]),
+    ("steel greaves", 1, 5, 4, 0, &[("Steel Ore", 2), ("Plate Greaves Mold", 1)], &[(14, 80)]),
+    ("steel banded boots", 1, 5, 4, 0, &[("Steel Ore", 1), ("Plate Boots Mold", 1)], &[(14, 50)]),
+    ("zoisite brass chain coif", 1, 4, 3, 0, &[("Brass Ore", 1), ("Chain Coif Mold", 1), ("Zoisite", 1)], &[(14, 40), (2, 4)]),
+    ("brass heater shield", 1, 4, 3, 0, &[("Brass Ore", 1), ("Heater Shield Mold", 1)], &[(14, 68)]),
+    ("brass chain tunic", 1, 4, 3, 0, &[("Brass Ore", 1), ("Chain Tunic Mold", 1)], &[(14, 72)]),
+    ("bronze chain gloves", 1, 3, 2, 0, &[("Bronze Ore", 1), ("Chain Gloves Mold", 1)], &[(14, 30)]),
+    ("crude iron chain bracers", 1, 1, 0, 0, &[("Crude Iron Ore", 1), ("Chain Bracers Mold", 1)], &[(14, 10)]),
+    ("nephrite combine steel breastplate", 1, 6, 5, 2, &[("Combine Steel Ore", 1), ("Plate Breastplate Mold", 1), ("Nephrite", 1)], &[(14, 140), (0, 14)]),
+    ("fiery steel long sword", 0, 5, 4, 2, &[("Steel Ore", 1), ("Long Sword Mold", 1), ("Fire Crystal", 1)], &[(0, 6)]),
+    ("steel battle axe", 0, 5, 4, 0, &[("Steel Ore", 2), ("Battle Axe Mold", 1)], &[]),
+    ("iron dagger", 0, 2, 1, 0, &[("Iron Ore", 1), ("Dagger Mold", 1)], &[]),
+    ("dull knife", 0, 1, 10, 0, &[("Crude Iron Ore", 1)], &[]),
+    ("Wool Cap", 2, 3, 2, 0, &[("Wool", 1), ("Cap Pattern", 1)], &[(14, 12)]),
+    ("Hemp Robe", 2, 5, 4, 1, &[("Hemp", 2), ("Robe Pattern", 1), ("Silver Thread", 1)], &[(5, 6), (10, 30)]),
+    ("Hide Boots", 2, 6, 5, 0, &[("Hide", 1), ("Boots Pattern", 1)], &[(14, 33)]),
+    ("Patchwork Cap", 2, 1, 18, 0, &[("Cloth Scrap", 2)], &[(14, 3)]),
+];
+
+fn utf16(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+fn made_detail(m: &Made, tool: bool) -> crate::craft::Detail {
+    crate::craft::Detail {
+        name: utf16(m.0),
+        level: (5 * m.2).saturating_sub(2).max(1),
+        rarity: m.4,
+        count: 1,
+        desc: if m.4 == 3 { utf16("Steel worked with heartsblood. It closes its wearer's wounds.") } else { Vec::new() },
+        stats: m.6.to_vec(),
+        ingredients: m.5.iter().map(|i| (utf16(i.0), i.1)).collect(),
+        tools: vec![(utf16("Armor Crafting tool, tier 5"), u8::from(tool))],
+        ..Default::default()
+    }
+}
+
+/// What is carried to craft with, and the levels of it.
+fn crafter(p: &mut Play) {
+    let mut all: Vec<net::dump::NetItem> = [("Steel Ore", 14), ("Plate Breastplate Mold", 2), ("Heartsblood Alloy", 1), ("Lazulite", 3), ("Plate Helm Mold", 6), ("Plate Gauntlets Mold", 9), ("Plate Boots Mold", 3), ("Brass Ore", 5), ("Chain Tunic Mold", 4), ("Bronze Bar", 7), ("Ring Wax Mold", 12), ("Ruby", 2), ("Jade", 1), ("Iron Bar", 20), ("Zoisite", 2), ("Crude Iron Ore", 3), ("Wool", 8)]
+        .into_iter().enumerate().map(|(k, (n, q))| {
+            let mut it = net::dump::NetItem { inv_index: 500 + k as u32, ..thing(n, 40, -1, q, 1, crate::extras::database::art(n, "", -1, 0)) };
+            (it.item.id, it.item.p54, it.item.max_hp) = (9000 + k as i64, 1, 0);
+            it
+        }).collect();
+    for (k, (name, wear, worn, hp)) in [("Adept Armorsmith Hammer", 23, true, 64), ("Apprentice Jeweler's Kit", 25, false, 90), ("Adept Weaponsmith Hammer", 22, false, 100)].into_iter().enumerate() {
+        let mut it = net::dump::NetItem { inv_index: 600 + k as u32, equip_slot: if worn { 19 } else { -1 }, cur_hp: hp, ..thing(name, 200, wear, 1, 20, if wear == 25 { 1270831960 } else { -133430711 }) };
+        (it.item.id, it.quantity) = (9100 + k as i64, 1);
+        all.push(it);
+    }
+    p.dump.inventory.items.retain(|i| i.equip_slot == -1);
+    p.dump.inventory.items.truncate(5);
+    p.dump.inventory.items.extend(all);
+    let mut kept = thing("Steel Ore", 40, -1, 30, 1, 1577500738);
+    kept.inv_index = 900;
+    p.dump.bank.items.items = vec![kept];
+    p.dump.player.level = 30;
+    p.craft.slots = [[99, 2, 1, 98], [99, 5, 6, 98], [99, 3, 0, 98], [99, 3, 4, 98], [99, 99, 99, 98], [99, 99, 99, 98]].map(net::dump::CraftSlot);
+}
+
+/// A trade's book as the server sends it.
+fn book_wire(skill: u8) -> Vec<u8> {
+    let mut w = net::stream::Writer::default();
+    let all: Vec<(usize, &Made)> = MADE.iter().enumerate().filter(|m| m.1.1 == skill).collect();
+    w.u8(15).u32(0).u32(all.len() as u32);
+    for (n, (i, m)) in all.into_iter().enumerate() {
+        w.signed(0).signed(n as i64).signed(i as i64 + 1).u8(m.2).u8(m.1).u8(m.3).u8(m.4).wide(m.0);
+    }
+    w.data
+}
+
+fn detail_wire(id: i32, tool: bool) -> Vec<u8> {
+    let d = made_detail(&MADE[id as usize - 1], tool);
+    let text = |v: &[u16]| String::from_utf16_lossy(v);
+    let mut w = net::stream::Writer::default();
+    w.u8(16).u32(0).signed(i64::from(id)).signed(-1).signed(-1).u8(1).u8(1).u8(0).u8(d.rarity);
+    w.data.extend(d.count.to_le_bytes());
+    w.u8(d.level).wide(&text(&d.name)).wide(&text(&d.desc)).signed(d.stats.len() as i64);
+    for (a, b) in &d.stats {
+        w.signed(i64::from(*a)).signed(i64::from(*b));
+    }
+    w.signed(d.ingredients.len() as i64);
+    for (n, q) in &d.ingredients {
+        w.wide(&text(n));
+        w.data.extend(q.to_le_bytes());
+    }
+    w.signed(1).wide(&text(&d.tools[0].0)).u8(d.tools[0].1);
+    w.data
+}
+
+fn words32(sub: u8, v: &[u32]) -> Vec<u8> {
+    std::iter::once(sub).chain(v.iter().flat_map(|n| n.to_le_bytes())).collect()
+}
+
+/// The crafting window by hand, the server played: the books and what each recipe takes
+/// asked for one at a time, the one chosen first; the filters, the search and the order;
+/// several made one after another, a failure, a refusal and its reason, one stopped; the
+/// experiment clicked and dragged together, a find kept, what made nothing remembered; and
+/// the game's own page without the pop-ups.
+#[test]
+#[ignore = "manual offline GPU interaction test: requires local disc"]
+fn crafting_by_hand() {
+    use crate::floats::{Act, craft::{Asked, Do, Pick}};
+    let mut d = Desk::new();
+    crafter(&mut d.p);
+    d.p.session.conn = fixture_play().session.conn;
+    d.p.session.record = Some(Vec::new());
+    let at = |d: &Desk, a: Act| -> [f32; 2] { mid(d.p.floats.hits.iter().rev().find(|h| h.act == a).unwrap_or_else(|| panic!("{a:?} is not there")).rect) };
+    let there = |d: &Desk, a: Do| d.p.floats.hits.iter().any(|h| h.act == Act::Craft(a));
+    let press = |d: &mut Desk, a: Do| {
+        let p = at(d, Act::Craft(a));
+        d.click(p, false);
+        d.frames(2);
+    };
+    let sent = |d: &Desk| d.p.session.record.as_deref().and_then(|r| r.last()).map_or(Vec::new(), |(_, m)| m.clone());
+    let count = |d: &Desk| d.p.session.record.as_deref().map_or(0, |r| r.len());
+    let hear = |d: &mut Desk, m: &[u8]| {
+        let words = d.p.words.clone().unwrap_or_default();
+        let out = d.p.craft.recv(m, crate::craft::Modes { recipe: true, experiment: true }, &words, 3);
+        let out = d.p.craft_answer(m, out);
+        d.p.craft_outs.extend(out);
+    };
+    // the server, until there is nothing more asked for
+    let serve = |d: &mut Desk| {
+        for _ in 0..200 {
+            match d.p.floats.craft.asked {
+                Some(Asked::Book(s)) => hear(d, &book_wire(s as u8)),
+                Some(Asked::Detail(id)) => hear(d, &detail_wire(id, true)),
+                _ => return,
+            }
+            d.frames(1);
+        }
+        panic!("it never has enough");
+    };
+    let names = |d: &Desk| d.p.floats.craft.shown.iter().map(|&i| d.p.floats.craft.all[i].name.clone()).collect::<Vec<_>>();
+    let id = |n: &str| MADE.iter().position(|m| m.0 == n).unwrap() as i32 + 1;
+    // ---- its icon; the books
+    let icon = mid(d.p.hud.as_ref().unwrap().2.icon_at(crate::iconbar::Icon::Craft).unwrap());
+    d.click(icon, false);
+    d.frames(2);
+    assert!(d.p.floats.is_open(Win::Craft) && d.p.mode == 0);
+    assert_eq!(sent(&d), [0x01, 0x11, 6, 0, 0, 0, 0, 3, 0, 0, 0], "the jewelry book first, as the menu has them");
+    let n = count(&d);
+    d.frames(5);
+    assert_eq!(count(&d), n, "one thing at a time");
+    hear(&mut d, &book_wire(3));
+    d.frames(1);
+    assert_eq!(d.p.floats.craft.asked, Some(Asked::Book(1)));
+    serve(&mut d);
+    let c = &d.p.floats.craft;
+    assert!(c.all.len() == MADE.len() && c.known.len() == MADE.len() && c.none.is_empty(), "{} {}", c.all.len(), c.known.len());
+    let of = |d: &Desk, n: &str| d.p.floats.craft.all.iter().find(|e| e.name == n).unwrap().can;
+    assert_eq!((of(&d, "steel gauntlets"), of(&d, "heartsblood steel breastplate"), of(&d, "Wool Cap")), (Some(9), Some(1), Some(0)));
+    // ---- narrowed: a tick, a trade, a list, the search, and all of it again
+    press(&mut d, Do::Only(0));
+    assert!(names(&d).len() == 8 && !names(&d).contains(&"Wool Cap".to_string()), "{:?}", names(&d));
+    let tab = at(&d, Act::Tab(2));
+    d.click(tab, false);
+    d.frames(2);
+    assert!(names(&d).len() == 5 && names(&d).iter().all(|n| MADE.iter().any(|m| m.0 == n && m.1 == 1)), "{:?}", names(&d));
+    press(&mut d, Do::Open(Pick::Rarity));
+    press(&mut d, Do::Choose(Pick::Rarity, 1));
+    assert_eq!(names(&d), ["lazulite steel helm"]);
+    press(&mut d, Do::Reset);
+    assert_eq!(names(&d).len(), 11);
+    let line = at(&d, Act::Field);
+    d.click(line, false);
+    d.typed("gaunt");
+    assert_eq!(names(&d), ["steel gauntlets"]);
+    d.key(crate::extras::field::Typed::Enter);
+    press(&mut d, Do::One(id("steel gauntlets")));
+    // ---- three made, one of them at the second try, a second apart
+    press(&mut d, Do::Step(1));
+    press(&mut d, Do::Step(1));
+    press(&mut d, Do::Make);
+    let want = id("steel gauntlets") as u8;
+    assert_eq!(sent(&d), [0x01, 0x11, 2, 0, 0, 0, 0, want, 0, 0, 0, 0, 0, 0, 0]);
+    let made = |d: &mut Desk, xp: u32| {
+        let mut m = words32(9, &[0, 0, 1, 5, 6, 98, xp, 0, 0]);
+        let mut w = net::stream::Writer::default();
+        w.wide("steel gauntlets");
+        m.extend(w.data);
+        hear(d, &m);
+        for n in ["Steel Ore", "Plate Gauntlets Mold"] {
+            d.p.dump.inventory.items.iter_mut().find(|i| i.item.name == n).unwrap().quantity -= 1;
+        }
+    };
+    let n = count(&d);
+    made(&mut d, 40);
+    d.frames(3);
+    assert_eq!(count(&d), n, "not within the second");
+    d.wait(1100);
+    assert_eq!(count(&d), n + 1);
+    hear(&mut d, &words32(10, &[0, 0]));
+    d.wait(1100);
+    assert_eq!(count(&d), n + 2);
+    made(&mut d, 40);
+    d.wait(1100);
+    // too soon for the server: asked again, and not counted
+    hear(&mut d, &words32(5, &[0]));
+    d.wait(500);
+    assert_eq!(count(&d), n + 4);
+    made(&mut d, 40);
+    d.frames(2);
+    let c = &d.p.floats.craft;
+    assert!(c.run.is_none() && c.note.0 == "Made 3 of 3. 1 failed. +120 XP.", "{:?}", c.note);
+    assert_eq!(of(&d, "steel gauntlets"), Some(6));
+    // ---- all of them, stopped; then refused, and why
+    press(&mut d, Do::MakeAll);
+    assert_eq!(d.p.floats.craft.run.as_ref().map(|r| r.of), Some(6));
+    press(&mut d, Do::Stop);
+    assert!(d.p.floats.craft.run.is_none() && there(&d, Do::Make));
+    made(&mut d, 40);
+    d.wait(1100);
+    press(&mut d, Do::Make);
+    hear(&mut d, &[3]);
+    d.p.add_chat("You have no room for it.".into(), [1.0, 63.0 / 255.0, 63.0 / 255.0, 1.0]);
+    d.frames(2);
+    assert_eq!(d.p.floats.craft.note.0, "You have no room for it.");
+    // ---- another trade's tool is in the bags: said, and put on
+    press(&mut d, Do::Reset);
+    let tab = at(&d, Act::Tab(1));
+    d.click(tab, false);
+    d.frames(2);
+    press(&mut d, Do::One(id("bronze ruby ring")));
+    serve(&mut d);
+    assert!(!there(&d, Do::Make) && there(&d, Do::Tool));
+    let n = count(&d);
+    press(&mut d, Do::Tool);
+    assert_eq!(count(&d), n + 1, "the tool is put on");
+    // ---- the book's own order, dragged
+    press(&mut d, Do::Open(Pick::Sort));
+    press(&mut d, Do::Choose(Pick::Sort, 6));
+    let first = names(&d);
+    let (a, b) = (at(&d, Act::Craft(Do::One(id("bronze ruby ring")))), at(&d, Act::Craft(Do::One(id("iron ring")))));
+    d.drag(a, b);
+    assert_eq!(sent(&d)[..3], [0x01, 0x11, 3]);
+    hear(&mut d, &words32(8, &[0, id("bronze ruby ring") as u32, id("iron ring") as u32]));
+    d.frames(2);
+    assert_eq!(names(&d)[..3], [first[1].clone(), first[2].clone(), first[0].clone()]);
+    // one of them out of the book: asked first
+    press(&mut d, Do::One(id("glass trinket")));
+    let here = d.p.floats.shown.iter().find(|s| s.win == Win::Craft).unwrap().rect;
+    d.point([here[2] - 60.0, (here[1] + here[3]) / 2.0]);
+    d.p.floats_wheel([here[2] - 60.0, (here[1] + here[3]) / 2.0], -9.0, false);
+    d.frames(2);
+    press(&mut d, Do::Remove);
+    let yes = at(&d, Act::Answer(0));
+    d.click(yes, false);
+    d.frames(2);
+    assert_eq!(sent(&d)[2], 1);
+    hear(&mut d, &words32(2, &[id("glass trinket") as u32, 0]));
+    d.frames(2);
+    assert!(!names(&d).contains(&"glass trinket".to_string()));
+    // ---- the experiment
+    let tab = at(&d, Act::Tab(5));
+    d.click(tab, false);
+    d.frames(2);
+    let inv = |d: &Desk, n: &str| d.p.dump.inventory.items.iter().find(|i| i.item.name == n).unwrap().inv_index;
+    let (ore, mold) = (inv(&d, "Steel Ore"), inv(&d, "Plate Helm Mold"));
+    press(&mut d, Do::Put(ore));
+    let from = at(&d, Act::Craft(Do::Put(mold)));
+    let to = at(&d, Act::Craft(Do::Out(0)));
+    d.drag(from, [to[0] + 60.0, to[1]]);
+    assert_eq!(d.p.floats.craft.parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Steel Ore", "Plate Helm Mold"]);
+    press(&mut d, Do::Mix);
+    let m = sent(&d);
+    assert_eq!((m[2], m[7]), (4, 4), "two things, zigzag");
+    // a find: kept, and the books read again
+    let mut m = vec![12u8, 7];
+    for v in [0u32, 0, 1, 5, 7, 98, 90, 0, 77, 2, 9000, 1, 9004, 1] {
+        m.extend(v.to_le_bytes());
+    }
+    hear(&mut d, &m);
+    d.frames(2);
+    assert!(d.p.floats.ask.is_some() && d.p.floats.craft.parts.is_empty() && d.p.floats.craft.tried.len() == 1);
+    let yes = at(&d, Act::Answer(0));
+    d.click(yes, false);
+    d.frames(2);
+    assert_eq!(sent(&d)[2..11], [5, 0, 0, 0, 0, 77, 0, 0, 0]);
+    hear(&mut d, &words32(1, &[0]));
+    d.frames(2);
+    assert!(matches!(d.p.floats.craft.asked, Some(Asked::Book(_))), "read again");
+    serve(&mut d);
+    // nothing: remembered, once no reason has come
+    press(&mut d, Do::Again);
+    assert_eq!(d.p.floats.craft.parts.len(), 2);
+    press(&mut d, Do::Mix);
+    hear(&mut d, &[12, 2, 0, 0, 0, 0]);
+    d.frames(2);
+    assert!(d.p.floats.craft.barren.is_empty());
+    d.wait(1600);
+    assert!(d.p.floats.craft.barren.contains("plate helm mold|steel ore"));
+    // for want of a tool: not that it makes nothing
+    press(&mut d, Do::Out(1));
+    press(&mut d, Do::Mix);
+    hear(&mut d, &[12, 2, 0, 0, 0, 0]);
+    d.p.add_chat("You need your Armor Crafting tool equipped.".into(), [1.0, 63.0 / 255.0, 63.0 / 255.0, 1.0]);
+    d.wait(1600);
+    assert_eq!(d.p.floats.craft.barren.len(), 1);
+    // ---- put away with some still to make: said
+    d.p.floats.craft.run = Some(crate::floats::craft::Run { of: 9, made: 4, due: i64::MAX, ..Default::default() });
+    d.p.close_float(Win::Craft);
+    assert!(d.p.chat.back().unwrap().0.starts_with("Crafting stopped. Made 4 of 9."), "{:?}", d.p.chat.back());
+    // ---- the menu's own entries, and the game's page without the pop-ups
+    d.p.start_actions(vec![(0xA702_0000, 0)]);
+    d.frames(2);
+    assert!(d.p.floats.is_open(Win::Craft) && d.p.floats.craft.experiment() && d.p.mode == 0);
+    d.p.start_actions(vec![(0xA701_0000, 2)]);
+    d.frames(2);
+    assert_eq!(d.p.floats.craft.trade(), Some(2));
+    d.p.close_float(Win::Craft);
+    d.p.craft.pending = 0;
+    crate::settings::set_client(crate::settings::client().stone_with(|s| s.popups = false));
+    d.p.start_actions(vec![(0xA701_0000, 2)]);
+    d.frames(2);
+    assert!(d.p.mode == 6 && !d.p.floats.is_open(Win::Craft));
+    crate::settings::testing::reset(false);
+}
+
+#[test]
+#[ignore = "manual offline GPU fixture: requires local disc and output directory"]
+fn offline_crafting_png() {
+    use crate::craft::Recipe;
+    use crate::floats::craft::{Known, Part, Pick, Run, Tone, Tried};
+    let (mut lib, src, out) = offline_assets();
+    crate::settings::testing::reset(false);
+    crate::settings::set_ui_mode(true).unwrap();
+    let kept = crate::settings::client();
+    let base = || {
+        let mut p = build();
+        crafter(&mut p);
+        p.floats.raise(Win::Craft);
+        p.floats.place(Win::Craft);
+        let (sid, name) = (p.player.server_id, p.dump.player.name.clone());
+        let c = &mut p.floats.craft;
+        c.character(sid, &name);
+        for s in 0..4u8 {
+            c.books[s as usize] = Some(MADE.iter().enumerate().filter(|m| m.1.1 == s).map(|(i, m)| Recipe { order: i as i32, id: i as i32 + 1, level: m.2, skill: m.1, comp: m.3, difficulty: m.4, name: utf16(m.0), ..Default::default() }).collect());
+        }
+        for (i, m) in MADE.iter().enumerate() {
+            c.known.insert(i as i32 + 1, Known { detail: made_detail(m, true), tool: if m.1 == 1 { 600 } else { 0 } });
+        }
+        c.liked.extend([7, 8]);
+        p
+    };
+    let id = |n: &str| MADE.iter().position(|m| m.0 == n).unwrap() as i32 + 1;
+    for (name, theme) in [("", kept.theme), ("-slate", crate::skin::stone::Theme::Slate)] {
+        crate::settings::set_client(kept.stone_with(|s| s.theme = theme));
+        let mut shot = |n: &str, p: Play| take(&mut lib, &src, &out, &format!("craft-{n}{name}"), 1500, p);
+        let mut p = base();
+        p.floats.craft.chosen = Some(id("heartsblood steel breastplate"));
+        shot("all", p);
+        let mut p = base();
+        p.floats.craft.show(1);
+        p.floats.craft.progress[1] = Some(([5, 6], [310, 500]));
+        p.floats.craft.chosen = Some(id("steel gauntlets"));
+        p.floats.craft.run = Some(Run { id: 8, name: "steel gauntlets".into(), of: 9, made: 4, failed: 1, xp: 160, due: i64::MAX });
+        p.floats.craft.say("You have created \"steel gauntlets.\" You receive 40 XP in Armor Crafting.", Tone::Good);
+        shot("run", p);
+        let mut p = base();
+        p.floats.craft.chosen = Some(id("bronze ruby ring"));
+        p.floats.craft.only[0] = true;
+        p.floats.craft.open = Some(Pick::Material);
+        shot("filters", p);
+        let mut p = base();
+        p.floats.craft.show(3);
+        p.floats.craft.chosen = Some(id("bronze ruby ring"));
+        p.extras.float_at = Some([425.0, 185.0]);
+        shot("tool", p);
+        let mut p = base();
+        p.floats.craft.show_experiment();
+        p.floats.craft.parts = [("Steel Ore", 9000), ("Plate Breastplate Mold", 9001), ("Heartsblood Alloy", 9002)].map(|(n, i)| Part { id: i, name: n.into(), icon: crate::extras::database::art(n, "", -1, 0) }).to_vec();
+        p.floats.craft.last = p.floats.craft.parts.clone();
+        p.floats.craft.tried = vec![Tried { what: vec!["Steel Ore".into(), "Plate Helm Mold".into()], came: "steel helm".into(), tone: Tone::Good }, Tried { what: vec!["Steel Ore".into(), "Ruby".into()], came: "Nothing".into(), tone: Tone::Plain }];
+        shot("mix", p);
+        let mut p = base();
+        p.floats.craft.books = Default::default();
+        p.floats.places.insert(Win::Craft, crate::floats::Place { at: [0.5, 0.4], percent: 100, size: Some(Win::Craft.least()) });
+        shot("empty", p);
+        let mut p = base();
+        p.floats.craft.chosen = Some(id("lazulite steel helm"));
+        p.floats.places.insert(Win::Craft, crate::floats::Place { at: [0.5, 0.4], percent: 100, size: Some(Win::Craft.least()) });
         shot("small", p);
     }
     crate::settings::testing::reset(false);

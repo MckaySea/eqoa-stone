@@ -86,6 +86,7 @@ impl Play {
             }
             Win::Character => self.floats.portrait.rest(),
             Win::Chess => self.chess_closed(),
+            Win::Craft => self.craft_closed(),
             Win::Bags => self.floats.bags_for = None,
             Win::Merchant => {
                 self.extras.sale.stop();
@@ -164,9 +165,10 @@ impl Play {
             _ => {}
         }
         self.from_menu = None;
-        self.mode = 0;
+        let was = std::mem::replace(&mut self.mode, 0);
         self.floats.raise(w);
         match w {
+            Win::Craft => self.adopt_craft(was),
             Win::Group => {
                 let leader = self.live.open.take().unwrap_or(self.group.in_group);
                 self.live.part.found.clear();
@@ -261,6 +263,7 @@ impl Play {
         self.step_training();
         self.step_loot();
         self.step_drops();
+        self.step_craft(vui);
         if self.floats.is_open(Win::Options) && self.floats.settings.in_menu {
             let bounds = self.start.as_ref().map_or([None; 6], |s| s.bounds);
             let v = crate::groupsearch::View { now: 0, range: (1, 60), loc, bounds: &bounds, reg: None };
@@ -511,6 +514,11 @@ impl Play {
             self.floats.hold = Some(Hold { win: hit.win, act: Act::Ground, from: f, shown, place, start, moved: false });
             return true;
         }
+        if self.floats.craft.open.is_some() && !matches!(hit.act, Act::Craft(crate::floats::craft::Do::Choose(..) | crate::floats::craft::Do::Open(_))) {
+            self.floats.craft.open = None;
+            self.floats.hold = Some(Hold { win: hit.win, act: Act::Ground, from: f, shown, place, start, moved: false });
+            return true;
+        }
         use crate::floats::grouper;
         if self.floats.grouper.picking() && !matches!(hit.act, Act::Finder(grouper::Do::Seat(_) | grouper::Do::Role(_) | grouper::Do::Class(_) | grouper::Do::Card)) {
             let now = self.session.now() as i64;
@@ -593,6 +601,7 @@ impl Play {
                     Some(Win::Finder) => self.floats.grouper.go(t),
                     Some(Win::Quick) => self.floats.quick.go(t),
                     Some(Win::Chat) => self.floats.chat.tab = t,
+                    Some(Win::Craft) => self.floats.craft.go(t),
                     _ => (self.floats.book.tab, self.floats.book.top) = (t, 0),
                 }
                 tick(self);
@@ -696,6 +705,8 @@ impl Play {
             Act::Guild(d) => self.guilds_act(d),
             Act::Finder(d) => self.grouper_act(d),
             Act::Chess(d) => self.chess_act(d),
+            // (something for the experiment as the button is let go: it may be dragged)
+            Act::Craft(d) if !matches!(d, crate::floats::craft::Do::Put(_)) => self.craft_act(d),
             // (one of them as the button is let go: it may be dragged)
             Act::Quick(d) if !matches!(d, crate::floats::quick::Do::Use(_)) => self.quick_act(d),
             Act::Shop(d) => self.shop_act(d),
@@ -792,6 +803,11 @@ impl Play {
         f[0] > s.inner()[0] + (crate::floats::find::Find::split(w) + 2.0) * s.k
     }
 
+    /// Whether `f` is on the right half of the window.
+    fn right_half(s: &Shown, f: [f32; 2]) -> bool {
+        f[0] > (s.rect[0] + s.rect[2]) / 2.0
+    }
+
     fn scroll_to(&mut self, f: [f32; 2]) {
         let Some(Hold { win: Some(w), act: Act::Scroll([y0, y1], rows, n), from, shown, .. }) = self.floats.hold else { return };
         let t = ((f[1] - y0) / (y1 - y0).max(0.01)).clamp(0.0, 1.0);
@@ -813,6 +829,8 @@ impl Play {
             Win::Finder => self.floats.grouper.scroll_to(top),
             Win::Quick => self.floats.quick.top = top,
             Win::Chess => self.floats.chess.top = top,
+            Win::Craft if shown.is_some_and(|s| Self::right_half(&s, from)) => self.floats.craft.read_top = top,
+            Win::Craft => self.floats.craft.top = top,
             // its list's, or that of what is said beside it
             Win::Find if shown.is_some_and(|s| Self::beside_list(&s, from)) => self.floats.find.read_top = top,
             Win::Find => self.floats.find.top = top,
@@ -854,6 +872,8 @@ impl Play {
                 self.floats.carry = self.floats.quick.carried.as_ref().map(|_| Carry::Line);
             }
             Act::Loot(crate::floats::loot::Do::Take(k)) => self.floats.carry = Some(Carry::Corpse(k)),
+            Act::Craft(crate::floats::craft::Do::One(id)) if self.floats.craft.may_order() => self.floats.carry = Some(Carry::Recipe(id)),
+            Act::Craft(crate::floats::craft::Do::Put(id)) => self.floats.carry = Some(Carry::Part(id)),
             Act::Vault(i) if self.floats.carry.is_none() => self.floats.carry = self.dump.bank.items.items.get(i).map(|it| Carry::Kept(it.inv_index)),
             Act::Set(d @ crate::floats::settings::Do::Slide(..)) => {
                 self.floats.settings.due.retain(|x| x.0 != d);
@@ -911,6 +931,7 @@ impl Play {
             Act::Chart(crate::floats::chart::Do::Sheet) => self.chart_click(h.from),
             Act::Loot(d @ crate::floats::loot::Do::Take(_)) if h.shown.is_some() => self.loot_act(d),
             Act::Quick(d @ crate::floats::quick::Do::Use(_)) => self.quick_act(d),
+            Act::Craft(d @ crate::floats::craft::Do::Put(_)) => self.craft_act(d),
             Act::Vault(i) => {
                 let stack = self.dump.bank.items.items.get(i).is_some_and(|it| it.quantity > 1);
                 if self.shift {
@@ -981,6 +1002,7 @@ impl Play {
             Act::Chess(_) => {
                 self.chess_back();
             }
+            Act::Craft(d @ (crate::floats::craft::Do::Put(_) | crate::floats::craft::Do::Out(_))) => self.craft_act(d),
             Act::Ability(id) => self.toggle_memorized(id),
             Act::House(house::Do::Lot(id)) => {
                 self.floats.house.choose(id);
@@ -1070,6 +1092,13 @@ impl Play {
             Win::Guilds => self.floats.guilds.scroll(-by),
             Win::Quick => self.floats.quick.scroll(-by),
             Win::Chess => self.floats.chess.scroll(-by),
+            // over how many it turns that; under a list that is down nothing goes
+            Win::Craft => match self.floats.hit(f).map(|h| h.act) {
+                Some(Act::Craft(crate::floats::craft::Do::Count | crate::floats::craft::Do::Step(_))) => self.craft_act(crate::floats::craft::Do::Step(by)),
+                _ if self.floats.craft.open.is_some() => {}
+                _ if !self.floats.craft.experiment() && self.floats.shown.iter().find(|s| s.win == w).is_some_and(|s| Self::right_half(s, f)) => self.floats.craft.read(-by),
+                _ => self.floats.craft.scroll(if self.floats.craft.experiment() { -by } else { -2 * by }),
+            },
             // over a level it turns that; under a seat's list nothing goes
             Win::Finder => match self.floats.hit(f).map(|h| h.act) {
                 Some(Act::Finder(crate::floats::grouper::Do::Level(n) | crate::floats::grouper::Do::Step(n, _))) => self.grouper_act(crate::floats::grouper::Do::Step(n, by)),
@@ -1142,6 +1171,10 @@ impl Play {
             return true;
         }
         if w == Win::Quick && (self.floats.quick.edit.take().is_some() || std::mem::take(&mut self.floats.quick.setup)) {
+            self.cues.push(Cue::Ui(8));
+            return true;
+        }
+        if w == Win::Craft && self.craft_back() {
             self.cues.push(Cue::Ui(8));
             return true;
         }
@@ -1229,6 +1262,10 @@ impl Play {
                 return true;
             }
             Win::Guilds => return self.guilds_key(down, along),
+            Win::Craft if along != 0 => self.floats.craft.along(along),
+            Win::Craft if down != 0 && !self.floats.craft.experiment() => self.floats.craft.step(down),
+            Win::Craft if down != 0 => self.floats.craft.scroll(down),
+            Win::Craft => return self.craft_enter(),
             Win::Finder => return self.grouper_key(down, along),
             Win::Factions if along != 0 => {
                 let to = 1 - self.floats.standings.sort.min(1);
@@ -1308,7 +1345,7 @@ impl Play {
     }
 
     /// An item used, put on or taken off, as the item menu's first row does it.
-    fn use_carried(&mut self, i: usize) {
+    pub(super) fn use_carried(&mut self, i: usize) {
         let Some(it) = self.dump.inventory.items.get(i) else { return };
         let (worn, wearable, usable) = (it.equip_slot != -1, crate::infotext::is_wearable(it), crate::infotext::is_usable(it));
         if wearable && !worn && !self.may_use(i) {
@@ -1451,6 +1488,8 @@ impl Play {
             Answer::TurnDown(id) => self.guilds_turned_down(id),
             Answer::DropLine => self.quick_drop(),
             Answer::HidePetButtons => self.hide_pet_buttons(),
+            Answer::Forget(id) => self.floats.craft.deeds.push(crate::floats::craft::Deed::Remove(id)),
+            Answer::Scribe(id) => self.floats.craft.deeds.push(crate::floats::craft::Deed::Scribe(id)),
             Answer::Bid(..) | Answer::PutUp(..) => self.house_yes(a),
             Answer::Buy(id, all) => {
                 let now = self.session.now() as i64;
@@ -1739,6 +1778,20 @@ impl Play {
                 let slot = if hit.is_none() { self.pc_gem_at(window, size) } else { None };
                 return self.quick_dropped(slot);
             }
+            Carry::Recipe(from) => {
+                if let Some(Act::Craft(crate::floats::craft::Do::One(to) | crate::floats::craft::Do::Star(to))) = hit.map(|h| h.act) {
+                    self.craft_moved(from, to);
+                }
+                return;
+            }
+            Carry::Part(id) => {
+                // let go over what it came from it is as it was
+                let on = hit.is_some_and(|h| h.win == Some(Win::Craft) && !matches!(h.act, Act::Craft(crate::floats::craft::Do::Put(_))));
+                if let Some(i) = self.item_by_id(id).filter(|_| on) {
+                    self.craft_put(i);
+                }
+                return;
+            }
             Carry::Corpse(k) => {
                 if hit.is_some_and(|h| h.win == Some(Win::Bags)) {
                     self.floats.loot.picked = Some(k);
@@ -1768,6 +1821,7 @@ impl Play {
         let worn = it.equip_slot != -1;
         if let Some(h) = hit {
             match (h.win, h.act) {
+                (Some(Win::Craft), _) if !worn => self.craft_put(i),
                 (Some(w), _) if w.by_bags() && !worn => {
                     self.floats.raise(w);
                     self.hand_over(i, self.shift);
@@ -2043,6 +2097,7 @@ impl Play {
             Act::Train(d) => self.train_tip(vui, d),
             Act::Finder(d) => self.grouper_tip(d),
             Act::Quick(d) => self.quick_tip(d),
+            Act::Craft(d) => self.craft_tip(vui, d),
             // where someone the group search found is
             Act::Person(n) if self.floats.pointer.and_then(|p| self.floats.at(p)) == Some(Win::Group) => {
                 let l = self.floats.people.get(&Win::Group)?.lines.get(n)?;
@@ -2334,6 +2389,14 @@ impl Play {
                         let drag = fl.pointer.filter(|_| dragged).map(|f| [(f[0] - o[0]) / s.k, (f[1] - o[1]) / s.k]);
                         fl.chess.draw(&mut pane, &crate::floats::chess::Said { wnd: &self.chess.wnd, purse: i64::from(pl.p34), now: vui.time, drag });
                     }
+                    Win::Craft => {
+                        let word = |id: i32| crate::infotext::stat_word(i64::from(id)).map_or_else(|| id.to_string(), |w| vui.words.get(w, vui.language).trim_end_matches('\0').trim().to_string());
+                        let held = match fl.carry {
+                            Some(Carry::Recipe(id)) => Some(id),
+                            _ => None,
+                        };
+                        fl.craft.draw(&mut pane, &crate::floats::craft::Said { things: &things, slots: &self.craft.slots, stat: &word, level: pl.level, held, now });
+                    }
                     Win::Xp => fl.xp.draw(&mut pane, &self.extras.xp, clock, crate::settings::client().xp_tracker),
                     Win::Factions => fl.standings.draw(&mut pane, self.faction_follow.name(), now),
                     Win::Mastery => fl.mastery.draw(&mut pane, &self.cm, &crate::floats::mastery::Said { tabs: &tabs, level: pl.level as i32, running: self.cm_wnd.running() }),
@@ -2356,13 +2419,13 @@ impl Play {
         if let (Some(carry), Some(p)) = (self.floats.carry, p) {
             c.alpha = 0.92;
             match carry {
-                Carry::Item(_) | Carry::Ware(_) | Carry::Kept(_) | Carry::Corpse(_) => {
+                Carry::Item(_) | Carry::Ware(_) | Carry::Kept(_) | Carry::Corpse(_) | Carry::Part(_) => {
                     let it = match carry {
-                        Carry::Item(id) => self.item_by_id(id).map(|i| &self.dump.inventory.items[i]),
+                        Carry::Item(id) | Carry::Part(id) => self.item_by_id(id).map(|i| &self.dump.inventory.items[i]),
                         Carry::Kept(id) => self.kept(id).map(|i| &self.dump.bank.items.items[i]),
                         Carry::Ware(i) => self.npcw.shop.wares.items.get(i),
                         Carry::Corpse(k) => self.npcw.corpse.as_ref().and_then(|c| c.items.iter().find(|i| i.inv_index == k)),
-                        Carry::Ability(_) | Carry::Line => None,
+                        Carry::Ability(_) | Carry::Line | Carry::Recipe(_) => None,
                     };
                     if let Some(it) = it {
                         let icon = crate::inventory::item_icon(it, net::session::EXPANSION_FLAGS) as i32;
@@ -2370,13 +2433,17 @@ impl Play {
                         c.icon(icon, [p[0] - 24.0, p[1] - 9.0, 48.0, 18.5], [114.0, 44.0]);
                     }
                 }
-                Carry::Line => {
-                    if let Some(o) = &self.floats.quick.carried {
+                Carry::Line | Carry::Recipe(_) => {
+                    let name = match carry {
+                        Carry::Recipe(id) => self.floats.craft.all.iter().find(|e| e.id == id).map(|e| &e.name),
+                        _ => self.floats.quick.carried.as_ref().map(|o| &o.name),
+                    };
+                    if let Some(name) = name {
                         // as the gem it is to be: its name on a block
-                        let w = c.width(0.55, &o.name).min(90.0) + 14.0;
+                        let w = c.width(0.55, name).min(90.0) + 14.0;
                         let at = [p[0] - w / 2.0, p[1] - 9.0, w, 16.0];
                         c.shape(Shape::Soft, [at[0] - 5.0, at[1] - 4.0, w + 10.0, 26.0], 9.0, [0.0, 0.0, 0.0, 0.55]);
-                        Pane::over(&mut c, &mut Vec::new(), None).button(at, &o.name, true, Act::Ground);
+                        Pane::over(&mut c, &mut Vec::new(), None).button(at, name, true, Act::Ground);
                     }
                 }
                 Carry::Ability(id) => {

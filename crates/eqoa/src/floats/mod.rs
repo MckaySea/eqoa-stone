@@ -19,6 +19,7 @@ pub mod chart;
 pub mod chess;
 pub mod chatopts;
 pub mod count;
+pub mod craft;
 pub mod doll;
 pub mod escape;
 pub mod drops;
@@ -81,9 +82,11 @@ pub enum Win {
     Chat,
     /// a chess table's board
     Chess,
+    /// the recipe books and the experiment
+    Craft,
 }
 
-pub const WINS: [Win; 27] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops, Win::Map, Win::Xp, Win::Guilds, Win::Finder, Win::Quick, Win::Chat, Win::Chess];
+pub const WINS: [Win; 28] = [Win::Bags, Win::Character, Win::Abilities, Win::Quests, Win::Friends, Win::Ignore, Win::Guild, Win::Who, Win::Group, Win::Factions, Win::Mastery, Win::Auction, Win::Merchant, Win::Bank, Win::Trade, Win::Options, Win::Training, Win::Loot, Win::Find, Win::Drops, Win::Map, Win::Xp, Win::Guilds, Win::Finder, Win::Quick, Win::Chat, Win::Chess, Win::Craft];
 
 impl Win {
     fn key(self) -> &'static str {
@@ -115,6 +118,7 @@ impl Win {
             Win::Quick => "quick",
             Win::Chat => "chat",
             Win::Chess => "chess",
+            Win::Craft => "craft",
         }
     }
 
@@ -147,6 +151,7 @@ impl Win {
             Win::Quick => "Quick Actions",
             Win::Chat => "Chat Options",
             Win::Chess => "Chess",
+            Win::Craft => "Crafting",
         }
     }
 
@@ -155,6 +160,7 @@ impl Win {
         Some(match mode {
             1 => Win::Loot,
             5 => Win::Abilities,
+            6 | 37 => Win::Craft,
             10 => Win::Merchant,
             11 => Win::Bank,
             12 => Win::Training,
@@ -190,6 +196,7 @@ impl Win {
             crate::play::MASTERY => Win::Mastery,
             crate::play::FACTIONS => Win::Factions,
             crate::play::EXPERIENCE => Win::Xp,
+            crate::play::CRAFTING => Win::Craft,
             _ => return None,
         })
     }
@@ -211,7 +218,7 @@ impl Win {
 
     /// One that has keys of its own while it is in use: Tab, the arrows, Enter.
     pub fn keys(self) -> bool {
-        matches!(self, Win::Group | Win::Factions | Win::Mastery | Win::Auction | Win::Options | Win::Find | Win::Drops | Win::Guilds | Win::Finder)
+        matches!(self, Win::Group | Win::Factions | Win::Mastery | Win::Auction | Win::Options | Win::Find | Win::Drops | Win::Guilds | Win::Finder | Win::Craft)
     }
 
     /// What is under its title, in points, until it is sized: its width and its
@@ -244,6 +251,7 @@ impl Win {
             Win::Quick => ([426.0, 224.0], true),
             Win::Chat => (chatopts::ROOM, false),
             Win::Chess => (chess::ROOM, false),
+            Win::Craft => (craft::ROOM, true),
         }
     }
 
@@ -261,6 +269,7 @@ impl Win {
             Win::Find => [392.0, 170.0],
             Win::Drops => [276.0, 204.0],
             Win::Map => chart::LEAST,
+            Win::Craft => craft::LEAST,
             Win::Xp => [390.0, 226.0],
             Win::Guilds => [404.0, 206.0],
             Win::Finder => [424.0, 236.0],
@@ -305,6 +314,8 @@ impl Win {
             Win::Chat => [0.02, 0.30],
             // clear of the pet's buttons, and of the target's frame over it
             Win::Chess => [0.62, 0.41],
+            // under the target's frame, clear of its health
+            Win::Craft => [0.56, 0.43],
         }
     }
 }
@@ -448,6 +459,8 @@ pub enum Act {
     Chat(chatopts::Do),
     /// the chess board's
     Chess(chess::Do),
+    /// the crafting window's
+    Craft(craft::Do),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -485,6 +498,9 @@ pub enum Carry {
     Corpse(u32),
     /// something of the quick chat's (`Quick::carried`)
     Line,
+    /// a recipe, by its number; something for the experiment, by its inventory id
+    Recipe(i32),
+    Part(u32),
 }
 
 /// What is said of the thing under the pointer.
@@ -571,6 +587,9 @@ pub enum Answer {
     DropLine,
     /// the pet's buttons off the HUD (Pet Buttons)
     HidePetButtons,
+    /// a recipe out of the book; one an experiment found into it
+    Forget(i32),
+    Scribe(i32),
     Keep,
 }
 
@@ -617,6 +636,7 @@ pub struct Floats {
     pub quick: quick::Quick,
     pub chat: chatopts::ChatOpts,
     pub chess: chess::Chess,
+    pub craft: craft::Craft,
     /// what the server has shown of items last looked over
     pub looked: i64,
     /// how many, asked over them
@@ -764,6 +784,9 @@ impl Floats {
         }
         if w == Win::Quick {
             self.quick.rest();
+        }
+        if w == Win::Craft {
+            self.craft.rest();
         }
         if w == Win::Bags {
             self.bags_at = None;
@@ -949,6 +972,7 @@ impl Floats {
             Win::Bank => Some(&mut self.vault.field),
             Win::Options => Some(&mut self.settings.field),
             Win::Find => Some(&mut self.find.field),
+            Win::Craft => Some(if self.craft.num.active { &mut self.craft.num } else { &mut self.craft.field }),
             Win::Drops => {
                 let s = &mut self.drops.sift;
                 Some(if s.typing.is_some() { &mut s.num } else { &mut s.field })
@@ -974,6 +998,7 @@ impl Floats {
             Win::Bank => self.vault.field.active,
             Win::Options => self.settings.field.active,
             Win::Find => self.find.field.active,
+            Win::Craft => self.craft.field.active || self.craft.num.active,
             Win::Drops => self.drops.sift.field.active || self.drops.sift.num.active,
             w => self.people.get(w).is_some_and(|r| r.field.active),
         })

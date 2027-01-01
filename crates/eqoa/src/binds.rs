@@ -279,6 +279,7 @@ pub const ROWS: &[Row] = &[
     row("win_slot10", "Window: Class Mastery", &[], Pad::KeysOnly, WINDOW_HELP),
     row("win_slot11", "Window: Factions", &[], Pad::KeysOnly, WINDOW_HELP),
     row("win_slot12", "Window: Experience", &[], Pad::KeysOnly, WINDOW_HELP),
+    row("win_slot13", "Window: Crafting", &[], Pad::KeysOnly, WINDOW_HELP),
     row("controls", "Controls", &["f1"], Pad::None, "This page, from play."),
     // One-Handed Mode's (`onehand`): each one's own key is a name no keyboard
     // has, so it does nothing until a layout or the player gives it one
@@ -2598,7 +2599,7 @@ mod tests {
     #[test]
     fn the_windows_are_on_their_letters_in_the_pc_interface() {
         let mut b = Binds::default();
-        for (n, k) in [(0, "b"), (7, "c"), (1, "i"), (2, "j"), (3, "o"), (5, "l"), (6, "k"), (8, "p"), (9, "shift+c"), (10, "shift+f")] {
+        for (n, k) in [(0, "b"), (7, "c"), (1, "i"), (2, "j"), (3, "o"), (5, "l"), (6, "k"), (8, "p"), (9, "shift+c"), (10, "shift+f"), (12, "shift+t")] {
             assert_eq!(b.profile_alias(k, true), Alias::Slot(crate::hudmenu::WINDOWS_BAR, n), "{k}");
             assert_eq!(b.profile_key(row_named(&format!("win_slot{}", n + 1)).unwrap(), true), Some(k));
             assert_ne!(b.profile_alias(k, false), Alias::Slot(crate::hudmenu::WINDOWS_BAR, n), "{k}: the Controller interface");
@@ -2619,7 +2620,7 @@ mod tests {
     #[test]
     fn a_bars_slot_takes_a_key() {
         let slots: Vec<usize> = (0..ROWS.len()).filter(|&k| bar_slot(k).is_some()).collect();
-        assert_eq!(slots.len(), 65, "forty spell slots, eight items, four sets, bare hands and twelve windows");
+        assert_eq!(slots.len(), 66, "forty spell slots, eight items, four sets, bare hands and thirteen windows");
         assert_eq!(bar_slot(row_named("win_slot8").unwrap()), Some((crate::hudmenu::WINDOWS_BAR, 7)));
         assert_eq!(bar_slot(row_named("items_slot1").unwrap()), Some((crate::hudmenu::ITEMS_BAR, 0)));
         assert_eq!(bar_slot(row_named("items_slot4").unwrap()), Some((crate::hudmenu::ITEMS_BAR, 3)));

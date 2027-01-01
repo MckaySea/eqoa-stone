@@ -956,3 +956,4 @@ mod tests {
 // Stone UI (hook)
 #[path = "stone/craftwnd.rs"]
 mod stone_ui;
+pub(crate) use stone_ui::material;

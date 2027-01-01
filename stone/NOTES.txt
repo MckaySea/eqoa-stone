@@ -2,6 +2,24 @@
 
 Newest first, in a player's words. The top section goes on the release page when you publish.
 
+## 2026-12-31 · Crafting, made over
+
+PC interface only. Press Shift+T, type /craft, or click the anvil on the Icon Bar.
+
+- Every recipe you know is in one list, whatever trade it is. Search it by name, material or item,
+  or open one trade's tab.
+- Tick Can Make, Gives XP, I Can Use or Favorites. Choose a material, an item, a rarity or a level,
+  and the order they are in.
+- Each recipe says how many you can make right now, or how much is missing.
+- Pick one to see what it needs, how much of it you carry and how much is in your bank, its stats,
+  and how worn your tool is. Click a material to see where to get it. Equip puts your tool on.
+- Make as many as you like in one go, or Make All. It makes one a second and counts your XP and your
+  failures. Stop ends it. It stops by itself when you run out of something or your tool breaks.
+- Star your favorites. In Book Order, drag recipes to arrange them.
+- Experiment: click or drag up to four things together. It tells you if you know the recipe already,
+  and remembers what made nothing. Same Again puts the last four back in.
+- On a controller, and with Pop-up Windows off, the game's own pages are as they were.
+
 ## 2026-12-31 · Chess in our look
 
 PC interface only. On servers that have the chess tables in Muniel's Tea Garden in Freeport.

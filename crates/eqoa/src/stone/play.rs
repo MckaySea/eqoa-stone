@@ -11,7 +11,7 @@ pub(super) fn official_mail_icon() -> bool {
 /// The windows a key opens straight from play and closes again (`open_window`):
 /// the letter, with Ctrl in the PC interface; the window's name; and the start
 /// menu's message for it (0: the inventory's own, the item menu).
-pub const SHORTCUTS: [(char, &str, u32); 12] = [
+pub const SHORTCUTS: [(char, &str, u32); 13] = [
     ('B', "Inventory", 0x0200_0000),
     ('I', "Abilities", 0x0801_0000),
     ('J', "Quests", 0x0B0A_0000),
@@ -24,14 +24,17 @@ pub const SHORTCUTS: [(char, &str, u32); 12] = [
     (MASTERY, "Class Mastery", 0x0208_0000),
     (FACTIONS, "Factions", 0xAA00_0001),
     (EXPERIENCE, "Experience", 0xAA00_0002),
+    (CRAFTING, "Crafting", 0xAA00_0F02),
 ];
 
-/// The three of `SHORTCUTS` with no letter to go with Ctrl: what stands for theirs.
+/// The four of `SHORTCUTS` with no letter to go with Ctrl: what stands for theirs.
 pub const MASTERY: char = '\u{1}';
 
 pub const FACTIONS: char = '\u{2}';
 
 pub const EXPERIENCE: char = '\u{3}';
+
+pub const CRAFTING: char = '\u{4}';
 
 pub use bartip::Rest;
 
@@ -183,7 +186,8 @@ impl Play {
             self.open_start_menu(true);
             self.items_due = true;
         } else {
-            self.start_actions(vec![(msg, 0)]);
+            // the crafting is the menu's jewelry book where the windows are full pages
+            self.start_actions(vec![if letter == CRAFTING { (0xA701_0000, 3) } else { (msg, 0) }]);
         }
         // its close is to the world, where it was opened from
         self.from_menu = None;
@@ -214,6 +218,13 @@ impl Play {
         true
     }
 
+    /// `/craft`: the crafting window, or the game's own page of it.
+    pub(super) fn open_crafting(&mut self) {
+        if let Some(n) = SHORTCUTS.iter().position(|s| s.0 == CRAFTING) {
+            self.open_window(n);
+        }
+    }
+
     /// Which of `SHORTCUTS`' windows is up.
     pub(super) fn shortcut_up(&self) -> Option<usize> {
         match self.mode {
@@ -227,6 +238,7 @@ impl Play {
             39 => Some(8),
             40 => Some(9),
             41 => Some(10),
+            6 | 37 => Some(12),
             _ => None,
         }
     }

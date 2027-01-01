@@ -101,6 +101,8 @@ mod lootplay;
 mod settingsplay;
 #[path = "floats/shopplay.rs"]
 mod shopplay;
+#[path = "floats/craftplay.rs"]
+mod craftplay;
 #[path = "floats/prepareplay.rs"]
 mod prepareplay;
 #[path = "castbar.rs"]
@@ -5672,9 +5674,11 @@ impl Play {
                 }
                 // VIClientPart3834C::Recv1102
                 Event::Opcode { op: 0x1102, data } => {
-                    let modes = crate::craft::Modes { recipe: self.mode == 6, experiment: self.mode == 37 };
+                    let up = self.craft_up(); // (the pop-up is both)
+                    let modes = crate::craft::Modes { recipe: self.mode == 6 || up, experiment: self.mode == 37 || up };
                     let words = self.words.clone().unwrap_or_default();
                     let out = self.craft.recv(&data, modes, &words, self.session.expansion & net::session::EXPANSION_FLAGS);
+                    let out = self.craft_answer(&data, out);
                     self.craft_outs.extend(out);
                 }
                 Event::Opcode { op: 0x0D41, data } => self.mail_recv(&data),
@@ -9650,6 +9654,9 @@ impl Play {
             // the Stone UI's (a hook)
             "/welcome" => self.open_welcome(),
             "/ahscan" => self.scan_prices(),
+            "/craft" => {
+                self.open_crafting();
+            }
             "/hud" => {
                 let line = crate::hudlayout::command(&rest);
                 self.add_chat(line, [1.0; 4]);
@@ -10029,6 +10036,7 @@ impl Play {
 
     fn add_chat_said(&mut self, text: String, color: [f32; 4], here: bool, english: Option<String>) {
         crate::extras::petbar::heard(english.as_deref().unwrap_or(&text));
+        self.craft_said(english.as_deref().unwrap_or(&text), color);
         if std::env::var_os("EQOA_CHAT_LOG").is_some() {
             eprintln!("chat: {text}");
         }
@@ -11583,6 +11591,7 @@ impl Play {
                 }
                 // VIClientPart3834C::Use: the recipe book of a skill (its
                 // list asked for) or the experiment
+                m if crate::craft::Craft::is_mine(m) && self.craft_popup(m, id) => {}
                 m if crate::craft::Craft::is_mine(m) => {
                     let inv = self.dump.inventory.clone();
                     let out = self.craft.use_id(m, id, &inv);

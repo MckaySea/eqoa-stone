@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Paints the Icon Bar's pictures (crates/eqoa/src/iconbar.png): fourteen of 96 by 96
+"""Paints the Icon Bar's pictures (crates/eqoa/src/iconbar.png): fifteen of 96 by 96
 in a row, in iconbar::ICONS' order. Original art, drawn with cairo; nothing of the
 game's is in it. Needs cairocffi (or pycairo), numpy and opencv-python.
 
@@ -241,6 +241,22 @@ def quick():
     p.fill(lin(60,36,190,190,(0,'#fdf6dc'),(.5,'#e6d2a0'),(1,'#a98a55')),9); p.shine(84,64,46,13,-.12,.75); p.glow(130,114,92,'#ffb020',.55)
     p.path([(152,14),(74,122),(121,126),(96,212),(188,92),(138,90)]); p.fill(lin(100,14,150,212,(0,'#fff6b8'),(.35,'#ffd23e'),(.7,'#ee9a14'),(1,'#a8560a')),10)
     p.path([(143,34),(90,115),(110,116)]); p.c.set_source_rgba(1,1,.9,.6); p.c.fill(); return p
+def craft():
+    p=P(('#7a3216','#260c06')); p.shadow(128,236,100,14); p.glow(120,120,110,'#ff8a2a',.55)
+    # the anvil, and the iron hot on it
+    p.path([(70,236),(70,222),(88,212,98,204,100,188),(156,188),(158,204,168,212,186,222),(186,236)]); p.fill(lin(70,186,186,236,(0,'#8d98a4'),(.6,'#4c555f'),(1,'#1e242a')),8)
+    p.path([(18,142),(54,142),(54,136),(226,136),(226,160),(206,166,190,174,180,190),(92,190),(86,172,44,170,18,142)]); p.fill(lin(18,134,226,192,*STEEL),8)
+    p.path([(62,143),(216,143)],False); p.stroke('#ffffff',5,.75)
+    p.rrect(74,116,92,20,6); p.fill(lin(74,0,166,0,(0,'#b8240c'),(.45,'#ffb030'),(.6,'#fff0a0'),(1,'#d8400c')),7)
+    p.glow(122,122,46,'#ffd060',.75)
+    # the hammer over it
+    c=p.c; c.save(); c.translate(150,72); c.rotate(.42)
+    p.rrect(4,-9,104,19,9); p.fill(lin(0,-9,0,10,(0,'#e2a05a'),(.5,'#9a5528'),(1,'#44200e')),7)
+    p.rrect(-34,-44,46,88,9); p.fill(lin(-34,0,12,0,(0,'#f4f7fa'),(.35,'#aab4be'),(1,'#3c454e')),8)
+    for y in (-50,34): p.rrect(-39,y,56,16,5); p.fill(lin(-38,0,16,0,(0,'#fff0a8'),(.5,'#e0a834'),(1,'#7a4a10')),6)
+    c.restore()
+    for x,y,r,g in ((70,98,17,7),(44,118,12,5),(94,72,12,5),(50,80,8,3),(178,112,11,4)): p.glow(x,y,r*1.6,'#ffc040',.8); p.path(star(x,y,r,g*.6,4)); p.fill('#fff4b0',3,ink='#c05a0c')
+    return p
 def menu():
     p=P(('#34506a','#0e1a26')); p.shadow(128,232,96,16)
     p.path([(44,54),(44,30,70,22,128,22),(186,22,212,30,212,54),(212,214),(204,226),(52,226),(44,214)]); p.fill(lin(44,20,212,226,(0,'#c8c6bc'),(.45,'#8a8980'),(1,'#403f3a')),9)
@@ -251,7 +267,7 @@ def menu():
         p.path([(84,y-15),(99,y),(84,y+15),(69,y)]); p.fill(lin(70,y-14,98,y+14,*g),5); p.shine(80,y-5,5,3,-.6,.9)
         p.rrect(112,y-8,72,16,7); p.fill(lin(0,y-8,0,y+8,(0,'#ffe9a0'),(.5,'#d8a236'),(1,'#7a4a10')),5)
     p.path([(56,40),(90,28,140,26,190,34)],False); p.stroke('#ffffff',5,.5); return p
-ALL=[('bags',bags),('character',character),('abilities',abilities),('quick',quick),('mastery',mastery),('quests',quests),('map',mapp),('factions',factions),('friends',friends),('guild',guild),('group',group),('auction',auction),('settings',settings),('menu',menu)]
+ALL=[('bags',bags),('character',character),('abilities',abilities),('quick',quick),('mastery',mastery),('quests',quests),('map',mapp),('factions',factions),('friends',friends),('guild',guild),('group',group),('auction',auction),('craft',craft),('settings',settings),('menu',menu)]
 if __name__ == '__main__':
     out = sys.argv[1] if len(sys.argv) > 1 else 'crates/eqoa/src/iconbar.png'
     cv2.imwrite(out, np.hstack([f().out(i + 3) for i, (_, f) in enumerate(ALL)]))
